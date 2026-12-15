@@ -34,6 +34,7 @@ __export(provider_exports, {
   MAX_SCAN_BYTES: () => MAX_SCAN_BYTES,
   NO_SCAN: () => NO_SCAN,
   PAGE_HREF: () => PAGE_HREF,
+  PATH_COLUMN_CHARS: () => PATH_COLUMN_CHARS,
   SOURCE: () => SOURCE,
   STALE_AFTER_MS: () => STALE_AFTER_MS,
   agoText: () => agoText,
@@ -46,6 +47,7 @@ __export(provider_exports, {
   quotePath: () => quotePath,
   readScan: () => readScan,
   resultOf: () => resultOf,
+  shortPath: () => shortPath,
   stateCells: () => stateCells,
   tableOf: () => tableOf,
   version: () => version
@@ -74,6 +76,16 @@ function agoText(iso, now) {
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
 var label = (r) => r.branch ?? import_node_path.default.basename(r.path);
+var PATH_COLUMN_CHARS = 20;
+function shortPath(p, max = PATH_COLUMN_CHARS) {
+  const slashed = p.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (slashed.length <= max) return slashed;
+  const parts = slashed.split("/");
+  let tail = parts.pop() ?? "";
+  while (parts.length && `\u2026/${parts[parts.length - 1]}/${tail}`.length <= max) tail = `${parts.pop()}/${tail}`;
+  return tail.length + 2 > max ? `${tail.slice(0, max - 1)}\u2026` : `\u2026/${tail}`;
+}
+var nothingToLand = (r) => r.pr?.state !== "OPEN" && (r.pr?.state === "MERGED" || r.mergedIntoBase === true) && r.dirty === 0 && r.unpushed === 0;
 var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
 function stateCells(r, now = Date.now()) {
   const c = [r.managed ? chip("Managed", { icon: "folder" }) : chip("External", { icon: "link", quiet: true })];
@@ -123,15 +135,18 @@ function detailOf(r, scanAt, now = Date.now()) {
 ${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`
   }];
   if (r.tier && r.tierReasons.length) blocks.push({ heading: `Why ${r.tier}`, text: r.tierReasons.slice(0, 6).map((x) => `- ${x}`).join("\n") });
-  let commands = [];
+  const commands = [];
   if (r.managed && !r.missing) {
     commands.push({ label: "Status in a terminal", text: `dodd wt status ${quotePath(r.path)}` });
-    if (r.pr?.state !== "MERGED") commands.push({ label: "Land it (opens or updates the PR)", text: `dodd wt land ${quotePath(r.path)}` });
+    if (!nothingToLand(r)) commands.push({ label: "Land it (opens or updates the PR)", text: `dodd wt land ${quotePath(r.path)}` });
     if (r.cleanup.eligible) {
       commands.push({ label: "See what cleanup would remove (removes nothing)", text: "dodd wt cleanup --dry-run" });
-      commands.push({ label: "Remove every worktree cleanup allows, not only this one (keeps the undo ledger)", text: "dodd wt cleanup --yes" });
+      blocks.push({
+        heading: "Removes every allowed worktree",
+        text: "dodd wt cleanup --yes\n\nNot only this one: every worktree the cleanup policy allows, in every repo. Read the dry run first; the undo ledger is kept.",
+        mono: true
+      });
     }
-    if (commands.length > 3) commands = commands.slice(commands.length - 3);
   }
   return {
     title: label(r),
@@ -220,40 +235,42 @@ function tableOf(scan, now = Date.now()) {
     if (needsOf(r).length) filters.push("needs-you");
     filters.push(r.managed ? "managed" : "external");
     if (r.pr?.state === "OPEN") filters.push("open-pr");
+    else if (r.pr === void 0) filters.push("pr-unknown");
     if (r.cleanup.eligible) filters.push("removable");
     items[r.path] = {
       group: r.repo,
       sort: r.created ?? "",
       filters,
       cells: [
-        [{ text: label(r) }],
-        [{ text: r.path }],
+        // The branch first, then the end of the path and the linked task as quiet chips: one column, so the branch
+        // keeps its room when the inspector narrows the register. Session and Age return as columns once the core
+        // hides secondary columns beside the inspector on pack pages.
+        // Not a mono column: the core hides mono and dim columns beside the inspector, and this one must stay.
+        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true }), ...r.linkedTask ? [chip(r.linkedTask, { icon: "task", quiet: true })] : []],
         stateCells(r, now),
-        prCells(r),
-        [{ text: r.linkedTask ?? "" }],
-        sessionCells(r),
-        r.created ? [{ text: r.created, kind: "age" }] : [{ text: "" }]
+        prCells(r)
       ],
       detail: detailOf(r, scan.at, now)
     };
   }
+  const unchecked = scan.rows.filter((r) => r.pr === void 0).length;
+  const prFilters = [
+    ...unchecked < scan.rows.length || !scan.rows.length ? [{ id: "open-pr", label: "Open PR" }] : [],
+    ...unchecked ? [{ id: "pr-unknown", label: "PR unknown" }] : []
+  ];
   return {
     version: 1,
     columns: [
-      { header: "Branch", mono: true, fill: true },
-      { header: "Path", mono: true, optional: true, dim: true },
+      { header: "Branch and path", fill: true },
       { header: "State" },
-      { header: "PR" },
-      { header: "Task", mono: true, optional: true },
-      { header: "Session", optional: true },
-      { header: "Age", numeric: true, optional: true }
+      { header: "PR" }
     ],
     filters: [
       { id: "", label: "All" },
       { id: "needs-you", label: "Needs you" },
       { id: "managed", label: "Managed" },
       { id: "external", label: "External" },
-      { id: "open-pr", label: "Open PR" },
+      ...prFilters,
       { id: "removable", label: "Cleanup would remove" }
     ],
     empty: "No worktrees in the last scan.",
@@ -264,7 +281,7 @@ function tableOf(scan, now = Date.now()) {
 var NO_SCAN = "No worktree scan yet. The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
 function resultOf(scan, now = Date.now()) {
   if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now." };
-  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktrees", title: label(r), ...r.created ? { age_iso: r.created } : {} }));
+  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...r.created ? { age_iso: r.created } : {} }));
   const stale = now - Date.parse(scan.at) > STALE_AFTER_MS;
   return { rows, cached: true, fetchedAt: scan.at, stale, ...scan.error && !scan.rows.length ? { error: scan.error } : {}, table: tableOf(scan, now) };
 }
@@ -296,6 +313,7 @@ function createDashboardProvider(context) {
   MAX_SCAN_BYTES,
   NO_SCAN,
   PAGE_HREF,
+  PATH_COLUMN_CHARS,
   SOURCE,
   STALE_AFTER_MS,
   agoText,
@@ -308,6 +326,7 @@ function createDashboardProvider(context) {
   quotePath,
   readScan,
   resultOf,
+  shortPath,
   stateCells,
   tableOf,
   version
