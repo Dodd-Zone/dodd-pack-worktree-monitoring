@@ -19,7 +19,11 @@ worktree tool) and shows the worktrees on the Dodd dashboard (Dodd 0.60).
 | `remote-heads` | `job`, every 10 minutes | a `stage.moved` notice when a profiled repo's stage head moves |
 
 The dashboard never lands, removes or runs anything. It shows `dodd wt land`
-and `dodd wt cleanup --yes` to copy into a terminal. Sessions are shown as
+to copy into a terminal (not for a merged branch) and `dodd wt cleanup --yes` in its
+own group, "Removes every allowed worktree", with no copy button. The register has one
+Branch and path column, so the branch keeps its room beside the inspector; the whole
+path, task and session are in the inspector. Open PR counts only confirmed PRs: while
+PR state is unchecked the filter reads "PR unknown". Sessions are shown as
 "stopped", "last seen" or "unknown", never as running.
 
 ## Requirements

@@ -47,6 +47,24 @@ export function agoText(iso: string, now: number): string {
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
 const label = (r: WtRow) => r.branch ?? path.basename(r.path);
+
+/** How many characters of a path the register shows (the full path stays in the inspector). */
+export const PATH_COLUMN_CHARS = 20;
+/**
+ * The end of a path, which is the part that tells worktrees apart (they share a root). Forward
+ * slashes; a path that fits is shown whole, else `…/` and the last folders that fit.
+ */
+export function shortPath(p: string, max = PATH_COLUMN_CHARS): string {
+  const slashed = p.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (slashed.length <= max) return slashed;
+  const parts = slashed.split("/");
+  let tail = parts.pop() ?? "";
+  while (parts.length && `…/${parts[parts.length - 1]}/${tail}`.length <= max) tail = `${parts.pop()}/${tail}`;
+  return tail.length + 2 > max ? `…${tail.slice(tail.length - (max - 1))}` : `…/${tail}`;
+}
+
+/** A worktree whose work is already in the base branch or whose PR is merged: nothing is left to land. */
+const isMerged = (r: WtRow) => r.pr?.state === "MERGED" || (r.mergedIntoBase === true && !r.dirty);
 const keyOf = (s: string) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
 
 /**
@@ -109,15 +127,19 @@ export function detailOf(r: WtRow, scanAt: string, now = Date.now()): DashboardD
         : `The cleanup policy keeps it:\n${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`,
   }];
   if (r.tier && r.tierReasons.length) blocks.push({ heading: `Why ${r.tier}`, text: r.tierReasons.slice(0, 6).map((x) => `- ${x}`).join("\n") });
-  let commands: NonNullable<DashboardDetail["commands"]> = [];
+  const commands: NonNullable<DashboardDetail["commands"]> = [];
   if (r.managed && !r.missing) {
     commands.push({ label: "Status in a terminal", text: `dodd wt status ${quotePath(r.path)}` });
-    if (r.pr?.state !== "MERGED") commands.push({ label: "Land it (opens or updates the PR)", text: `dodd wt land ${quotePath(r.path)}` });
+    if (!isMerged(r)) commands.push({ label: "Land it (opens or updates the PR)", text: `dodd wt land ${quotePath(r.path)}` });
     if (r.cleanup.eligible) {
       commands.push({ label: "See what cleanup would remove (removes nothing)", text: "dodd wt cleanup --dry-run" });
-      commands.push({ label: "Remove every worktree cleanup allows, not only this one (keeps the undo ledger)", text: "dodd wt cleanup --yes" });
+      // Its own group, with no Copy button beside the safe commands: this one acts on every allowed worktree.
+      blocks.push({
+        heading: "Removes every allowed worktree",
+        text: "dodd wt cleanup --yes\n\nNot only this one: every worktree the cleanup policy allows, in every repo. Read the dry run first; the undo ledger is kept.",
+        mono: true,
+      });
     }
-    if (commands.length > 3) commands = commands.slice(commands.length - 3);
   }
   return {
     title: label(r),
@@ -203,37 +225,38 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
     if (needsOf(r).length) filters.push("needs-you");
     filters.push(r.managed ? "managed" : "external");
     if (r.pr?.state === "OPEN") filters.push("open-pr");
+    else if (r.pr === undefined) filters.push("pr-unknown");
     if (r.cleanup.eligible) filters.push("removable");
     items[r.path] = {
       group: r.repo,
       sort: r.created ?? "",
       filters,
       cells: [
-        [{ text: label(r) }],
-        [{ text: r.path }],
+        // The branch first, then the end of the path as a quiet chip: one column, so the branch keeps its room
+        // when the inspector narrows the register.
+        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true })],
         stateCells(r, now),
         prCells(r),
-        [{ text: r.linkedTask ?? "" }],
-        sessionCells(r),
-        r.created ? [{ text: r.created, kind: "age" }] : [{ text: "" }],
       ],
       detail: detailOf(r, scan.at, now),
     };
   }
+  // An unchecked PR is not "no open PR": while any row is unchecked the zero is never shown on its own.
+  const unchecked = scan.rows.filter((r) => r.pr === undefined).length;
+  const prFilters = [
+    ...(unchecked < scan.rows.length || !scan.rows.length ? [{ id: "open-pr", label: "Open PR" }] : []),
+    ...(unchecked ? [{ id: "pr-unknown", label: "PR unknown" }] : []),
+  ];
   return {
     version: 1,
     columns: [
-      { header: "Branch", mono: true, fill: true },
-      { header: "Path", mono: true, optional: true, dim: true },
+      { header: "Branch and path", mono: true, fill: true },
       { header: "State" },
       { header: "PR" },
-      { header: "Task", mono: true, optional: true },
-      { header: "Session", optional: true },
-      { header: "Age", numeric: true, optional: true },
     ],
     filters: [
       { id: "", label: "All" }, { id: "needs-you", label: "Needs you" }, { id: "managed", label: "Managed" },
-      { id: "external", label: "External" }, { id: "open-pr", label: "Open PR" }, { id: "removable", label: "Cleanup would remove" },
+      { id: "external", label: "External" }, ...prFilters, { id: "removable", label: "Cleanup would remove" },
     ],
     empty: "No worktrees in the last scan.",
     note: `Scanned ${agoText(scan.at, now)} (${scan.at}).${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,

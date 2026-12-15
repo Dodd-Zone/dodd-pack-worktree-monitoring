@@ -16,7 +16,7 @@ import { stringify } from "yaml";
 import { askDecision, coreRoot, patchPresence, presenceState, readPresence, stateDirOf, touchPresence } from "./core.ts";
 import { landQuestionOpen, listRows, sessionWord, type WtRow } from "./contract.ts";
 import { runScan, scanFile } from "./scan.ts";
-import { attentionOf, chipsOf, createDashboardProvider, detailOf, MAX_SCAN_BYTES, needsOf, prCells, quotePath, readScan, stateCells, tableOf } from "./provider.ts";
+import { attentionOf, chipsOf, createDashboardProvider, detailOf, MAX_SCAN_BYTES, needsOf, prCells, quotePath, readScan, shortPath, stateCells, tableOf } from "./provider.ts";
 import { verify } from "./verify.ts";
 import { create } from "./wt.ts";
 
@@ -206,6 +206,8 @@ try {
   });
 
   const table = tableOf(scan, now);
+  const schemaFile = path.join(coreRoot, "apps", "control-plane", "lib", "dashboard-table.ts");
+  const { dashboardTableSchema } = await import(pathToFileURL(schemaFile).href);
   const text = (r: WtRow) => JSON.stringify([table.items[r.path], detailOf(r, scan.at, now)]);
   test("a clean, unverified worktree says nothing of verified, safe or running", () => {
     const t = text(row(clean)).toLowerCase();
@@ -226,8 +228,43 @@ try {
     assert.deepEqual(d.commands?.map((c) => c.label), ["Status in a terminal", "Land it (opens or updates the PR)"]);
     assert.match(d.note ?? "", /Nothing runs from this page/);
     const m = detailOf(row(merged), scan.at, now).commands ?? [];
-    assert.deepEqual(m.map((c) => c.text), [`dodd wt status ${quotePath(row(merged).path)}`, "dodd wt cleanup --dry-run", "dodd wt cleanup --yes"]);
-    assert.match(m[2].label, /every worktree cleanup allows, not only this one/);
+    // A merged branch has nothing to land; the destructive cleanup is no copy command, it has its own labelled group.
+    assert.deepEqual(m.map((c) => c.text), [`dodd wt status ${quotePath(row(merged).path)}`, "dodd wt cleanup --dry-run"]);
+    const group = detailOf(row(merged), scan.at, now).blocks?.find((b) => b.heading === "Removes every allowed worktree");
+    assert(group?.mono && group.text.startsWith("dodd wt cleanup --yes\n"), JSON.stringify(group));
+    assert(!JSON.stringify(detailOf(row(busy), scan.at, now).blocks).includes("cleanup --yes"), "a worktree cleanup keeps has no cleanup --yes");
+    const landed = { ...row(busy), pr: null, mergedIntoBase: true, dirty: 0 };
+    assert(!(detailOf(landed, scan.at, now).commands ?? []).some((c) => /Land it/.test(c.label)), "merged into the base: no Land it");
+    assert((detailOf({ ...landed, dirty: 2 }, scan.at, now).commands ?? []).some((c) => /Land it/.test(c.label)), "uncommitted work keeps Land it");
+  });
+  test("the register shows the branch and the end of the path in one column, the inspector the whole path", () => {
+    const a = "/srv/wt/dodd-zone/fix-alpha-worktree", b = "/srv/wt/dodd-zone/fix-beta-worktree";
+    assert.equal(shortPath("C:/short/path"), "C:/short/path");
+    assert.equal(shortPath(a, 32), "…/dodd-zone/fix-alpha-worktree");
+    assert.equal(shortPath(a, 24), "…/fix-alpha-worktree");
+    assert.notEqual(shortPath(a, 24), shortPath(b, 24));
+    const long = shortPath("D:\\wt\\x\\y\\z-a-very-long-folder-name-indeed-yes", 28);
+    assert(long.length === 28 && long.startsWith("…") && long.endsWith("long-folder-name-indeed-yes"), long);
+    for (const r of scan.rows) {
+      assert.equal(table.items[r.path].cells[0][0].text, r.branch ?? path.basename(r.path), "the branch comes first");
+      assert.equal(table.items[r.path].cells[0][1].text, shortPath(r.path));
+      assert.equal(detailOf(r, scan.at, now).facts?.[0].cells[0].text, r.path, "the inspector keeps the full path");
+    }
+  });
+  test("Open PR is never an unqualified zero while PR state is unchecked (V60-18)", () => {
+    const filt = (t: ReturnType<typeof tableOf>) => t.filters.map((x) => x.id);
+    const checked = tableOf({ ...scan, rows: scan.rows.map((r) => (r.pr === undefined ? { ...r, pr: null } : r)) }, now);
+    assert(filt(checked).includes("open-pr") && !filt(checked).includes("pr-unknown"), "all PRs checked: Open PR only");
+    const unchecked = scan.rows.filter((r) => r.pr === undefined).length;
+    assert.equal(Object.values(table.items).filter((i) => i.filters.includes("pr-unknown")).length, unchecked);
+    assert.equal(filt(table).includes("pr-unknown"), unchecked > 0);
+    const offline = tableOf({ ...scan, rows: listRows({ ...opts, noPr: true }) }, now);
+    assert(!filt(offline).includes("open-pr") && filt(offline).includes("pr-unknown"), filt(offline).join());
+    assert.equal(Object.values(offline.items).filter((i) => i.filters.includes("pr-unknown")).length, scan.rows.length);
+    const mixed = tableOf({ ...scan, rows: scan.rows.map((r, i) => (i === 0 ? { ...r, pr: undefined } : r.pr === undefined ? { ...r, pr: null } : r)) }, now);
+    assert(filt(mixed).includes("open-pr") && filt(mixed).includes("pr-unknown"));
+    assert.equal(Object.values(mixed.items).filter((i) => i.filters.includes("pr-unknown")).length, 1);
+    assert(dashboardTableSchema.safeParse(offline).success && dashboardTableSchema.safeParse(mixed).success, "the host accepts them");
   });
   test("Today rows: T4 waiting (not when wt land asked), proof stale on an open PR, missing on disk (rule 5)", () => {
     const titles = attentionOf(scan, now).map((a) => a.title).sort();
@@ -254,8 +291,6 @@ try {
     assert.deepEqual(chips["T-0001"].map((c) => c.label), ["feat/busy", "Uncommitted 1"]);
     assert.equal(chips["T-0404"], undefined);
   });
-  const schemaFile = path.join(coreRoot, "apps", "control-plane", "lib", "dashboard-table.ts");
-  const { dashboardTableSchema } = await import(pathToFileURL(schemaFile).href);
   const parsed = dashboardTableSchema.safeParse(table);
   assert(parsed.success, JSON.stringify(parsed.error?.issues?.slice(0, 3)));
   console.log("ok: the register parses with the host's table schema (details included)");
