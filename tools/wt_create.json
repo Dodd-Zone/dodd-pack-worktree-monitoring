@@ -1,0 +1,23 @@
+{
+  "schema": "dodd.tool/1",
+  "name": "wt_create",
+  "title": "Create a worktree (dodd wt)",
+  "description": "git fetch, then a new worktree of a granted project's profiled repo at <wtRoot>/<repo>/<slug> on <feature prefix><slug> (fix: true for the fix prefix), with the profile's copy and setup steps, recorded in the pack's worktree records. A repo or task outside the granted projects is refused before git runs. Pass session_id so the worktree counts as this session's. With task, the record links it; the task file is not changed: the result's task_fields are for task_update. Work there with absolute paths (git -C <path>). Landing stays the CLI step dodd wt land.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "repo": { "type": "string", "minLength": 1, "maxLength": 100, "description": "A profiled repo name of a granted project." },
+      "slug": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Short name: letters, digits, '.', '_' and '-'." },
+      "task": { "type": "string", "maxLength": 20, "description": "The task id the work is for (T-NNNN), in a granted project." },
+      "fix": { "type": "boolean", "description": "Use the fix prefix instead of the feature prefix." },
+      "from": { "type": "string", "maxLength": 200, "description": "Start from this ref instead of the profile's baseRef." },
+      "session_id": { "type": "string", "maxLength": 200, "description": "This session's id (CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or the Antigravity conversation id)." },
+      "harness": { "type": "string", "enum": ["claude", "codex", "antigravity"], "description": "The harness of session_id (default claude)." }
+    },
+    "required": ["repo", "slug"]
+  },
+  "grants": ["task.get"],
+  "handler": "dist/mcp.mjs",
+  "timeoutMs": 120000,
+  "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false }
+}

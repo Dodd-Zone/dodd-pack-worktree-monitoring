@@ -1,0 +1,38 @@
+name: worktree-scan
+description: >
+  Every 30 minutes, the state of every worktree of the profiled repos for the
+  Worktrees page, the Today rows and the task chips: `wt list --all` plus the
+  latest verify evidence, whether that proof is stale, the cleanup policy's
+  answer, an open PR's review tier and review decision, and the linked task and
+  session. Writes .dodd/packs/worktree-monitoring/scan.json. Read-only: it never
+  removes, pushes or lands anything. Free (no model); gh is read-only (PR state
+  and review decision, about one call per worktree).
+type: cache-writer
+platform: local
+frequency: every 30 minutes
+cron: "*/30 * * * *"
+time: ":00/:30" # display only; the explicit cron above wins in derive-cron
+timezone: Asia/Yerevan
+created: 2026-12-10
+
+display:
+  name: "Worktree Scan"
+  label: "WS"
+  color: "#f59e0b"
+  summary: "Every 30 minutes: what the Worktrees page, Today and the task chips show about each worktree."
+  category: "Maintenance"
+  group: "Repos & releases"
+
+runner: node
+exec:
+  command: node
+  args: ["scan.mjs"]
+  base: job
+allowedTools: []
+model: none
+timeoutMin: 10
+enabled: true
+ingestsExternalContent: false
+managedBy: jobs
+outputs:
+  - .dodd/packs/worktree-monitoring/scan.json

@@ -1,0 +1,299 @@
+// Recovery is a separate, explicit cleanup of one Windows directory. Git's
+// removal attempt is the only source of evidence that can authorize it.
+import { createHash, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { writeFileAtomic } from "./core.ts";
+import { stateDirOf } from "./core.ts";
+import { presenceDir, presenceState } from "./core.ts";
+import { z } from "zod";
+import { git, gitOut } from "./exec.ts";
+import { normPath, samePath, type RepoProfile } from "./profiles.ts";
+import type { Ctx, WtEntry } from "./wt.ts";
+
+const MAX_ENTRIES = 25_000;
+const MAX_DEPTH = 64;
+const entrySchema = z.object({ name: z.string(), directory: z.boolean(), identity: z.string() });
+const evidenceSchema = z.object({
+  version: z.literal(1),
+  attempt: z.string().uuid(),
+  state: z.enum(["prepared", "deregistered"]),
+  target: z.string(),
+  root: z.string(),
+  repo: z.string(),
+  common: z.string(),
+  commonIdentity: z.string(),
+  admin: z.string(),
+  entries: z.array(entrySchema).min(1).max(MAX_ENTRIES),
+});
+type Evidence = z.infer<typeof evidenceSchema>;
+type Entry = z.infer<typeof entrySchema>;
+
+type RecoveryStatus = "ready" | "removed" | "absent" | "refused";
+export interface RecoveryResult {
+  path: string;
+  dryRun: boolean;
+  status: RecoveryStatus;
+  message: string;
+}
+
+function evidenceFile(c: Ctx, target: string): string {
+  const key = createHash("sha256").update(normPath(target)).digest("hex");
+  return path.join(stateDirOf(c.home), "wt", "residual", key + ".json");
+}
+
+function stat(file: string) {
+  try {
+    return fs.lstatSync(file, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function under(child: string, parent: string): boolean {
+  return normPath(child).startsWith(normPath(parent) + "/");
+}
+
+function canonicalDirectory(dir: string): string {
+  const info = stat(dir);
+  const real = info?.isDirectory() ? fs.realpathSync.native(dir) : null;
+  if (!real || !samePath(real, dir)) {
+    throw new Error("directory is missing, redirected, or not canonical");
+  }
+  return real;
+}
+
+function scope(c: Ctx, target: string): string {
+  const root = path.resolve(c.profiles.defaults.wtRoot);
+  if (!under(target, root)) throw new Error("path is outside the configured worktree root");
+  for (const repo of c.profiles.repos) {
+    for (const configured of [repo.base, ...repo.protected]) {
+      const real = stat(configured) ? fs.realpathSync.native(configured) : configured;
+      if ([configured, real].some((dir) => samePath(dir, target) || under(dir, target) || under(target, dir))) {
+        throw new Error("path overlaps a base or protected checkout");
+      }
+    }
+  }
+  return canonicalDirectory(root);
+}
+
+function gitDirectory(c: Ctx, cwd: string, flag: "--git-common-dir" | "--git-dir"): string {
+  const dir = gitOut(cwd, ["rev-parse", "--path-format=absolute", flag], c.env);
+  if (!dir || !path.isAbsolute(dir)) throw new Error("cannot verify repository identity");
+  return fs.realpathSync.native(dir);
+}
+
+function registrations(c: Ctx, repo: RepoProfile): string[] {
+  const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
+  const paths = listed.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice(9));
+  if (listed.code !== 0 || !paths.length || paths.some((dir) => !path.isAbsolute(dir))) {
+    throw new Error("cannot verify Git worktree registrations");
+  }
+  return paths;
+}
+
+function isRegistered(c: Ctx, repo: RepoProfile, target: string): boolean {
+  return registrations(c, repo).some((dir) => samePath(dir, target) ||
+    (stat(dir) !== null && samePath(fs.realpathSync.native(dir), target)));
+}
+
+function identity(info: fs.BigIntStats): string {
+  if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("filesystem identity is unavailable");
+  const id = [info.dev, info.ino, info.birthtimeNs];
+  // Git changes directory timestamps while removing children.
+  if (!info.isDirectory()) id.push(info.size, info.mtimeNs, info.ctimeNs);
+  return id.join(":");
+}
+
+function inventory(target: string, beforeGit = false): Entry[] {
+  const entries: Entry[] = [];
+  const seen = new Set<string>();
+  function visit(file: string, depth: number): void {
+    if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error("directory exceeds recovery inventory limits");
+    const info = stat(file);
+    // Normal cleanup separately unlinks this one link. It must be absent
+    // during recovery; it is never followed or authorized by the inventory.
+    if (beforeGit && depth === 1 && path.basename(file) === "node_modules" && info?.isSymbolicLink()) return;
+    if (!info || (!info.isDirectory() && !info.isFile()) || !samePath(fs.realpathSync.native(file), file)) {
+      throw new Error("directory contains a link, redirection, or unsupported entry");
+    }
+    if (info.isFile() && info.nlink !== 1n) throw new Error("directory contains a hard-linked file");
+    const name = path.relative(target, file);
+    const key = normPath(file);
+    if (seen.has(key)) throw new Error("ambiguous filenames in recovery inventory");
+    seen.add(key);
+    entries.push({ name, directory: info.isDirectory(), identity: identity(info) });
+    if (info.isDirectory()) {
+      const dir = fs.opendirSync(file);
+      try {
+        for (let child = dir.readSync(); child; child = dir.readSync()) {
+          visit(path.join(file, child.name), depth + 1);
+        }
+      } finally {
+        dir.closeSync();
+      }
+    }
+  }
+  visit(target, 0);
+  return entries;
+}
+
+export function prepareResidual(c: Ctx, repo: RepoProfile, e: WtEntry): Evidence {
+  const root = scope(c, e.path);
+  const target = canonicalDirectory(e.path);
+  const common = gitDirectory(c, repo.base, "--git-common-dir");
+  const admin = gitDirectory(c, target, "--git-dir");
+  if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) ||
+      !samePath(path.dirname(admin), path.join(common, "worktrees")) ||
+      !isRegistered(c, repo, target) ||
+      !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) ||
+      !samePath(path.resolve(admin, fs.readFileSync(path.join(admin, "gitdir"), "utf8").trim()), path.join(target, ".git"))) {
+    throw new Error("Git does not confirm that this directory belongs to the profiled repository");
+  }
+  const evidence: Evidence = {
+    version: 1, attempt: randomUUID(), state: "prepared", target, root, repo: repo.name,
+    common, commonIdentity: identity(fs.lstatSync(common, { bigint: true })), admin,
+    entries: inventory(target, true),
+  };
+  writeFileAtomic(evidenceFile(c, target), JSON.stringify(evidence));
+  return evidence;
+}
+
+export function clearResidualEvidence(c: Ctx, target: string): void {
+  fs.rmSync(evidenceFile(c, target), { force: true });
+}
+
+export function recordRemovalOutcome(c: Ctx, repo: RepoProfile, evidence: Evidence): boolean {
+  if (isRegistered(c, repo, evidence.target) || stat(evidence.admin)) return false;
+  const file = evidenceFile(c, evidence.target);
+  if (readEvidence(c, evidence.target)?.attempt !== evidence.attempt) throw new Error("cleanup evidence changed during Git removal");
+  if (stat(evidence.target)) {
+    writeFileAtomic(file, JSON.stringify({ ...evidence, state: "deregistered" }));
+  } else {
+    fs.unlinkSync(file);
+  }
+  return true;
+}
+
+function readEvidence(c: Ctx, target: string): Evidence | null {
+  const file = evidenceFile(c, target);
+  const info = stat(file);
+  if (!info) return null;
+  if (!info.isFile() || info.size > 16_000_000n) throw new Error("unsupported recovery evidence file");
+  return evidenceSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
+}
+
+function assertDeregistered(c: Ctx, evidence: Evidence, repo: RepoProfile): void {
+  const common = gitDirectory(c, repo.base, "--git-common-dir");
+  if (!samePath(common, evidence.common) || !samePath(path.dirname(evidence.admin), path.join(common, "worktrees")) ||
+      identity(fs.lstatSync(common, { bigint: true })) !== evidence.commonIdentity) {
+    throw new Error("recorded repository identity does not match the current profile");
+  }
+  if (isRegistered(c, repo, evidence.target) || stat(evidence.admin)) {
+    throw new Error("the worktree is still registered with Git");
+  }
+}
+
+function assertIdle(c: Ctx, target: string): void {
+  const overlaps = (dir: string) => {
+    const real = stat(dir) ? fs.realpathSync.native(dir) : dir;
+    return [dir, real].some((p) => samePath(p, target) || under(p, target));
+  };
+  if (overlaps(process.cwd())) throw new Error("the current process is using this worktree");
+  const dir = presenceDir(stateDirOf(c.home));
+  if (!stat(dir)) return;
+  for (const name of fs.readdirSync(dir).filter((name) => name.endsWith(".json"))) {
+    // Read only. The regular presence listing can prune stale records.
+    const rec = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+    if (typeof rec?.worktree !== "string" || rec.lastEvent === "stop") continue;
+    const state = presenceState(rec, c.now().getTime());
+    if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using this worktree");
+  }
+}
+
+function verifiedInventory(target: string, evidence: Evidence): Entry[] {
+  const previous = new Map(evidence.entries.map((entry) => [entry.name, entry]));
+  if (previous.size !== evidence.entries.length) throw new Error("ambiguous recovery inventory");
+  const entries = inventory(target);
+  for (const entry of entries) {
+    const before = previous.get(entry.name);
+    if (!before || entry.directory !== before.directory || entry.identity !== before.identity) {
+      throw new Error("directory or entry is new, changed, or has a different filesystem identity");
+    }
+  }
+  return entries;
+}
+
+async function removePinned(root: string, target: string, entries: Entry[], confirm: () => void): Promise<void> {
+  const { SystemRoot, TEMP, TMP } = process.env;
+  if (!SystemRoot || !path.isAbsolute(SystemRoot)) throw new Error("Windows backend unavailable");
+  const system = path.join(SystemRoot, "System32");
+  const host = path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
+  const helper = fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url));
+  const child = spawn(host, ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", helper], {
+    cwd: system, windowsHide: true, timeout: 120_000,
+    env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system },
+  });
+  const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
+  child.on("error", () => {}); // A failed spawn also closes, without the acknowledgements.
+  child.stdin.on("error", () => {}); // The verifier can refuse before it reads stdin.
+  let reason = "";
+  child.stderr.setEncoding("utf8").on("data", (s: string) => { reason = (reason + s).slice(-256); });
+  const lines = createInterface({ input: child.stdout });
+  let pinned = false;
+  let removed = false;
+  try {
+    child.stdin.write(JSON.stringify({ root, target, entries }) + "\n");
+    for await (const line of lines) {
+      if (!pinned && line === "pinned") {
+        confirm();
+        pinned = true;
+        child.stdin.end("apply\n");
+      } else if (pinned && !removed && line === "removed") {
+        removed = true;
+      } else {
+        throw new Error("unexpected Windows backend response");
+      }
+    }
+    if (await closed !== 0 || !removed) {
+      throw new Error(/^[a-zA-Z0-9 (),]{1,100}$/.test(reason.trim()) ? reason.trim() : "safe Windows deletion backend unavailable or interrupted");
+    }
+  } finally {
+    lines.close();
+    if (!removed && child.exitCode === null) child.kill();
+    await closed;
+  }
+}
+
+export async function recoverResidual(c: Ctx, requested: string, yes: boolean): Promise<RecoveryResult> {
+  const target = path.resolve(requested);
+  const result = (status: RecoveryStatus, message: string): RecoveryResult => ({ path: target, dryRun: !yes, status, message });
+  try {
+    if (process.platform !== "win32") throw new Error("residual recovery is supported on Windows only");
+    const root = scope(c, target);
+    canonicalDirectory(path.dirname(target));
+    if (!stat(target)) return result("absent", "directory is already absent");
+    canonicalDirectory(target);
+    const evidence = readEvidence(c, target);
+    if (!evidence || evidence.state !== "deregistered") throw new Error("no persisted pre-removal identity with confirmed Git deregistration");
+    const repo = c.profiles.repos.find((candidate) => candidate.name === evidence.repo && candidate.worktrees);
+    if (!repo || !samePath(evidence.target, target) || !samePath(evidence.root, root)) throw new Error("recorded recovery scope does not match");
+    assertDeregistered(c, evidence, repo);
+    assertIdle(c, target);
+    const entries = verifiedInventory(target, evidence);
+    if (!yes) return result("ready", "verified residual inventory and Git deregistration (Windows file sharing checked on apply)");
+    await removePinned(root, target, entries, () => {
+      assertDeregistered(c, evidence, repo);
+      assertIdle(c, target);
+      if (JSON.stringify(readEvidence(c, target)) !== JSON.stringify(evidence)) throw new Error("cleanup evidence changed during recovery");
+    });
+    if (stat(target)) throw new Error("directory still present after handle disposition");
+    return result("removed", "verified residual directory removed by handle");
+  } catch (error) {
+    return result("refused", (error as Error).message);
+  }
+}

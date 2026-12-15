@@ -1,0 +1,18 @@
+{
+  "schema": "dodd.tool/1",
+  "name": "wt_cleanup",
+  "title": "Clean up merged worktrees (dodd wt)",
+  "description": "A dry run unless confirm is true. Lists the worktrees of the granted projects, under the worktree root, that are clean, fully pushed, merged (or whose PR is merged or closed) and older than the minimum age, and keeps the rest with the reason. The dry run returns a confirm_token. With confirm: true and that confirm_token it removes exactly what the dry run showed: each removal first writes a ledger line with the undo command, every link in the worktree (node_modules or any other) is removed as a link without following it, and a removal is never forced. A confirm without the token of a current dry run is refused. Show the dry run to the user and get a yes before confirm.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "confirm": { "type": "boolean", "description": "true removes what the dry run showed; otherwise a dry run." },
+      "confirm_token": { "type": "string", "description": "The confirm_token the dry run returned. Required with confirm: true." },
+      "min_age_days": { "type": "integer", "minimum": 0, "maximum": 365, "description": "Raise the profile's cleanupMinAgeDays. A value below the profile's is ignored." }
+    }
+  },
+  "grants": ["task.get"],
+  "handler": "dist/mcp.mjs",
+  "timeoutMs": 120000,
+  "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false }
+}

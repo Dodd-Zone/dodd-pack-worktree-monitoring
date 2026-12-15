@@ -1,0 +1,43 @@
+{
+  "name": "@dodd/worktree-monitoring",
+  "version": "0.4.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "description": "Dodd Worktrees pack: the `dodd wt` engine (create, list, status, verify, land, cleanup), worktree health and the stage watcher.",
+  "files": [
+    "dodd.pack.yaml",
+    "bin",
+    "dist",
+    "THIRD_PARTY_NOTICES.md",
+    "docs",
+    "modules",
+    "src",
+    "tools",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "typecheck": "node scripts/build.mjs typecheck",
+    "selftest": "node scripts/build.mjs selftest",
+    "build": "node scripts/build.mjs build"
+  },
+  "dependencies": {
+    "yaml": "2.9.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.20",
+    "esbuild": "0.28.0",
+    "tsx": "4.22.4",
+    "typescript": "5.9.3"
+  },
+  "packageManager": "pnpm@9.15.0",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

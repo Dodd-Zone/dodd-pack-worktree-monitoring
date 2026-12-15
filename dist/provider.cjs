@@ -1,0 +1,314 @@
+"use strict";
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// src/provider.ts
+var provider_exports = {};
+__export(provider_exports, {
+  DROP_AFTER_MS: () => DROP_AFTER_MS,
+  MAX_SCAN_BYTES: () => MAX_SCAN_BYTES,
+  NO_SCAN: () => NO_SCAN,
+  PAGE_HREF: () => PAGE_HREF,
+  SOURCE: () => SOURCE,
+  STALE_AFTER_MS: () => STALE_AFTER_MS,
+  agoText: () => agoText,
+  attentionOf: () => attentionOf,
+  chipsOf: () => chipsOf,
+  createDashboardProvider: () => createDashboardProvider,
+  detailOf: () => detailOf,
+  needsOf: () => needsOf,
+  prCells: () => prCells,
+  quotePath: () => quotePath,
+  readScan: () => readScan,
+  resultOf: () => resultOf,
+  stateCells: () => stateCells,
+  tableOf: () => tableOf,
+  version: () => version
+});
+module.exports = __toCommonJS(provider_exports);
+var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_path = __toESM(require("node:path"), 1);
+var SOURCE = "worktrees";
+var PAGE_HREF = "/packs/worktree-monitoring/worktrees";
+var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
+var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
+var MAX_SCAN_BYTES = 5 * 1024 * 1024;
+var chip = (text, extra = {}) => ({ text, kind: "chip", ...extra });
+function quotePath(p) {
+  const slashed = p.replace(/\\/g, "/");
+  if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
+  return slashed.includes("'") ? `"${slashed}"` : `'${slashed}'`;
+}
+function agoText(iso, now) {
+  const ms = now - Date.parse(iso);
+  if (!Number.isFinite(ms)) return "at an unknown time";
+  const min = Math.max(0, Math.round(ms / 6e4));
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
+}
+var label = (r) => r.branch ?? import_node_path.default.basename(r.path);
+var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
+function stateCells(r, now = Date.now()) {
+  const c = [r.managed ? chip("Managed", { icon: "folder" }) : chip("External", { icon: "link", quiet: true })];
+  if (r.missing) c.push(chip("Missing on disk", { tone: "danger" }));
+  if (r.dirty) c.push(chip(`Uncommitted ${r.dirty}`, { tone: "warn" }));
+  if (r.unpushed) c.push(chip(`Unpushed ${r.unpushed}`, { tone: "warn" }));
+  if (r.verify && !r.missing) {
+    const when = agoText(r.verify.at, now);
+    if (!r.verify.ok) c.push(chip(`Verify failed (${r.verify.level}, ${when})`, { tone: "danger" }));
+    else if (r.proofStale === true) c.push(chip(`Proof stale (${r.verify.level}, ${when})`, { tone: "warn", icon: "clock" }));
+    else if (r.proofStale === false) c.push(chip(`Verified ${r.verify.level}, ${when}`, { tone: "ok" }));
+    else c.push(chip(`Evidence ${r.verify.level}, ${when}, not re-checked`, { icon: "info", quiet: true }));
+  }
+  return c;
+}
+function prCells(r) {
+  if (r.pr === void 0) return [chip("PR unknown", { icon: "info", quiet: true })];
+  if (r.pr === null) return [{ text: "none" }];
+  const state = r.pr.state.toLowerCase();
+  return [
+    /^https:\/\//.test(r.pr.url) ? { text: `#${r.pr.number}`, kind: "link", href: r.pr.url } : { text: `#${r.pr.number}` },
+    chip(`PR ${state}`, state === "merged" ? { tone: "ok" } : state === "open" ? { icon: "pipeline" } : {})
+  ];
+}
+function sessionCells(r) {
+  if (r.sessionState.word === "stopped") return [{ text: "stopped" }];
+  if (r.sessionState.word === "last seen" && r.sessionState.at) return [{ text: "last seen" }, { text: r.sessionState.at, kind: "age" }];
+  return [{ text: "unknown" }];
+}
+function detailOf(r, scanAt, now = Date.now()) {
+  const facts = [
+    { label: "Path", cells: [{ text: r.path }] },
+    { label: "Repo", cells: [{ text: `${r.repo}${r.project && r.project !== "?" ? ` (${r.project})` : ""}` }] },
+    { label: "Branch", cells: [{ text: r.branch ?? `detached at ${(r.head ?? "?").slice(0, 12)}` }] },
+    { label: "State", cells: stateCells(r, now) },
+    { label: "Pull request", cells: [...prCells(r), ...r.reviewDecision ? [{ text: `review: ${r.reviewDecision.toLowerCase().replace(/_/g, " ")}` }] : []] },
+    { label: "Verify", cells: r.verify ? [{ text: `${r.verify.level}, ${r.verify.ok ? "passed" : "failed"}` }, { text: r.verify.at, kind: "age" }] : [{ text: "no evidence recorded" }] },
+    { label: "Proof", cells: [{ text: !r.verify ? "nothing to compare" : r.proofStale === null ? "not checked in this scan" : r.proofStale ? "stale: changed since the evidence" : "matches the worktree" }] }
+  ];
+  if (r.tier) facts.push({ label: "Review tier", cells: [{ text: r.tier }] });
+  facts.push({ label: "Task", cells: [{ text: r.linkedTask ?? "none" }] });
+  facts.push({ label: "Session", cells: sessionCells(r) });
+  if (r.created) facts.push({ label: "Created", cells: [{ text: r.created, kind: "age" }] });
+  const blocks = [{
+    heading: "Cleanup",
+    text: !r.managed ? "Not made by dodd wt: no action is offered here, and cleanup does not offer to remove it." : r.cleanup.eligible ? "The cleanup policy would remove this worktree. Nothing is deleted from this page." : `The cleanup policy keeps it:
+${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`
+  }];
+  if (r.tier && r.tierReasons.length) blocks.push({ heading: `Why ${r.tier}`, text: r.tierReasons.slice(0, 6).map((x) => `- ${x}`).join("\n") });
+  let commands = [];
+  if (r.managed && !r.missing) {
+    commands.push({ label: "Status in a terminal", text: `dodd wt status ${quotePath(r.path)}` });
+    if (r.pr?.state !== "MERGED") commands.push({ label: "Land it (opens or updates the PR)", text: `dodd wt land ${quotePath(r.path)}` });
+    if (r.cleanup.eligible) {
+      commands.push({ label: "See what cleanup would remove (removes nothing)", text: "dodd wt cleanup --dry-run" });
+      commands.push({ label: "Remove every worktree cleanup allows, not only this one (keeps the undo ledger)", text: "dodd wt cleanup --yes" });
+    }
+    if (commands.length > 3) commands = commands.slice(commands.length - 3);
+  }
+  return {
+    title: label(r),
+    meta: `${r.repo} \xB7 ${r.managed ? "managed" : "external"}`,
+    facts,
+    blocks,
+    ...commands.length ? { commands } : {},
+    note: r.managed ? `From the scan of ${scanAt}. Nothing runs from this page: land and remove in a terminal.` : `External: not made by dodd wt, so no action is offered. From the scan of ${scanAt}.`
+  };
+}
+function needsOf(r, staleNote = "") {
+  const out = [];
+  {
+    const name = `${r.repo} ${label(r)}`;
+    const open = r.pr?.state === "OPEN";
+    if (open && r.tier === "T4" && r.reviewDecision !== "APPROVED" && !r.reviewAsked) {
+      out.push({
+        key: keyOf(`t4:${r.repo}:${label(r)}`),
+        severity: "attention",
+        title: `${name}: T4 PR waiting for your review`,
+        reason: `PR #${r.pr.number} is T4${r.tierReasons[0] ? ` (${r.tierReasons[0]})` : ""}; ${r.reviewDecision === void 0 ? "its review decision is unknown (gh could not say)" : "it has no approving review"}.${staleNote}`,
+        href: r.pr.url,
+        external: true
+      });
+    }
+    if (open && r.verify && r.proofStale === true) {
+      out.push({
+        key: keyOf(`stale:${r.repo}:${label(r)}`),
+        severity: "attention",
+        title: `${name}: proof stale on an open PR`,
+        reason: `It changed since its ${r.verify.level} verify. Run dodd wt verify in it before landing.${staleNote}`,
+        href: PAGE_HREF
+      });
+    }
+    if (r.missing) {
+      out.push({
+        key: keyOf(`missing:${r.repo}:${label(r)}`),
+        severity: "attention",
+        title: `${name}: missing on disk`,
+        reason: `Git still registers it, but the folder is gone. Run dodd wt cleanup to see what to do.${staleNote}`,
+        href: PAGE_HREF
+      });
+    }
+  }
+  return out;
+}
+function freshness(scan, now) {
+  const age = now - Date.parse(scan.at);
+  if (!(age <= DROP_AFTER_MS)) return null;
+  return { note: age > STALE_AFTER_MS ? ` (From a scan ${agoText(scan.at, now)}; it may be out of date.)` : "" };
+}
+function attentionOf(scan, now = Date.now()) {
+  const fresh = scan ? freshness(scan, now) : null;
+  if (!scan || !fresh) return [];
+  const out = scan.rows.flatMap((r) => needsOf(r, fresh.note));
+  const seen = /* @__PURE__ */ new Map();
+  return out.map((a) => {
+    const n = seen.get(a.key) ?? 0;
+    seen.set(a.key, n + 1);
+    return n ? { ...a, key: `${a.key}-${n}` } : a;
+  });
+}
+function chipsOf(scan, taskIds, now = Date.now()) {
+  const out = {};
+  const fresh = scan ? freshness(scan, now) : null;
+  if (!scan || !fresh) return out;
+  const rows = scan.rows;
+  for (const id of taskIds) {
+    const r = rows.find((x) => x.linkedTask === id);
+    if (!r) continue;
+    const name = label(r);
+    const chips = [{ label: name.length > 40 ? `${name.slice(0, 39)}\u2026` : name, icon: "branch", title: `${name} \u2014 ${r.path}${fresh.note}` }];
+    if (r.pr) chips.push({ label: `PR ${r.pr.state.toLowerCase()}`, ...r.pr.state === "MERGED" ? { tone: "ok" } : {}, title: r.pr.url });
+    else if (r.pr === void 0) chips.push({ label: "PR unknown", icon: "info" });
+    const words = stateCells(r, now).slice(1).filter((c) => c.tone === "danger" || c.tone === "warn" || c.tone === "ok");
+    const pressing = words.find((c) => c.tone === "danger") ?? words.find((c) => c.tone === "warn") ?? words[0];
+    if (pressing) chips.push({ label: pressing.text, ...pressing.tone ? { tone: pressing.tone } : {}, ...pressing.icon ? { icon: pressing.icon } : {} });
+    out[id] = chips.slice(0, 3);
+  }
+  return out;
+}
+function tableOf(scan, now = Date.now()) {
+  const items = {};
+  for (const r of scan.rows) {
+    const filters = [""];
+    if (needsOf(r).length) filters.push("needs-you");
+    filters.push(r.managed ? "managed" : "external");
+    if (r.pr?.state === "OPEN") filters.push("open-pr");
+    if (r.cleanup.eligible) filters.push("removable");
+    items[r.path] = {
+      group: r.repo,
+      sort: r.created ?? "",
+      filters,
+      cells: [
+        [{ text: label(r) }],
+        [{ text: r.path }],
+        stateCells(r, now),
+        prCells(r),
+        [{ text: r.linkedTask ?? "" }],
+        sessionCells(r),
+        r.created ? [{ text: r.created, kind: "age" }] : [{ text: "" }]
+      ],
+      detail: detailOf(r, scan.at, now)
+    };
+  }
+  return {
+    version: 1,
+    columns: [
+      { header: "Branch", mono: true, fill: true },
+      { header: "Path", mono: true, optional: true, dim: true },
+      { header: "State" },
+      { header: "PR" },
+      { header: "Task", mono: true, optional: true },
+      { header: "Session", optional: true },
+      { header: "Age", numeric: true, optional: true }
+    ],
+    filters: [
+      { id: "", label: "All" },
+      { id: "needs-you", label: "Needs you" },
+      { id: "managed", label: "Managed" },
+      { id: "external", label: "External" },
+      { id: "open-pr", label: "Open PR" },
+      { id: "removable", label: "Cleanup would remove" }
+    ],
+    empty: "No worktrees in the last scan.",
+    note: `Scanned ${agoText(scan.at, now)} (${scan.at}).${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,
+    items
+  };
+}
+var NO_SCAN = "No worktree scan yet. The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
+function resultOf(scan, now = Date.now()) {
+  if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now." };
+  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktrees", title: label(r), ...r.created ? { age_iso: r.created } : {} }));
+  const stale = now - Date.parse(scan.at) > STALE_AFTER_MS;
+  return { rows, cached: true, fetchedAt: scan.at, stale, ...scan.error && !scan.rows.length ? { error: scan.error } : {}, table: tableOf(scan, now) };
+}
+function readScan(file) {
+  try {
+    if (import_node_fs.default.statSync(file).size > MAX_SCAN_BYTES) return null;
+    const scan = JSON.parse(import_node_fs.default.readFileSync(file, "utf8"));
+    if (scan?.version !== 1 || !Array.isArray(scan.rows) || typeof scan.at !== "string") return null;
+    const rows = scan.rows.filter((r) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string" && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons));
+    return { ...scan, rows };
+  } catch {
+    return null;
+  }
+}
+var version = 1;
+function createDashboardProvider(context) {
+  const file = import_node_path.default.join(import_node_path.default.dirname(context.cacheDir), "packs", "worktree-monitoring", "scan.json");
+  const result = () => resultOf(readScan(file));
+  return {
+    readSource: async (_id) => result(),
+    cachedSource: (_id) => result(),
+    attention: (_id) => attentionOf(readScan(file)),
+    taskChips: (tasks) => chipsOf(readScan(file), tasks.map((t) => t.id))
+  };
+}
+// Annotate the CommonJS export names for ESM import in node:
+0 && (module.exports = {
+  DROP_AFTER_MS,
+  MAX_SCAN_BYTES,
+  NO_SCAN,
+  PAGE_HREF,
+  SOURCE,
+  STALE_AFTER_MS,
+  agoText,
+  attentionOf,
+  chipsOf,
+  createDashboardProvider,
+  detailOf,
+  needsOf,
+  prCells,
+  quotePath,
+  readScan,
+  resultOf,
+  stateCells,
+  tableOf,
+  version
+});

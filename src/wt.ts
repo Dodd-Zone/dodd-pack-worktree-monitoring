@@ -1,0 +1,1067 @@
+// dodd wt: one worktree tool for every harness (docs/worktrees.md).
+//
+// Every function takes the workspace (`home`) and the environment explicitly,
+// so self-tests and later MCP tools never touch the real workspace by accident.
+
+import fs from "node:fs";
+import path from "node:path";
+import { writeFileAtomic } from "./core.ts";
+import { stateDirOf } from "./core.ts";
+import { activeHold } from "./core.ts";
+import { listPresence } from "./core.ts";
+import { findLinks, removeLinks } from "./links.ts";
+import { redactLocal } from "./core.ts";
+import { parseGhAccounts } from "./core.ts";
+import { readMachineRegistry } from "./core.ts";
+import { gh, ghDisabled, ghTokenFor, git, gitOut, runShell, tail } from "./exec.ts";
+import { findRepo, loadProfiles, normPath, ownerRepo, ProfileError, samePath, type Profiles, type RepoProfile } from "./profiles.ts";
+import { projectScope, scopeProfiles } from "./scope.ts";
+import { appendLedger, appendRecord, callerSession, readRecords, type LedgerLine, type WorktreeRecord } from "./records.ts";
+import { askDecision, listDecisions } from "./core.ts";
+import { findProject, loadTaskSettings, openTaskStore } from "./core.ts";
+import { reviewMarkdown, reviewTier, type ReviewTierResult, type Tier } from "./review.ts";
+import { freshEvidence, verify as verifyLevel, type VerifyMode } from "./verify.ts";
+import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
+import { notePresence } from "./presence.ts";
+import { clearResidualEvidence, prepareResidual, recordRemovalOutcome, recoverResidual, type RecoveryResult } from "./residual.ts";
+
+export class WtError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WtError";
+  }
+}
+
+export interface WtOptions {
+  /** The workspace; default DODD_HOME. */
+  home?: string;
+  env?: NodeJS.ProcessEnv;
+  /** Progress lines (the CLI prints them). */
+  log?: (line: string) => void;
+  now?: () => Date;
+}
+
+export interface Ctx {
+  home: string;
+  env: NodeJS.ProcessEnv;
+  profiles: Profiles;
+  log: (line: string) => void;
+  now: () => Date;
+}
+
+export function resolveHome(opts: WtOptions = {}): string {
+  const env = opts.env ?? process.env;
+  const home = (opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME)?.trim();
+  if (!home) throw new WtError("DODD_HOME is not set: wt needs the workspace (where profiles/ and .dodd/ live). Set DODD_HOME or pass --home.");
+  const abs = path.resolve(home);
+  if (!fs.existsSync(abs)) throw new WtError(`Workspace not found: ${abs}`);
+  return abs;
+}
+
+export function context(opts: WtOptions): Ctx {
+  const home = resolveHome(opts);
+  return {
+    home,
+    env: opts.env ?? process.env,
+    profiles: scopeProfiles(loadProfiles(home)),
+    log: opts.log ?? (() => {}),
+    now: opts.now ?? (() => new Date()),
+  };
+}
+
+const SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
+const TASK_RE = /^T-\d{4,}$/;
+
+function isGitRepo(dir: string, env: NodeJS.ProcessEnv): boolean {
+  return fs.existsSync(dir) && gitOut(dir, ["rev-parse", "--git-dir"], env) !== null;
+}
+
+function checkCanonicalRemote(repo: RepoProfile, dir: string, env: NodeJS.ProcessEnv, pushing = false): void {
+  if (!repo.canonical) return;
+  const remote = gitOut(dir, ["remote", "get-url", ...(pushing ? ["--push", "--all"] : []), repo.remoteName], env);
+  const matches = (url: string) => {
+    const slug = /^(?:https:\/\/github\.com\/|ssh:\/\/git@(?:github\.com|ssh\.github\.com)(?::443)?\/|git@github\.com:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)\/?$/i.exec(url)?.[1];
+    return slug?.replace(/\.git$/i, "").toLowerCase() === repo.remote.toLowerCase();
+  };
+  if (!remote || remote.split(/\r?\n/).some((url) => !matches(url))) {
+    throw new WtError(`The bound clone's ${repo.remoteName} does not match repository ${repo.remote}.`);
+  }
+}
+
+function checkCanonicalBase(repo: RepoProfile, env: NodeJS.ProcessEnv): void {
+  if (!repo.canonical) return;
+  const top = gitOut(repo.base, ["rev-parse", "--show-toplevel"], env);
+  if (!top || !samePath(fs.realpathSync(top), fs.realpathSync(repo.base))) {
+    throw new WtError(`The clone binding for ${repo.project}/${repo.name} must be the checkout root.`);
+  }
+  checkCanonicalRemote(repo, repo.base, env);
+}
+
+/**
+ * A canonical repository may be worked on only when every binding agrees on one
+ * project: the linked task (by key, name or alias), the machine registry (no other
+ * project's directories or clones overlap this clone) and the profile itself.
+ */
+function checkCanonicalBindings(repo: RepoProfile, home: string, taskId: string | undefined): void {
+  if (!repo.canonical) return;
+  const content = path.join(home, "content");
+  const settings = loadTaskSettings(content);
+  if (settings.error) throw new WtError("Task project settings are invalid; fix them before creating a worktree.");
+  if (taskId) {
+    const store = openTaskStore({ contentDir: content, stateDir: stateDirOf(home) });
+    const task = store.get(taskId);
+    if (!task) throw new WtError(`Task ${taskId} does not identify a compatible work record for repository ${repo.project}/${repo.name}.`);
+    if (task.project) {
+      const linked = findProject(settings, task.project);
+      if (!linked || linked.key !== repo.project) {
+        throw new WtError(`Task ${taskId} does not identify a compatible work record for repository ${repo.project}/${repo.name}: it belongs to a different project.`);
+      }
+    }
+  }
+  const physical = (dir: string) => { try { return normPath(fs.realpathSync(dir)); } catch { return normPath(dir); } };
+  const inside = (outer: string, inner: string) => inner === outer || inner.startsWith(`${outer}/`);
+  const base = physical(repo.base);
+  let machine: ReturnType<typeof readMachineRegistry>;
+  try { machine = readMachineRegistry(home); } catch { throw new WtError("The private machine registry is invalid."); }
+  for (const [key, binding] of Object.entries(machine.registry.projects ?? {})) {
+    if (key === repo.project) continue;
+    const others = [...(binding.dirs ?? []), ...Object.values(binding.repos ?? {}).map((r) => r.base)].filter((d): d is string => !!d);
+    if (others.some((dir) => { const other = physical(dir); return inside(other, base) || inside(base, other); })) {
+      throw new WtError(`The clone for ${repo.project}/${repo.name} overlaps a directory bound to project ${key}.`);
+    }
+  }
+}
+
+/**
+ * What the push itself will authenticate as, which is not the GitHub CLI account.
+ * Only verifiable for HTTPS remotes whose credential helper is the GitHub CLI's:
+ * then it is that CLI's active account. Otherwise it says so and verifies nothing.
+ */
+export function transportIdentity(dir: string, repo: RepoProfile, env: NodeJS.ProcessEnv): { transport: "https" | "ssh" | "unknown"; verified: string | null; text: string } {
+  const url = gitOut(dir, ["remote", "get-url", "--push", repo.remoteName], env) ?? "";
+  const transport: "https" | "ssh" | "unknown" = /^https:\/\//i.test(url) ? "https" : /^(?:ssh:\/\/|git@)/i.test(url) ? "ssh" : "unknown";
+  if (transport === "https") {
+    const helper = gitOut(dir, ["config", "--get-urlmatch", "credential.helper", url], env) ?? "";
+    if (/gh(?:\.exe)?"?\s+auth\s+git-credential/.test(helper)) {
+      const user = gh(["api", "user", "--hostname", "github.com", "--jq", ".login"], { ...env, GH_HOST: "github.com" }, dir);
+      const login = user?.code === 0 ? user.stdout.trim() : "";
+      if (/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return { transport, verified: login, text: `Git push over HTTPS uses the GitHub CLI credential helper as @${login}` };
+    }
+    return { transport, verified: null, text: "Git push over HTTPS; the account comes from the credential helper and is not verified" };
+  }
+  if (transport === "ssh") return { transport, verified: null, text: "Git push over SSH; the account comes from the SSH key and is not verified" };
+  return { transport, verified: null, text: "Git push identity is not verified" };
+}
+
+function isIgnored(worktree: string, rel: string, env: NodeJS.ProcessEnv): boolean {
+  return git(worktree, ["check-ignore", "-q", "--no-index", rel.replace(/\\/g, "/")], env).code === 0;
+}
+
+export function wtPathFor(profiles: Profiles, repo: RepoProfile, slug: string): string {
+  return path.join(profiles.defaults.wtRoot, repo.name, slug);
+}
+
+// ---------------------------------------------------------------- validate
+
+export interface RepoCheck {
+  repo: string;
+  project: string;
+  base: string;
+  ok: boolean;
+  problems: string[];
+  notes: string[];
+}
+
+/** Read-only: schema (by loading), base exists and is a repo, baseRef resolves locally. No fetch. */
+export function validateProfiles(opts: WtOptions = {}): { home: string; wtRoot: string; repos: RepoCheck[]; warnings: string[] } {
+  const c = context(opts);
+  const repos = c.profiles.repos.map((r): RepoCheck => {
+    const problems: string[] = [];
+    const notes: string[] = [];
+    if (!fs.existsSync(r.base)) problems.push(`base not found: ${r.base}`);
+    else if (!isGitRepo(r.base, c.env)) problems.push(`base is not a git repository: ${r.base}`);
+    else {
+      if (r.worktrees && gitOut(r.base, ["rev-parse", "--verify", "--quiet", `${r.baseRef}^{commit}`], c.env) === null)
+        problems.push(`baseRef ${r.baseRef} does not resolve in the base (fetch it, or fix baseRef)`);
+      const url = gitOut(r.base, ["remote", "get-url", r.remoteName], c.env);
+      const want = ownerRepo(r.remote);
+      const have = url ? ownerRepo(url) : null;
+      if (r.canonical) {
+        try { checkCanonicalBase(r, c.env); } catch (error) { problems.push((error as Error).message); }
+      } else if (!url) problems.push(`the base has no remote "${r.remoteName}"`);
+      else if (want && have && want.toLowerCase() !== have.toLowerCase()) problems.push(`remote ${r.remote} does not match the base's ${r.remoteName} (${have})`);
+      for (const cp of r.copy) {
+        const src = path.isAbsolute(cp.from) ? cp.from : path.join(r.base, cp.from);
+        notes.push(`copy ${cp.from} -> ${cp.to}: ${fs.existsSync(src) ? "present" : "missing (will be skipped)"}`);
+      }
+      if (r.setup === "link-node-modules") notes.push(`node_modules in base: ${fs.existsSync(path.join(r.base, "node_modules")) ? "present" : "missing"}`);
+    }
+    for (const p of r.protected) if (!fs.existsSync(p)) notes.push(`protected path not found: ${p}`);
+    if (!ownerRepo(r.remote)) notes.push(`remote "${r.remote}" is not owner/name or a GitHub URL: gh calls will be skipped`);
+    return { repo: r.name, project: r.project, base: r.base, ok: problems.length === 0, problems, notes };
+  });
+  return { home: c.home, wtRoot: c.profiles.defaults.wtRoot, repos, warnings: c.profiles.warnings };
+}
+
+// ---------------------------------------------------------------- create
+
+export interface CreateArgs {
+  repo: string;
+  slug: string;
+  task?: string;
+  fix?: boolean;
+  from?: string;
+  noFetch?: boolean;
+}
+
+export interface CreateResult {
+  repo: string;
+  path: string;
+  branch: string;
+  from: string;
+  copied: Array<{ from: string; to: string; status: "copied" | "missing" | "not-ignored" | "exists" }>;
+  setup: { kind: string; status: "ok" | "skipped" | "failed"; detail?: string };
+  warnings: string[];
+  record: WorktreeRecord;
+  /** How to add the worktree folder to the session working on it (docs/worktrees.md). */
+  addFolder: AddFolderHint;
+}
+
+export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
+  const c = context(opts);
+  const repo = findRepo(c.profiles, args.repo);
+  if (!repo.worktrees) throw new WtError(`${repo.name} is worked on in place (worktrees: false in ${repo.file}); wt does not make worktrees of it.`);
+  if (!SLUG_RE.test(args.slug)) throw new WtError(`Bad slug "${args.slug}": letters, digits, '.', '_' and '-' only, no slashes.`);
+  if (args.task && !TASK_RE.test(args.task)) throw new WtError(`Bad task id "${args.task}": expected T-NNNN.`);
+  if (!isGitRepo(repo.base, c.env)) throw new WtError(`Base clone not found or not a git repo: ${repo.base}`);
+  checkCanonicalBase(repo, c.env);
+  checkCanonicalBindings(repo, c.home, args.task);
+
+  const warnings: string[] = [];
+  const wtPath = wtPathFor(c.profiles, repo, args.slug);
+  const branch = (args.fix ? repo.branchPrefix.fix : repo.branchPrefix.feature) + args.slug;
+  if (fs.existsSync(wtPath)) throw new WtError(`Already exists: ${wtPath}`);
+  if (gitOut(repo.base, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], c.env) !== null)
+    throw new WtError(`Branch ${branch} already exists in ${repo.base}; pick another slug or use the existing branch.`);
+
+  if (!args.noFetch) {
+    c.log(`fetch ${repo.remoteName} in ${repo.base}`);
+    const f = git(repo.base, ["fetch", repo.remoteName, "--prune"], c.env);
+    if (f.code !== 0) warnings.push(`git fetch ${repo.remoteName} failed; using the last fetched ${repo.baseRef} (${tail(f.stderr, 2)})`);
+  }
+  const from = args.from ?? repo.baseRef;
+  if (gitOut(repo.base, ["rev-parse", "--verify", "--quiet", `${from}^{commit}`], c.env) === null)
+    throw new WtError(`${from} does not resolve in ${repo.base}.`);
+
+  fs.mkdirSync(path.dirname(wtPath), { recursive: true });
+  c.log(`git -C ${repo.base} worktree add --no-track -b ${branch} ${wtPath} ${from}`);
+  const add = git(repo.base, ["worktree", "add", "--no-track", "-b", branch, wtPath, from], c.env);
+  if (add.code !== 0) throw new WtError(`git worktree add failed:\n${tail(add.stderr || add.stdout, 10)}`);
+
+  // Copy listed files. Never print contents; refuse a target git would track.
+  const copied: CreateResult["copied"] = [];
+  for (const cp of repo.copy) {
+    const src = path.isAbsolute(cp.from) ? cp.from : path.join(repo.base, cp.from);
+    const dst = path.join(wtPath, cp.to);
+    if (!fs.existsSync(src)) {
+      copied.push({ from: cp.from, to: cp.to, status: "missing" });
+      warnings.push(`copy skipped: ${cp.from} not found`);
+      continue;
+    }
+    if (fs.existsSync(dst)) {
+      copied.push({ from: cp.from, to: cp.to, status: "exists" });
+      warnings.push(`copy skipped: ${cp.to} already exists in the worktree (tracked file?)`);
+      continue;
+    }
+    if (!isIgnored(wtPath, cp.to, c.env)) {
+      copied.push({ from: cp.from, to: cp.to, status: "not-ignored" });
+      warnings.push(`copy refused: ${cp.to} is not gitignored in ${repo.name}, so it could be committed`);
+      continue;
+    }
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+    copied.push({ from: cp.from, to: cp.to, status: "copied" });
+  }
+
+  // Setup step.
+  let setup: CreateResult["setup"] = { kind: repo.setup, status: "skipped" };
+  if (repo.setup === "link-node-modules") {
+    const target = path.join(repo.base, "node_modules");
+    const link = path.join(wtPath, "node_modules");
+    if (!fs.existsSync(target)) {
+      setup = { kind: repo.setup, status: "skipped", detail: `no node_modules in ${repo.base}` };
+      warnings.push(`setup skipped: no node_modules in the base; install there first`);
+    } else if (!isIgnored(wtPath, "node_modules/", c.env)) {
+      // (trailing slash: the path does not exist yet, so git must be told it is a folder)
+      setup = { kind: repo.setup, status: "skipped", detail: "node_modules is not gitignored" };
+      warnings.push("setup skipped: node_modules is not gitignored in this repo");
+    } else {
+      // A junction on Windows (no admin rights needed); a directory symlink elsewhere.
+      fs.symlinkSync(target, link, "junction");
+      setup = { kind: repo.setup, status: "ok", detail: `junction ${link} -> ${target}` };
+      // A folder-only pattern ("node_modules/") matches a Windows junction but not
+      // a symlink, which git sees as a file: the link would show as untracked and
+      // could be committed. Exclude it in the repo's info/exclude (local, never
+      // committed, matches both forms) so the worktree stays clean.
+      const shown = gitOut(wtPath, ["status", "--porcelain", "--", "node_modules"], c.env);
+      if (shown) {
+        const exclude = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], c.env);
+        if (exclude) {
+          fs.mkdirSync(path.dirname(exclude), { recursive: true });
+          const prev = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
+          fs.appendFileSync(exclude, `${prev && !prev.endsWith("\n") ? "\n" : ""}/node_modules\n`, "utf8");
+        }
+        const still = gitOut(wtPath, ["status", "--porcelain", "--", "node_modules"], c.env);
+        if (still) {
+          fs.unlinkSync(link);
+          setup = { kind: repo.setup, status: "failed", detail: "the node_modules link showed as untracked; link removed" };
+          warnings.push("setup undone: git would track the node_modules link; install in the worktree instead");
+        } else {
+          setup.detail += " (added /node_modules to info/exclude: the repo's folder-only ignore pattern does not match a link)";
+          warnings.push(`added /node_modules to ${exclude} so git ignores the link`);
+        }
+      }
+    }
+  } else if (repo.setup !== "none") {
+    c.log(`setup: ${repo.setup}`);
+    const r = runShell(repo.setup, wtPath, c.env);
+    setup = { kind: "command", status: r.code === 0 ? "ok" : "failed", detail: `exit ${r.code}\n${tail(r.stdout + r.stderr, 15)}` };
+    if (r.code !== 0) warnings.push(`setup command failed (exit ${r.code}); the worktree is there, fix and rerun it by hand`);
+  }
+
+  const who = callerSession(c.env);
+  const at = c.now().toISOString();
+  const record: WorktreeRecord = {
+    event: "create",
+    at,
+    repo: repo.name,
+    path: wtPath,
+    branch,
+    task: args.task ?? null,
+    session: who.session,
+    harness: who.harness,
+    created: at,
+  };
+  appendRecord(c.home, record);
+  notePresence({ home: c.home, env: c.env, worktree: wtPath, branch, at });
+  return { repo: repo.name, path: wtPath, branch, from, copied, setup, warnings, record, addFolder: addFolderHint(wtPath) };
+}
+
+// ---------------------------------------------------------------- list / status
+
+export interface PrInfo {
+  number: number;
+  state: string;
+  url: string;
+  isDraft?: boolean;
+  /** gh's updatedAt: the PR's last activity (commit, comment, review, edit). Missing in scans made before this field. */
+  updatedAt?: string;
+}
+
+/** An open PR with no activity for this many days needs a person (docs/worktrees.md, "Attention report"). */
+export const STALE_PR_DAYS = 7;
+
+/**
+ * Whole days since an open PR's last activity when that is STALE_PR_DAYS or
+ * more, else null: not open, active, or no updatedAt (an older scan), which
+ * counts as not stale.
+ */
+export function prStaleDays(pr: PrInfo | null | undefined, now: Date = new Date()): number | null {
+  if (!pr || pr.state !== "OPEN" || !pr.updatedAt) return null;
+  const t = Date.parse(pr.updatedAt);
+  if (!Number.isFinite(t)) return null;
+  const days = (now.getTime() - t) / 86_400_000;
+  return days >= STALE_PR_DAYS ? Math.floor(days) : null;
+}
+
+export interface WtEntry {
+  repo: string;
+  project: string;
+  path: string;
+  /** wt: under wtRoot; other: another linked worktree; base: the base clone; unknown: a folder under wtRoot git does not know. */
+  kind: "wt" | "other" | "base" | "unknown";
+  exists: boolean;
+  prunable: boolean;
+  branch: string | null;
+  head: string | null;
+  dirty: number | null;
+  unpushed: number | null;
+  upstream: string | null;
+  upstreamGone: boolean;
+  mergedIntoBase: boolean | null;
+  /** null: no PR; undefined: unknown (gh unavailable or no branch). */
+  pr: PrInfo | null | undefined;
+  task: string | null;
+  session: string | null;
+  harness: string | null;
+  created: string | null;
+  ageDays: number | null;
+  isProtected: boolean;
+}
+
+interface PorcelainEntry {
+  path: string;
+  head: string | null;
+  branch: string | null;
+  bare: boolean;
+  prunable: boolean;
+}
+
+function worktreeList(base: string, env: NodeJS.ProcessEnv): PorcelainEntry[] {
+  const out = gitOut(base, ["worktree", "list", "--porcelain"], env);
+  if (out === null) return [];
+  const entries: PorcelainEntry[] = [];
+  let cur: PorcelainEntry | null = null;
+  for (const line of out.split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) {
+      if (cur) entries.push(cur);
+      cur = { path: path.resolve(line.slice(9)), head: null, branch: null, bare: false, prunable: false };
+    } else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5);
+    else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
+    else if (cur && line === "bare") cur.bare = true;
+    else if (cur && line.startsWith("prunable")) cur.prunable = true;
+  }
+  if (cur) entries.push(cur);
+  return entries;
+}
+
+export function isUnder(child: string, parent: string): boolean {
+  const c = normPath(child);
+  const p = normPath(parent);
+  return c.startsWith(p + "/");
+}
+
+/**
+ * The environment for gh calls about one repo: with the profile's `ghUser`,
+ * GH_TOKEN is that account's token (over any GH_TOKEN or DODD_GH_ACCOUNTS
+ * routing). A missing account is an error, never a fallback to the default one.
+ */
+export function repoGhEnv(repo: Pick<RepoProfile, "name" | "ghUser">, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (!repo.ghUser || ghDisabled(env)) return env;
+  try {
+    return { ...env, GH_TOKEN: ghTokenFor(repo.ghUser, env) };
+  } catch (e) {
+    throw new WtError(`${repo.name}: ${(e as Error).message}`);
+  }
+}
+
+/** The --assignee for a repo's PRs: its own prAssignee, else the defaults'. */
+export function prAssigneeFor(c: Ctx, repo: RepoProfile): string {
+  return repo.prAssignee ?? c.profiles.defaults.prAssignee;
+}
+
+class PrLookup {
+  private available: boolean | null = null;
+  private cache = new Map<string, PrInfo | null | undefined>();
+  constructor(private env: NodeJS.ProcessEnv) {}
+  get(repo: RepoProfile, branch: string | null): PrInfo | null | undefined {
+    if (!branch) return undefined;
+    const slug = ownerRepo(repo.remote);
+    if (!slug) return undefined;
+    const key = `${slug}#${branch}`;
+    if (this.cache.has(key)) return this.cache.get(key);
+    let result: PrInfo | null | undefined = undefined;
+    if (this.available !== false) {
+      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt", "--limit", "5"], repoGhEnv(repo, this.env));
+      if (r === null) this.available = false;
+      else if (r.code === 0) {
+        this.available = true;
+        try {
+          const rows = JSON.parse(r.stdout || "[]") as PrInfo[];
+          // Prefer an open PR, then the newest.
+          result = rows.find((x) => x.state === "OPEN") ?? rows.sort((a, b) => b.number - a.number)[0] ?? null;
+        } catch {
+          result = undefined;
+        }
+      }
+    }
+    this.cache.set(key, result);
+    return result;
+  }
+}
+
+function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: string, kind: WtEntry["kind"], records: Map<string, WorktreeRecord>, prs: PrLookup): WtEntry {
+  const exists = fs.existsSync(wtPath);
+  const rec = records.get(normPath(wtPath));
+  const entry: WtEntry = {
+    repo: repo.name,
+    project: repo.project,
+    path: wtPath,
+    kind,
+    exists,
+    prunable: p?.prunable ?? false,
+    branch: p?.branch ?? null,
+    head: p?.head ?? null,
+    dirty: null,
+    unpushed: null,
+    upstream: null,
+    upstreamGone: false,
+    mergedIntoBase: null,
+    pr: undefined,
+    task: rec?.task ?? null,
+    session: rec?.session ?? null,
+    harness: rec?.harness ?? null,
+    created: rec?.created ?? null,
+    ageDays: null,
+    isProtected: repo.protected.some((x) => samePath(x, wtPath)),
+  };
+  const createdMs = rec?.created ? Date.parse(rec.created) : exists ? fs.statSync(wtPath).birthtimeMs || fs.statSync(wtPath).mtimeMs : NaN;
+  if (!Number.isNaN(createdMs)) {
+    entry.ageDays = Math.max(0, (c.now().getTime() - createdMs) / 86_400_000);
+    if (!entry.created) entry.created = new Date(createdMs).toISOString();
+  }
+  if (!exists || kind === "unknown" || entry.prunable) return entry;
+  const status = gitOut(wtPath, ["status", "--porcelain"], c.env);
+  entry.dirty = status === null ? null : status.split(/\r?\n/).filter(Boolean).length;
+  const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
+  entry.unpushed = unpushed === null ? null : Number(unpushed);
+  if (entry.branch) {
+    entry.upstream = gitOut(wtPath, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", `${entry.branch}@{u}`], c.env);
+    const track = gitOut(wtPath, ["for-each-ref", "--format=%(upstream:track)", `refs/heads/${entry.branch}`], c.env);
+    entry.upstreamGone = track === "[gone]";
+  }
+  if (gitOut(wtPath, ["rev-parse", "--verify", "--quiet", `${repo.baseRef}^{commit}`], c.env) !== null)
+    entry.mergedIntoBase = git(wtPath, ["merge-base", "--is-ancestor", "HEAD", repo.baseRef], c.env).code === 0;
+  if (kind !== "base") entry.pr = prs.get(repo, entry.branch);
+  return entry;
+}
+
+export interface ListArgs {
+  all?: boolean;
+  /** Skip gh (faster, offline). */
+  noPr?: boolean;
+}
+
+export function list(args: ListArgs = {}, opts: WtOptions = {}): WtEntry[] {
+  const c = context(opts);
+  return listWith(c, args);
+}
+
+function listWith(c: Ctx, args: ListArgs): WtEntry[] {
+  const records = readRecords(c.home);
+  const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
+  const wtRoot = c.profiles.defaults.wtRoot;
+  const out: WtEntry[] = [];
+  const known = new Set<string>();
+  for (const repo of c.profiles.repos) {
+    if (!isGitRepo(repo.base, c.env)) continue;
+    for (const p of worktreeList(repo.base, c.env)) {
+      if (p.bare) continue;
+      known.add(normPath(p.path));
+      const kind: WtEntry["kind"] = samePath(p.path, repo.base) ? "base" : isUnder(p.path, wtRoot) ? "wt" : "other";
+      if (!args.all && kind !== "wt") continue;
+      out.push(describe(c, repo, p, p.path, kind, records, prs));
+    }
+  }
+  // Folders under <wtRoot>/<repo>/ that no profiled repo lists as a worktree.
+  if (fs.existsSync(wtRoot)) {
+    for (const repoDir of fs.readdirSync(wtRoot, { withFileTypes: true })) {
+      if (!repoDir.isDirectory()) continue;
+      const repo = c.profiles.repos.find((r) => r.name.toLowerCase() === repoDir.name.toLowerCase());
+      if (!repo && projectScope()) continue; // a scoped MCP call never looks into another project's folders
+      for (const d of fs.readdirSync(path.join(wtRoot, repoDir.name), { withFileTypes: true })) {
+        if (!d.isDirectory()) continue;
+        const p = path.join(wtRoot, repoDir.name, d.name);
+        if (known.has(normPath(p))) continue;
+        const stub: RepoProfile = repo ?? ({ name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" } as unknown as RepoProfile);
+        out.push(describe(c, stub, null, p, "unknown", records, prs));
+      }
+    }
+  }
+  return out;
+}
+
+/** The profiled repo a worktree path belongs to, from git's common dir. */
+export function repoForPath(c: Ctx, wtPath: string): RepoProfile {
+  const common = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"], c.env);
+  if (common === null) throw new WtError(`Not a git worktree: ${wtPath}`);
+  const base = path.dirname(path.resolve(common));
+  const repo = c.profiles.repos.find((r) => samePath(r.base, base));
+  if (!repo) throw new WtError(`${wtPath} belongs to ${base}, which no profile lists as a base.`);
+  return repo;
+}
+
+export interface StatusResult extends WtEntry {
+  aheadOfBase: number | null;
+  behindBase: number | null;
+  baseRef: string;
+  verify: RepoProfile["verify"];
+  landing: string;
+}
+
+export function status(wtPath: string, opts: WtOptions = {}): StatusResult {
+  const c = context(opts);
+  const abs = path.resolve(wtPath);
+  const repo = repoForPath(c, abs);
+  const p = worktreeList(repo.base, c.env).find((x) => samePath(x.path, abs)) ?? null;
+  if (!p) throw new WtError(`${abs} is not registered as a worktree of ${repo.base}`);
+  const kind: WtEntry["kind"] = samePath(abs, repo.base) ? "base" : isUnder(abs, c.profiles.defaults.wtRoot) ? "wt" : "other";
+  const e = describe(c, repo, p, abs, kind, readRecords(c.home), new PrLookup(c.env));
+  const counts = gitOut(abs, ["rev-list", "--left-right", "--count", `HEAD...${repo.baseRef}`], c.env);
+  const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null];
+  return { ...e, aheadOfBase: ahead ?? null, behindBase: behind ?? null, baseRef: repo.baseRef, verify: repo.verify, landing: repo.landing };
+}
+
+// ---------------------------------------------------------------- land
+
+export interface VerifyEvidence {
+  command: string;
+  exit: number;
+  tail: string;
+}
+
+export interface LandArgs {
+  path: string;
+  title?: string;
+  /** A file whose text goes at the top of the PR body. */
+  bodyFile?: string;
+  draft?: boolean;
+  /** When the tier needs full or deep evidence that is missing or stale, run that verify instead of refusing. */
+  runMissing?: boolean;
+}
+
+/** What `wt land` asks for besides its own quick run (decision V-N2). */
+export interface LandEvidence {
+  /** The level the review tier requires: T0-T2 quick, T3 full, T4 full (deep when the profile has verify.deep). */
+  required: VerifyMode;
+  /** How it was met: land's own quick run, saved fresh evidence, or a run by --run-missing. */
+  satisfiedBy: "land-quick" | "saved" | "run";
+  at?: string;
+  seed?: number | null;
+  evidenceFile?: string;
+}
+
+/** The evidence level a review tier requires (decision V-N2). An unknown tier asks for quick only. */
+export function requiredLevel(tier: Tier | undefined, repo: Pick<RepoProfile, "verify">): VerifyMode {
+  if (tier === "T4") return repo.verify.deep.length ? "deep" : "full";
+  if (tier === "T3") return "full";
+  return "quick";
+}
+
+export interface LandResult {
+  repo: string;
+  path: string;
+  branch: string;
+  stage: "verify" | "rebase" | "push" | "pr" | "done";
+  ok: boolean;
+  message: string;
+  verify: VerifyEvidence[];
+  conflicts?: string[];
+  pr?: string;
+  bodyFile?: string;
+  /** The review tier (docs/worktrees.md, "Review tiers"), once verify passed. */
+  review?: ReviewTierResult;
+  /** T4: the Needs-you question raised for the PR. */
+  decision?: string;
+  /** Whether the PR is a draft (always for T4). */
+  draft?: boolean;
+  /** The evidence level the tier required and how it was met. */
+  evidence?: LandEvidence;
+}
+
+/** T4: one Needs-you question per PR, asking a person to review it. Best effort. */
+function askForReview(c: Ctx, repoName: string, branch: string, url: string, t: ReviewTierResult, rec: WorktreeRecord | undefined): string | undefined {
+  const marker = `wt-land-review: ${url}`;
+  try {
+    const stateDir = stateDirOf(c.home);
+    if (listDecisions(stateDir).some((d) => d.context?.split("\n").some((line) => line.trim() === marker))) return undefined;
+    const asked_by = rec?.task
+      ? { kind: "task" as const, ref: rec.task }
+      : rec?.session
+        ? { kind: "session" as const, ref: rec.session }
+        : { kind: "job" as const, ref: "wt-land" };
+    const d = askDecision(stateDir, {
+      question: `${repoName} ${branch}: T4 PR needs your review before it is marked ready`,
+      options: ["Reviewed, mark it ready", "Needs changes"],
+      allow_other: true,
+      context: [`PR: ${url} (opened as a draft by \`wt land\`).`, ...t.reasons.slice(0, 6).map((r) => `- ${r}`), marker].join("\n").slice(0, 2000),
+      asked_by,
+    });
+    return d.id;
+  } catch (e) {
+    c.log(`could not raise the Needs-you question: ${(e as Error).message}`);
+    return undefined;
+  }
+}
+
+export function runVerify(commands: string[], cwd: string, env: NodeJS.ProcessEnv, log: (s: string) => void): VerifyEvidence[] {
+  const out: VerifyEvidence[] = [];
+  for (const command of commands) {
+    log(`verify: ${command}`);
+    const r = runShell(command, cwd, env);
+    out.push({ command, exit: r.code, tail: tail(`${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`, 30) });
+    if (r.code !== 0) break;
+  }
+  return out;
+}
+
+function evidenceMarkdown(ev: VerifyEvidence[]): string {
+  if (!ev.length) return "No `verify.quick` commands in the profile.\n";
+  return ev
+    .map((e) => `### \`${e.command}\`: exit ${e.exit}\n\n\`\`\`text\n${e.tail.replace(/```/g, "'''") || "(no output)"}\n\`\`\`\n`)
+    .join("\n");
+}
+
+/**
+ * Before landing: warn when a release hold is in force for the repo (decision
+ * C-N3: merging into the base branch now adds commits to the release PR), and
+ * name the other sessions on the repo from the presence feed, so the agent may
+ * tell them (SendMessage; optional, C-N5: the stage.moved notice reaches them
+ * anyway once the PR is merged). Never fails the land.
+ */
+export function landNotices(home: string, slug: string | null, abs: string, baseBranch: string, log: (s: string) => void): void {
+  if (!slug) return;
+  try {
+    const stateDir = stateDirOf(home);
+    const hold = activeHold(stateDir, slug);
+    if (hold) log(`warning: release hold on ${slug}: ${hold.text} Landing opens or updates a PR; do not merge it into ${baseBranch} until the release is finished.`);
+    const others = listPresence(stateDir, { repo: slug }).filter((r) => !(r.worktree && samePath(r.worktree, abs)));
+    if (others.length) {
+      const names = others.slice(0, 5).map((r) => `${r.session.slice(0, 8)} (${r.state}, ${r.branch ?? "detached"}${r.task ? `, ${r.task}` : ""})`);
+      log(`other sessions on ${slug}: ${names.join("; ")}. They get a stage.moved notice once this PR is merged; you may also tell them with SendMessage.`);
+    }
+  } catch {
+    /* notices are a courtesy */
+  }
+}
+
+function landEvidenceMarkdown(e: LandEvidence): string {
+  if (e.required === "quick") return "";
+  const how = e.satisfiedBy === "run" ? "run by `wt land --run-missing`" : "saved evidence of the rebased worktree";
+  const seed = e.seed !== undefined && e.seed !== null ? `, seed ${e.seed}` : "";
+  return `\n**The review tier required \`verify --${e.required}\`:** passed (${how}, ${e.at ?? "?"}${seed}). Evidence: \`${e.evidenceFile ?? "?"}\`\n`;
+}
+
+/**
+ * Land a worktree (docs/worktrees.md). When a PR was opened or updated, the
+ * calling session's presence record gets the worktree, branch and landed[], and
+ * one session.landed activity line is written; refusals and failures write none.
+ */
+export function land(args: LandArgs, opts: WtOptions = {}): LandResult {
+  const c = context(opts);
+  const r = landInner(c, args, opts);
+  if (r.stage === "done" && r.pr) notePresence({ home: c.home, env: c.env, worktree: r.path, branch: r.branch, at: c.now().toISOString(), pr: r.pr });
+  return r;
+}
+
+function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
+  const abs = path.resolve(args.path);
+  const repo = repoForPath(c, abs);
+  if (samePath(abs, repo.base) || repo.protected.some((p) => samePath(p, abs))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
+  if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
+  checkCanonicalRemote(repo, abs, c.env);
+  checkCanonicalRemote(repo, abs, c.env, true);
+  landNotices(c.home, ownerRepo(repo.remote), abs, repo.baseBranch, c.log);
+  const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
+  if (!branch) throw new WtError(`${abs} is on a detached HEAD; check out a branch first.`);
+  const base: Omit<LandResult, "stage" | "ok" | "message"> = { repo: repo.name, path: abs, branch, verify: [] };
+  const dirty = gitOut(abs, ["status", "--porcelain"], c.env);
+  if (dirty) return { ...base, stage: "verify", ok: false, message: `Uncommitted changes (${dirty.split(/\r?\n/).length}); commit them first.` };
+  // The repo's gh account (ghUser), resolved before anything changes: a missing
+  // account stops here, never falls back to the default one.
+  const preferred = repo.ghUser ?? (repo.canonical && !c.env.GH_TOKEN
+    ? parseGhAccounts(c.env.DODD_GH_ACCOUNTS).get(repo.remote.split("/")[0].toLowerCase()) : undefined);
+  const ghEnv = repoGhEnv({ ...repo, ghUser: preferred }, repo.canonical ? { ...c.env, GH_HOST: "github.com" } : c.env);
+  if (repo.canonical) {
+    const user = gh(["api", "user", "--hostname", "github.com", "--jq", ".login"], ghEnv, abs);
+    const login = user?.code === 0 ? user.stdout.trim() : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login) || (preferred && preferred.toLowerCase() !== login.toLowerCase())) {
+      throw new WtError(`Could not verify the signed-in GitHub account for ${repo.remote}.`);
+    }
+    // The PR and API calls use this account; the push uses Git's own credentials.
+    c.log(`GitHub CLI account @${login} (pull request and API calls), repository ${repo.remote}`);
+    const transport = transportIdentity(abs, repo, c.env);
+    c.log(transport.text);
+    if (transport.verified && preferred && transport.verified.toLowerCase() !== preferred.toLowerCase()) {
+      throw new WtError(`Git would push as @${transport.verified}, not the repository's account @${preferred}; nothing was pushed.`);
+    }
+  }
+  const assignee = prAssigneeFor(c, repo);
+
+  // Rebase first, then verify: the evidence is for the commits that get pushed.
+  c.log(`fetch ${repo.remoteName}; rebase onto ${repo.baseRef}`);
+  const f = git(abs, ["fetch", repo.remoteName, "--prune"], c.env);
+  if (f.code !== 0) return { ...base, stage: "rebase", ok: false, message: `git fetch failed: ${tail(f.stderr, 3)}` };
+  const rb = git(abs, ["rebase", repo.baseRef], c.env);
+  if (rb.code !== 0) {
+    const conflicts = (gitOut(abs, ["diff", "--name-only", "--diff-filter=U"], c.env) ?? "").split(/\r?\n/).filter(Boolean);
+    git(abs, ["rebase", "--abort"], c.env);
+    return { ...base, stage: "rebase", ok: false, conflicts, message: `Rebase onto ${repo.baseRef} stopped on conflicts and was aborted; the branch is as it was. Resolve with: git -C ${abs} rebase ${repo.baseRef}` };
+  }
+
+  const verify = runVerify(repo.verify.quick, abs, c.env, c.log);
+  base.verify = verify;
+  const failed = verify.find((v) => v.exit !== 0);
+  if (failed) return { ...base, stage: "verify", ok: false, message: `verify.quick failed: ${failed.command} (exit ${failed.exit}); nothing pushed.` };
+
+  // Review routing, on the rebased commits. A failure to compute it never blocks landing.
+  let review: ReviewTierResult | undefined;
+  try {
+    review = reviewTier({ path: abs }, opts);
+    base.review = review;
+  } catch (e) {
+    c.log(`review tier: ${(e as Error).message}`);
+  }
+  const t4 = review?.tier === "T4";
+  const reviewer = assignee === "@me" ? undefined : `@${assignee.replace(/^@/, "")}`;
+  const tierNote = review ? ` Review tier ${review.tier} (${review.name}).` : "";
+
+  // Evidence by tier (V-N2): T3 needs a passing full verify of exactly the rebased
+  // worktree, T4 full plus deep when the profile defines deep. Checked before the push.
+  const required = requiredLevel(review?.tier, repo);
+  let evidence: LandEvidence = { required, satisfiedBy: "land-quick" };
+  if (required !== "quick") {
+    const fresh = freshEvidence(c.home, repo.name, abs, required, c.env);
+    if (fresh.ok) {
+      evidence = { required, satisfiedBy: "saved", at: fresh.sidecar?.at, seed: fresh.sidecar?.seed ?? null, evidenceFile: fresh.evidenceFile };
+    } else if (!args.runMissing) {
+      base.evidence = { required, satisfiedBy: "saved" };
+      return {
+        ...base, stage: "verify", ok: false,
+        message: `Review tier ${review!.tier} needs a passing \`verify --${required}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required} ${abs} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`,
+      };
+    } else {
+      c.log(`review tier ${review!.tier}: running verify --${required} (${fresh.reason})`);
+      const v = verifyLevel({ path: abs, mode: required }, opts);
+      if (!v.ok) {
+        base.evidence = { required, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
+        return { ...base, stage: "verify", ok: false, message: `verify --${required} failed${v.failed ? `: ${v.failed.command} (exit ${v.failed.exit})` : " (test-gaming check)"}; nothing pushed. Evidence: ${v.evidenceFile}` };
+      }
+      evidence = { required, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
+    }
+  }
+  base.evidence = evidence;
+
+  c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
+  checkCanonicalRemote(repo, abs, c.env);
+  checkCanonicalRemote(repo, abs, c.env, true);
+  const push = git(abs, ["push", "-u", repo.remoteName, branch, "--force-with-lease"], c.env);
+  if (push.code !== 0) return { ...base, stage: "push", ok: false, message: `git push failed: ${tail(push.stderr, 5)}` };
+
+  const slug = ownerRepo(repo.remote);
+  if (!slug) return { ...base, stage: "pr", ok: false, message: `Pushed, but remote "${repo.remote}" is not a GitHub owner/name; open the PR by hand.` };
+  const existing = new PrLookup(ghEnv).get(repo, branch);
+  const rec = readRecords(c.home).get(normPath(abs));
+  if (existing && existing.state === "OPEN") {
+    appendRecord(c.home, { event: "land", at: c.now().toISOString(), repo: repo.name, path: abs, pr: existing.url });
+    if (!t4) return { ...base, stage: "done", ok: true, pr: existing.url, draft: existing.isDraft, message: `Pushed; PR already open: ${existing.url}.${tierNote}` };
+    // T4 on a PR that is already open: back to draft if it is not one, and ask for review.
+    let note = "it is a draft";
+    if (existing.isDraft !== true) {
+      const undo = gh(["pr", "ready", existing.url, "--repo", slug, "--undo"], ghEnv, abs);
+      note = undo && undo.code === 0 ? "it was ready for review and is a draft again" : `it is NOT a draft and could not be turned back into one (${undo ? tail(undo.stderr || undo.stdout, 2) : "gh unavailable"}); convert it by hand`;
+    }
+    const decision = askForReview(c, repo.name, branch, existing.url, review!, rec);
+    const ok = existing.isDraft === true || note.startsWith("it was ready");
+    return {
+      ...base, stage: "done", ok, pr: existing.url, draft: ok, decision,
+      message: `Pushed; PR already open: ${existing.url}.${tierNote} T4: ${note}; ${reviewer ?? "a person"} must review it before it is marked ready or merged.`,
+    };
+  }
+
+  const head = gitOut(abs, ["log", "-1", "--format=%s"], c.env) ?? branch;
+  const intro = args.bodyFile ? fs.readFileSync(args.bodyFile, "utf8").trim() + "\n\n" : "";
+  // The body quotes local command output (verify): this machine's paths become
+  // placeholders before it leaves (core-lib redact-local). The worktree is named by
+  // its folder, never its absolute path.
+  const body = redactLocal(
+    intro +
+      (rec?.task ? `Task: ${rec.task}\n\n` : "") +
+      (review ? reviewMarkdown(review, reviewer) + "\n" : "") +
+      `## Verification (verify.quick, after rebase onto ${repo.baseRef})\n\n` +
+      evidenceMarkdown(verify) +
+      landEvidenceMarkdown(evidence) +
+      `\nOpened by \`dodd wt land\` from the worktree \`${path.basename(abs)}\`.\n`,
+    { roots: [[abs, "<worktree>"], [c.home, "<workspace>"]] },
+  );
+  const bodyFile = path.join(stateDirOf(c.home), "wt", "pr-bodies", `${repo.name}--${branch.replace(/[\\/]/g, "-")}.md`);
+  fs.mkdirSync(path.dirname(bodyFile), { recursive: true });
+  writeFileAtomic(bodyFile, body);
+
+  const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", args.title ?? head, "--body-file", bodyFile, "--assignee", assignee];
+  const draft = Boolean(args.draft) || t4;
+  if (draft) prArgs.push("--draft");
+  const r = gh(prArgs, ghEnv, abs);
+  if (r === null) return { ...base, stage: "pr", ok: false, bodyFile, message: `Pushed, but gh is unavailable; open the PR by hand with --body-file ${bodyFile}${t4 ? " --draft (T4)" : ""}` };
+  if (r.code !== 0) return { ...base, stage: "pr", ok: false, bodyFile, message: `gh pr create failed: ${tail(r.stderr || r.stdout, 5)}` };
+  const url = (r.stdout.match(/https?:\/\/\S+/g) ?? []).pop() ?? r.stdout.trim();
+  appendRecord(c.home, { event: "land", at: c.now().toISOString(), repo: repo.name, path: abs, pr: url });
+  if (t4) {
+    const decision = askForReview(c, repo.name, branch, url, review!, rec);
+    return {
+      ...base, stage: "done", ok: true, pr: url, bodyFile, draft: true, decision,
+      message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (Needs you: ${decision})` : ""}.`,
+    };
+  }
+  return { ...base, stage: "done", ok: true, pr: url, bodyFile, draft, message: `PR opened: ${url}.${tierNote}` };
+}
+
+// ---------------------------------------------------------------- cleanup
+
+export interface CleanupArgs {
+  /** Really remove; without it this is a dry run. */
+  yes?: boolean;
+  /** Also consider linked worktrees outside wtRoot (never base or protected checkouts). */
+  all?: boolean;
+  /** Override the profile default (cleanupMinAgeDays). */
+  minAgeDays?: number;
+}
+
+export interface Attention {
+  entry: WtEntry;
+  reasons: string[];
+}
+
+export interface Removal {
+  entry: WtEntry;
+  ledger: LedgerLine;
+  removed: boolean;
+  notes: string[];
+}
+
+export interface CleanupResult {
+  dryRun: boolean;
+  minAgeDays: number;
+  removable: Removal[];
+  attention: Attention[];
+}
+
+/** Why a worktree may not be removed; empty means it is removable. */
+export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new Date()): string[] {
+  const r: string[] = [];
+  if (e.kind === "base") return ["base clone"];
+  if (e.isProtected) return ["protected checkout"];
+  if (e.kind === "unknown") return ["not a registered worktree of any profiled repo"];
+  if (!e.exists || e.prunable) return [`registered but its folder is missing (git worktree prune)`];
+  if (e.dirty === null || e.unpushed === null) r.push("git state unreadable");
+  if (e.dirty) r.push(`uncommitted (${e.dirty})`);
+  if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
+  const prDone = e.pr && (e.pr.state === "MERGED" || e.pr.state === "CLOSED");
+  if (!e.mergedIntoBase && !prDone) {
+    if (e.pr && e.pr.state === "OPEN") {
+      // Open blocks removal either way; the suffix marks one with no activity for STALE_PR_DAYS.
+      const stale = prStaleDays(e.pr, now);
+      r.push(`pushed, PR open (#${e.pr.number})${stale === null ? "" : `, stale ${stale}d`}`);
+    }
+    else if (e.pr === null) r.push(e.upstream || e.upstreamGone ? "pushed, not merged, no PR" : "not merged, no PR");
+    else r.push("not merged; PR state unknown");
+  }
+  if (e.ageDays !== null && e.ageDays < minAgeDays) r.push(`younger than ${minAgeDays} day${minAgeDays === 1 ? "" : "s"}`);
+  return r;
+}
+
+function remoteBranchExists(base: string, remote: string, branch: string | null, env: NodeJS.ProcessEnv): boolean | null {
+  if (!branch) return null;
+  const r = git(base, ["ls-remote", "--heads", remote, branch], env);
+  if (r.code === 0) return r.stdout.trim().length > 0;
+  return null;
+}
+
+export function recoverCleanup(target: string, yes: boolean, opts: WtOptions = {}): Promise<RecoveryResult> {
+  return recoverResidual(context(opts), target, yes);
+}
+
+export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupResult {
+  const c = context(opts);
+  const minAgeDays = args.minAgeDays ?? c.profiles.defaults.cleanupMinAgeDays;
+  const dryRun = !args.yes;
+  const entries = listWith(c, { all: args.all }).filter((e) => e.kind !== "base");
+  const result: CleanupResult = { dryRun, minAgeDays, removable: [], attention: [] };
+  for (const e of entries) {
+    const reasons = cleanupReasons(e, minAgeDays, c.now());
+    if (reasons.length) {
+      result.attention.push({ entry: e, reasons });
+      continue;
+    }
+    const repo = findRepo(c.profiles, e.repo);
+    // Links (ignored and untracked included) are removed as links before Git removes the worktree: Git for Windows follows them.
+    const found = findLinks(e.path, { env: c.env });
+    if (found.error) {
+      result.attention.push({ entry: e, reasons: [`could not scan for links: ${found.error}`] });
+      continue;
+    }
+    const ledger: LedgerLine = {
+      time: c.now().toISOString(),
+      repo: e.repo,
+      path: e.path,
+      branch: e.branch,
+      head: e.head,
+      remoteBranchExists: remoteBranchExists(repo.base, repo.remoteName, e.branch, c.env),
+      pr: e.pr ? e.pr.url : null,
+      reason: e.mergedIntoBase ? `merged into ${repo.baseRef}` : `PR ${e.pr?.state.toLowerCase()}`,
+      undo: e.head ? `git -C ${repo.base} worktree add ${e.path} ${e.head}` : "(no head recorded)",
+    };
+    const removal: Removal = { entry: e, ledger, removed: false, notes: [] };
+    result.removable.push(removal);
+    if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
+    if (dryRun) continue;
+
+    // Ledger line first (rule L1), then the removal.
+    appendLedger(c.home, ledger);
+    c.log(`ledger: ${JSON.stringify(ledger)}`);
+    let evidence: ReturnType<typeof prepareResidual> | undefined;
+    if (process.platform === "win32") {
+      try {
+        clearResidualEvidence(c, e.path);
+      } catch (error) {
+        removal.notes.push(`cannot clear earlier residual evidence: ${(error as Error).message}`);
+        continue;
+      }
+    }
+    if (process.platform === "win32" && e.kind === "wt") {
+      try {
+        evidence = prepareResidual(c, repo, e);
+      } catch (error) {
+        removal.notes.push(`residual recovery evidence unavailable: ${(error as Error).message}`);
+      }
+    }
+    // KI-031: drop a node_modules junction/symlink as a link, never following it.
+    const nm = path.join(e.path, "node_modules");
+    try {
+      if (fs.lstatSync(nm).isSymbolicLink()) {
+        fs.unlinkSync(nm);
+        removal.notes.push("removed the node_modules link (target untouched)");
+      }
+    } catch {
+      // no node_modules, or a real folder: git handles it (gitignored)
+    }
+    // Last step before Git removes the worktree: scan again and remove every link as a link (also when the first scan found none).
+    const gone = removeLinks(e.path, { env: c.env });
+    if (!gone.ok) {
+      removal.notes.push(`kept: could not remove every link without following it (${gone.problems.join("; ")})`);
+      continue;
+    }
+    if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
+    const rm = git(repo.base, ["worktree", "remove", e.path], c.env);
+    let deregistered = rm.code === 0;
+    let recoverable = false;
+    const residual = fs.existsSync(e.path);
+    if (evidence) {
+      try {
+        deregistered = recordRemovalOutcome(c, repo, evidence);
+        recoverable = deregistered && residual;
+      } catch (error) {
+        removal.notes.push(`could not confirm residual recovery evidence: ${(error as Error).message}`);
+      }
+    }
+    if (rm.code !== 0) removal.notes.push(`git worktree remove failed: ${tail(rm.stderr, 3)}`);
+    if (residual) {
+      removal.notes.push(recoverable
+        ? "Git deregistered the worktree but files remain. Preview with wt cleanup --recover <path>."
+        : "The directory remains. Supported recovery requires persisted identity and verified Git deregistration.");
+    }
+    // Keep the branch and normal remove record on failed or partial removal.
+    if (!deregistered || residual) {
+      continue;
+    }
+    removal.removed = true;
+    if (e.branch) {
+      const del = git(repo.base, ["branch", "-d", e.branch], c.env);
+      removal.notes.push(del.code === 0 ? `deleted local branch ${e.branch} (head ${e.head?.slice(0, 12)})` : `kept local branch ${e.branch} (git branch -d refused)`);
+    }
+    appendRecord(c.home, { event: "remove", at: c.now().toISOString(), repo: e.repo, path: e.path });
+  }
+  return result;
+}
+
+export { ProfileError };

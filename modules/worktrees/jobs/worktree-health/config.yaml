@@ -1,0 +1,41 @@
+name: worktree-health
+description: >
+  Weekly report on the worktrees of every profiled repo. Runs
+  `wt cleanup --all --dry-run --json` (this pack's dist/wt.mjs) against this
+  workspace's profiles and writes what cleanup would remove, each with its undo
+  command, and what needs attention, grouped by its most serious reason
+  (uncommitted, unpushed, pushed but not merged, no PR, PR state unknown,
+  missing, too young). Dry run only: it never removes a worktree. The report
+  ends with the command that removes the removable ones, to run by hand.
+  Free (no model); gh is read-only (PR state). See docs/worktrees.md,
+  "Weekly health report".
+type: report
+platform: local
+frequency: weekly
+day_of_week: monday
+time: "09:30"
+timezone: Asia/Yerevan
+created: 2026-11-07
+output: content/ops-runs/worktree-health/YYYY-MM/YYYY-MM-DD-worktree-health.md  # workspace-root-relative
+
+display:
+  name: "Worktree Health"
+  label: "WT"
+  color: "#f59e0b"
+  summary: "Weekly dry run of wt cleanup: which worktrees could go, and which need you (uncommitted, unpushed, unmerged, no PR)."
+  category: "Maintenance"
+  group: "Repos & releases"
+
+runner: node
+exec:
+  command: node
+  args: ["report.mjs"]
+  base: job
+allowedTools: []
+model: none
+timeoutMin: 10
+# Off by default (switch it on in System > Jobs): free, but about one gh call per
+# worktree (a minute for ~40), and it needs profiles (docs/worktrees.md).
+enabled: false
+ingestsExternalContent: false
+managedBy: jobs

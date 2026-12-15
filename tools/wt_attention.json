@@ -1,0 +1,17 @@
+{
+  "schema": "dodd.tool/1",
+  "name": "wt_attention",
+  "title": "Worktrees needing attention (dodd wt)",
+  "description": "The attention report for the worktrees of the granted projects: uncommitted or unpushed work, pushed without a PR, merged and ready for cleanup, a T4 PR waiting for review, proof stale on an open PR, missing on disk. Rows needing attention come first, each with its reasons. Scans like wt_list. Read-only.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "no_pr": { "type": "boolean", "description": "Skip the gh PR lookup (faster; 'no PR' cannot be told from unknown)." },
+      "only_needing": { "type": "boolean", "description": "Only the rows needing attention." }
+    }
+  },
+  "grants": ["task.get"],
+  "handler": "dist/mcp.mjs",
+  "timeoutMs": 120000,
+  "annotations": { "readOnlyHint": true, "openWorldHint": false }
+}

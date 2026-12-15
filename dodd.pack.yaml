@@ -1,0 +1,51 @@
+schema: dodd.pack/1
+id: worktree-monitoring
+version: 0.4.0
+label: Worktrees
+description: The `dodd wt` command (create, list, status, verify, land, cleanup), the Stop-hook verify, the Worktrees page with Today rows and task chips, the weekly worktree health report and the stage watcher.
+packApi: 1
+# The MCP tools need the core's tool dispatcher and grants. Tested on core 0.60.0; the upper bound
+# stays below 0.61 because the engine reads core modules (x-core-internals).
+host:
+  core: ">=0.60.0 <0.61.0"
+requires:
+  capabilities: []
+  # Environment names the MCP tool handler reads (core 0.51 passes a handler only these and a
+  # minimal set): the gh switch and the per-owner gh account map. Names, never values.
+  secrets: [DODD_WT_GH, DODD_GH_ACCOUNTS]
+contributions:
+  # `dodd wt` (src/entry.ts bundled). hook-stop loads the hook logic from src/.
+  - { id: wt, type: command, entry: dist/wt.mjs, files: [src/verify-hook.mjs, src/is-main.mjs, dist/windows/] }
+  - { id: worktrees-provider, type: provider, entry: dist/provider.cjs }
+  - { id: worktrees, type: page, entry: modules/worktrees/dodd.module.yaml }
+  - { id: worktree-scan, type: job, entry: modules/worktrees/jobs/worktree-scan/config.yaml, files: [dist/wt.mjs] }
+  - { id: worktree-health, type: job, entry: modules/worktrees/jobs/worktree-health/config.yaml, files: [dist/wt.mjs, dist/index.mjs] }
+  - { id: remote-heads, type: job, entry: modules/worktrees/jobs/remote-heads/config.yaml }
+  # MCP tools (served by core 0.51 and later). Each needs its own owner grant
+  # and the pack's task.get grant, whose projects scope every git and task lookup. No wt_land.
+  # files lists the handler's folder (dist/), as core 0.51 requires, so the whole bundle set is hashed.
+  - { id: wt-list, type: tool, entry: tools/wt_list.json, files: [dist/] }
+  - { id: wt-status, type: tool, entry: tools/wt_status.json, files: [dist/] }
+  - { id: wt-attention, type: tool, entry: tools/wt_attention.json, files: [dist/] }
+  - { id: wt-create, type: tool, entry: tools/wt_create.json, files: [dist/] }
+  - { id: wt-cleanup, type: tool, entry: tools/wt_cleanup.json, files: [dist/] }
+# The engine reads and writes these core modules through src/core.ts, with the local
+# trust of an installed job. Core 0.51 grants cover only the MCP tools' `task.get`, not
+# these imports; a separate grant-backed adapter will replace them. The provider reads
+# only this pack's scan file.
+x-core-internals:
+  via: src/core.ts
+  modules:
+    - "@dodd/core-lib/fs-atomic"
+    - "@dodd/core-lib/gh-accounts"
+    - "@dodd/core-lib/legacy-names"
+    - "@dodd/core-lib/notices"
+    - "@dodd/core-lib/presence"
+    - "@dodd/core-lib/project-identity"
+    - "@dodd/core-lib/redact-local"
+    - "@dodd/tasks"
+    - "@dodd/tasks/decisions"
+    # Core 0.52 and later, loaded only when the checkout has it (src/core.ts). observeCheck and approvedCheck.
+    - "@dodd/activation"
+  reads: [project documents, machine registry, gh accounts, notices, tasks, decisions, presence, activation state (the approved check lists, read-only)]
+  writes: [tasks, decisions, presence, activity, pack scan file, activation requests (observed check commands, no authority)]

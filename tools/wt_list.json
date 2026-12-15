@@ -1,0 +1,18 @@
+{
+  "schema": "dodd.tool/1",
+  "name": "wt_list",
+  "title": "List worktrees (dodd wt)",
+  "description": "Every worktree under the wt root of the repos of the projects this pack is granted, with uncommitted and unpushed counts, upstream, merge and PR state, verify evidence and whether it is stale, the cleanup answer, and the linked task and session. Slow: git (and gh, for PR state) runs per worktree; no_pr skips gh. all adds linked worktrees outside the wt root. Read-only.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "all": { "type": "boolean", "description": "Also linked worktrees outside the wt root." },
+      "repo": { "type": "string", "maxLength": 100, "description": "Only this profiled repo (its name)." },
+      "no_pr": { "type": "boolean", "description": "Skip the gh PR lookup (faster; PR state shows as unknown)." }
+    }
+  },
+  "grants": ["task.get"],
+  "handler": "dist/mcp.mjs",
+  "timeoutMs": 120000,
+  "annotations": { "readOnlyHint": true, "openWorldHint": false }
+}

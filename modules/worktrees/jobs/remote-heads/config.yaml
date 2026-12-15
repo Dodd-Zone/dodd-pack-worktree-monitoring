@@ -1,0 +1,41 @@
+name: remote-heads
+type: cache-writer
+description: >
+  The stage watcher. Every 10 minutes while the dashboard runs, one
+  `git ls-remote <remote> refs/heads/stage` (no fetch) in the base clone of each
+  profiled repo whose baseRef is <remote>/stage, compared with the last head in
+  .dodd/cache/remote-heads.json. When stage moved it appends one stage.moved
+  notice to .dodd/notices/, which the dodd plugin hooks show to the sessions on
+  that repo at their next prompt ("rebase before testing or landing"). Free (no
+  model, no gh). See docs/tasks-and-mcp.md, "Notices", and decision C-N2.
+platform: local
+frequency: every 10 minutes
+cron: "*/10 * * * *"
+time: ":00/:10" # display only; the explicit cron above wins in derive-cron
+timezone: Asia/Yerevan
+created: 2026-11-08
+
+display:
+  name: "Remote Heads"
+  label: "RH"
+  color: "#22c55e"
+  summary: "Every 10 minutes: did stage move on the remote? Tells the sessions on that repo to rebase."
+  category: "Maintenance"
+  group: "Repos & releases"
+
+runner: node
+exec:
+  command: node
+  args: ["watch.mjs"]
+  base: job
+allowedTools: []
+model: none
+timeoutMin: 3
+# Free and quiet (one ls-remote per stage-based repo), so it ships on; the switch
+# is jobs.remote-heads.enabled in dodd.config.yaml.
+enabled: true
+ingestsExternalContent: false
+managedBy: jobs
+outputs:
+  - .dodd/cache/remote-heads.json
+  - .dodd/notices/

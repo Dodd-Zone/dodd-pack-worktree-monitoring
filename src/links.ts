@@ -1,0 +1,129 @@
+// Links inside a worktree that `git worktree remove` must never follow.
+//
+// Git for Windows 2.46 (and others) recurses through an ignored junction or symlink
+// inside a worktree and deletes what it points to. `wt cleanup` therefore finds every
+// link in the worktree itself (ignored and untracked included) and removes each one as
+// a link, never following it, right before it asks Git to remove the worktree. A
+// worktree whose links cannot all be removed this way is kept.
+//
+// Which entries count as links: a directory entry that `readdir` reports as a link, or
+// that `lstat` does. They differ for a Windows junction or mount point whose target is a
+// volume path (`\\?\Volume{GUID}\...`): `lstat` shows a plain folder, `readdir` a link.
+// Such an entry cannot be unlinked (EPERM); `rmdir` removes only the junction itself, and
+// refuses a real folder that has content, so a mistake keeps the worktree instead of
+// deleting anything.
+//
+// Remaining window: a link created while Git itself is deleting the worktree, after the
+// final scan, is followed by Git. No file-system call here can close that.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+export interface LinkScan {
+  /** Paths of the links found, relative to the worktree, with `/` separators. */
+  links: string[];
+  /** The links `lstat` shows as plain folders (volume junctions, mount points): removed with rmdir. */
+  opaque: string[];
+  /** Set when the worktree could not be scanned completely; the caller must keep it. */
+  error?: string;
+}
+
+export interface ScanOptions {
+  env?: NodeJS.ProcessEnv;
+  /** For tests. */
+  platform?: NodeJS.Platform;
+}
+
+/** Whether a path is itself a symlink or a junction `lstat` can see (never follows it). */
+export function isLink(file: string): boolean {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** Paths Git tracks as symlinks (mode 120000), relative to the worktree; null when Git cannot say. */
+function trackedSymlinks(root: string, env?: NodeJS.ProcessEnv): Set<string> | null {
+  const r = spawnSync("git", ["-C", root, "ls-files", "-s", "-z"], { env, encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  if (r.status !== 0 || typeof r.stdout !== "string") return null;
+  const out = new Set<string>();
+  for (const rec of r.stdout.split("\0")) {
+    const tab = rec.indexOf("\t");
+    if (tab > 0 && rec.startsWith("120000 ")) out.add(rec.slice(tab + 1));
+  }
+  return out;
+}
+
+/** Every symlink and junction under `root`, found without following any link. */
+export function findLinks(root: string, opts: ScanOptions = {}): LinkScan {
+  const links: string[] = [];
+  const opaque: string[] = [];
+  const stack = [root];
+  try {
+    while (stack.length) {
+      const dir = stack.pop() as string;
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const file = path.join(dir, ent.name);
+        const rel = path.relative(root, file).split(path.sep).join("/");
+        if (ent.isSymbolicLink()) {
+          links.push(rel);
+          if (!isLink(file)) opaque.push(rel);
+        } else if (ent.isDirectory()) {
+          // readdir and lstat should agree; if they do not, the entry is a link.
+          if (isLink(file)) links.push(rel);
+          else stack.push(file);
+        }
+      }
+    }
+  } catch (error) {
+    return { links, opaque, error: (error as Error).message };
+  }
+  links.sort();
+  if (!links.length) return { links, opaque };
+  // A symlink the repo commits is Git's own: it removes it as a link on every platform, and
+  // unlinking it here would only make the worktree dirty. On Windows a committed symlink is
+  // not handled (it needs core.symlinks and was never tested), so the worktree is kept.
+  const tracked = trackedSymlinks(root, opts.env);
+  if (tracked === null) return { links, opaque, error: "could not list the symlinks Git tracks" };
+  const committed = links.filter((l) => tracked.has(l));
+  if ((opts.platform ?? process.platform) === "win32" && committed.length) {
+    return { links, opaque, error: `contains a committed symlink on Windows (${committed.slice(0, 3).join(", ")}); remove it by hand` };
+  }
+  return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)) };
+}
+
+export interface LinkRemoval {
+  ok: boolean;
+  /** The links removed as links. */
+  removed: string[];
+  /** One line per problem: the link, and why it stayed. */
+  problems: string[];
+}
+
+/**
+ * Scan now and remove every link as a link. Run it as the last step before Git removes the
+ * worktree, every time (also when an earlier scan found nothing): a link made since is caught
+ * here. A path that stopped being a link is never removed (`unlink` refuses a folder, and
+ * `rmdir` a folder with content), and a fresh scan afterwards must find nothing left.
+ */
+export function removeLinks(root: string, opts: ScanOptions = {}): LinkRemoval {
+  const scan = findLinks(root, opts);
+  if (scan.error) return { ok: false, removed: [], problems: [scan.error] };
+  const problems: string[] = [];
+  const removed: string[] = [];
+  for (const rel of scan.links) {
+    const file = path.join(root, ...rel.split("/"));
+    try {
+      if (scan.opaque.includes(rel)) fs.rmdirSync(file);
+      else fs.unlinkSync(file);
+      removed.push(rel);
+    } catch (error) {
+      problems.push(`${rel}: ${(error as Error).message}`);
+    }
+  }
+  const left = findLinks(root, opts);
+  if (left.error) problems.push(`rescan failed: ${left.error}`);
+  for (const rel of left.links) if (!problems.some((p) => p.startsWith(`${rel}:`))) problems.push(`${rel}: still a link`);
+  return { ok: problems.length === 0, removed, problems };
+}

@@ -1,0 +1,17 @@
+{
+  "schema": "dodd.tool/1",
+  "name": "wt_status",
+  "title": "One worktree in detail (dodd wt)",
+  "description": "One worktree of a granted project: the wt_list facts plus ahead/behind its baseRef, the profile's verify commands and its landing mode. A path outside the granted projects is refused before git runs. Read-only.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "path": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "Absolute path of the worktree." }
+    },
+    "required": ["path"]
+  },
+  "grants": ["task.get"],
+  "handler": "dist/mcp.mjs",
+  "timeoutMs": 60000,
+  "annotations": { "readOnlyHint": true, "openWorldHint": false }
+}

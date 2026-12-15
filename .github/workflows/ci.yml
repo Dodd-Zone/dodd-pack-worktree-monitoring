@@ -1,0 +1,72 @@
+name: CI
+
+# GitHub-hosted runners only. Each run checks out the Dodd core at the tag this release is
+# tested against (v0.60.0, the whole of host.core) beside the pack, installs both and runs the
+# pack's checks with DODD_CORE_ROOT set. The core is public: its checkout needs no key.
+
+on:
+  pull_request:
+  push:
+    branches: [stage, main]
+  workflow_dispatch:
+    inputs:
+      core-ref:
+        description: "Core branch, tag or commit to test against (default: the matrix)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }}, Node ${{ matrix.node }}, core ${{ matrix.core-ref }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # 24 and 26 (the current LTS). Node 22 is not supported.
+        node: [24, 26]
+        core-ref: [v0.60.0]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      DODD_CORE_ROOT: ${{ github.workspace }}/core
+      DODD_NO_BROWSER: "1"
+    steps:
+      # Git for Windows sets core.autocrlf=true in its system config. The engine tests make
+      # fixture repos and then check some steps with a hermetic Git config (no system
+      # config), so CRLF checkouts would read as uncommitted changes. Match a developer
+      # machine: no line-ending conversion.
+      - name: No line-ending conversion
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          path: pack
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Dodd-Zone/dodd
+          ref: ${{ inputs.core-ref || matrix.core-ref }}
+          path: core
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: core/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the core
+        working-directory: core
+        run: |
+          pnpm install --frozen-lockfile
+          node ops/scripts/ensure-native.mjs
+      - name: Install the pack
+        working-directory: pack
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        working-directory: pack
+        run: node scripts/build.mjs typecheck
+      - name: Self-tests
+        working-directory: pack
+        run: node scripts/build.mjs selftest

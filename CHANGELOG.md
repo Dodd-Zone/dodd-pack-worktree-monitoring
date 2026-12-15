@@ -1,0 +1,62 @@
+# Changelog
+
+Worktrees pack (`Dodd-Zone/dodd-pack-worktree-monitoring`). Each release has its details and upgrade steps in `changelog/<version>.md`.
+
+## Unreleased
+
+## 0.4.0 (2026-12-15)
+
+- **Changed:** First public release, from the Dodd-Zone organization: `host.core` is now `>=0.60.0 <0.61.0` (was `>=0.51.0 <0.54.0`), tested on core v0.60.0. CI uses hosted runners and an anonymous core checkout; the repository starts from one snapshot commit. No command, page, tool or job changed.
+- **Removed:** `scripts/check-moves.mjs`, its self-test and `scripts/moves.json`: they compared `src/` with the core's old history, which the public repository does not carry.
+
+### Upgrade notes
+
+See `changelog/0.4.0.md` for the steps (Before, After, Optional, Verify).
+
+## 0.3.1 (2026-12-15)
+
+- **Changed:** Supports core 0.53: `host.core` is now `>=0.51.0 <0.54.0` (was `>=0.51.0 <0.53.0`), tested on core 0.51.0 and core 0.53.0. No code change.
+
+### Upgrade notes
+
+See `changelog/0.3.1.md` for the steps (Before, After, Optional, Verify).
+
+## 0.3.0 (2026-12-14)
+
+- **Added:** MCP read tools: `wt_list`, `wt_status` and `wt_attention` are pack tools on core 0.51, limited to the projects the owner grants.
+- **Added:** MCP create and cleanup: `wt_create` and `wt_cleanup` return as granted pack tools; cleanup previews unless confirmed.
+- **Changed:** On Dodd 0.52 the Stop hook runs only the check commands you approved on the Review page; an unapproved list runs nothing. On core 0.51 nothing changes.
+- **Changed:** `host.core` is now `>=0.51.0 <0.53.0` (was `>=0.50.0 <0.52.0`): tested on core 0.51.0 and core stage; core 0.50.x holds this release.
+
+### Upgrade notes
+
+See `changelog/0.3.0.md` for the steps (Before, After, Optional, Verify).
+
+## 0.2.2 (2026-12-14)
+
+- **Added:** License the pack under MIT (LICENSE file and license field).
+- **Changed:** The built bundles carry the license notices for the bundled yaml (ISC) and zod (MIT), and the docs no longer cite private pull request numbers.
+- **Fixed:** wt cleanup no longer deletes through links: every symlink or junction in a worktree is removed as a link before Git removes the worktree, so what it points to survives.
+
+### Upgrade notes
+
+See `changelog/0.2.2.md` for the steps (Before, Automatic, After, Optional, Verify).
+
+## 0.2.1 (2026-12-13)
+
+- **Fixed:** Keep Worktrees available across the Dodd 0.51 upgrade — the Worktrees 0.2.1 pack supports core 0.50.x and 0.51.x.
+
+### Upgrade notes
+
+See `changelog/0.2.1.md` for the steps (Before, Automatic, After, Optional, Verify).
+
+## 0.2.0 (2026-12-10)
+
+- **Added:** The `dodd wt` engine, its CLI, the Stop-hook verify logic, their self-tests and `docs/worktrees.md` are now in the pack, copied unchanged from the core, with a `dodd.pack/1` manifest, a build and CI.
+- **Added:** The pack now provides `dodd wt`, the Stop-hook verify, a Worktrees page with an inspector, Today rows and task chips, fed by a new `worktree-scan` job; `worktree-health` runs the pack's own engine.
+- **Fixed:** Before the first scan, the Worktrees page now says how to fill it at once (Run now on worktree-scan in System, Jobs, or `dodd wt scan`) instead of only "No worktree scan yet".
+- **Fixed:** The `worktree-scan` job now declares where it writes, so the core accepts it and the scheduler runs it; a pack self-test loads every job config with the core's own job-config loader.
+
+### Upgrade notes
+
+See `changelog/0.2.0.md` for the steps (Before, Automatic, After, Optional, Verify).
