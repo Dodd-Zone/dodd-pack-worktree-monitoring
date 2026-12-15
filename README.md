@@ -11,7 +11,7 @@ worktree tool) and shows the worktrees on the Dodd dashboard (Dodd 0.60).
 | --- | --- | --- |
 | `dodd wt` | `command` `wt`, `dist/wt.mjs` | create, list, status, verify, land, cleanup and review-tier ([docs/worktrees.md](docs/worktrees.md)); plus `wt scan` and `wt hook-stop` |
 | Stop hook | through `wt hook-stop` | `verify --quick` on the session's changed worktrees when it stops; the core's Stop hook calls it |
-| Worktrees page | `page` `worktrees` and `provider` | a register of every worktree with its state words, PR, linked task, recorded session and age; an inspector with the status facts, the latest verify evidence, the cleanup answer and the commands to copy |
+| Register page | `page` `worktrees` (source "Worktree scan") and `provider` | a register of every worktree: the branch with the end of its path and its linked task, the state words and the PR; an inspector with the whole path, session, age, the latest verify evidence, the cleanup answer and the commands to copy |
 | Today rows | the provider's `attention` | only a T4 PR waiting for review (when `wt land` has not already asked), proof stale on an open PR, or a worktree missing on disk |
 | Task chips | the provider's `taskChips` | the branch, PR state and most pressing state word of a task's worktree, on task detail and Work rows |
 | `worktree-scan` | `job`, every 30 minutes | writes `.dodd/packs/worktree-monitoring/scan.json`, which the page, Today and the chips read |
@@ -22,7 +22,7 @@ The dashboard never lands, removes or runs anything. It shows `dodd wt land`
 to copy into a terminal (not for a merged branch) and `dodd wt cleanup --yes` in its
 own group, "Removes every allowed worktree", with no copy button. The register has one
 Branch and path column, so the branch keeps its room beside the inspector; the whole
-path, task and session are in the inspector. Open PR counts only confirmed PRs: while
+path, session and age are in the inspector (the linked task is a chip beside the branch). Session and Age return as columns once the core hides secondary columns beside the inspector on pack pages. Open PR counts only confirmed PRs: while
 PR state is unchecked the filter reads "PR unknown". Sessions are shown as
 "stopped", "last seen" or "unknown", never as running.
 
@@ -41,7 +41,7 @@ PR state is unchecked the filter reads "PR unknown". Sessions are shown as
    and check out a release tag, which carries the built `dist/`: `git switch --detach v0.4.0`.
 2. Add its `modules` folder to `moduleRoots` in the workspace's `dodd.config.yaml`
    (`../packages/dodd-pack-worktree-monitoring/modules`).
-3. Restart the dashboard. The Worktrees page appears, and `dodd wt help` lists the command.
+3. Restart the dashboard. The Register page appears under the pack, and `dodd wt help` lists the command.
 4. Grant the MCP tools you want (see "MCP tools").
 
 The core must be in the supported range (see "Requirements"); the pack has no dependencies of its own to install.
@@ -56,7 +56,7 @@ Update the core first, then the pack: a pack outside `host.core` is held
    `dodd.packs.lock.json`, first back it up and refresh the Worktrees pin to the new
    version and installed artifact identity. Keep the other pins and their enable settings.
 2. Confirm the pack is active on Dodd status, `dodd wt help` lists `wt scan`, and the
-   Worktrees page loads. Then grant the MCP tools you want (below).
+   Register page loads. Then grant the MCP tools you want (below).
 3. To roll back, stop the dashboard and move the pack back to the previous tag,
    restoring the lock you backed up before restarting.
 

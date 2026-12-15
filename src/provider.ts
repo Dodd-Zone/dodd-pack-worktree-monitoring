@@ -60,11 +60,17 @@ export function shortPath(p: string, max = PATH_COLUMN_CHARS): string {
   const parts = slashed.split("/");
   let tail = parts.pop() ?? "";
   while (parts.length && `…/${parts[parts.length - 1]}/${tail}`.length <= max) tail = `${parts.pop()}/${tail}`;
-  return tail.length + 2 > max ? `…${tail.slice(tail.length - (max - 1))}` : `…/${tail}`;
+  // A single folder name too long for the column keeps its start, which is how the branch name begins too.
+  return tail.length + 2 > max ? `${tail.slice(0, max - 1)}…` : `…/${tail}`;
 }
 
-/** A worktree whose work is already in the base branch or whose PR is merged: nothing is left to land. */
-const isMerged = (r: WtRow) => r.pr?.state === "MERGED" || (r.mergedIntoBase === true && !r.dirty);
+/**
+ * Nothing is left to land: the PR is merged (or the work is already in the base) and no new work came after it.
+ * `wt land` opens a new PR when the old one is not open, so an open PR, uncommitted or unpushed work, or an
+ * unknown count (null) keeps "Land it".
+ */
+const nothingToLand = (r: WtRow) =>
+  r.pr?.state !== "OPEN" && (r.pr?.state === "MERGED" || r.mergedIntoBase === true) && r.dirty === 0 && r.unpushed === 0;
 const keyOf = (s: string) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
 
 /**
@@ -130,7 +136,7 @@ export function detailOf(r: WtRow, scanAt: string, now = Date.now()): DashboardD
   const commands: NonNullable<DashboardDetail["commands"]> = [];
   if (r.managed && !r.missing) {
     commands.push({ label: "Status in a terminal", text: `dodd wt status ${quotePath(r.path)}` });
-    if (!isMerged(r)) commands.push({ label: "Land it (opens or updates the PR)", text: `dodd wt land ${quotePath(r.path)}` });
+    if (!nothingToLand(r)) commands.push({ label: "Land it (opens or updates the PR)", text: `dodd wt land ${quotePath(r.path)}` });
     if (r.cleanup.eligible) {
       commands.push({ label: "See what cleanup would remove (removes nothing)", text: "dodd wt cleanup --dry-run" });
       // Its own group, with no Copy button beside the safe commands: this one acts on every allowed worktree.
@@ -232,9 +238,11 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
       sort: r.created ?? "",
       filters,
       cells: [
-        // The branch first, then the end of the path as a quiet chip: one column, so the branch keeps its room
-        // when the inspector narrows the register.
-        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true })],
+        // The branch first, then the end of the path and the linked task as quiet chips: one column, so the branch
+        // keeps its room when the inspector narrows the register. Session and Age return as columns once the core
+        // hides secondary columns beside the inspector on pack pages.
+        // Not a mono column: the core hides mono and dim columns beside the inspector, and this one must stay.
+        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true }), ...(r.linkedTask ? [chip(r.linkedTask, { icon: "task", quiet: true })] : [])],
         stateCells(r, now),
         prCells(r),
       ],
@@ -250,7 +258,7 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
   return {
     version: 1,
     columns: [
-      { header: "Branch and path", mono: true, fill: true },
+      { header: "Branch and path", fill: true },
       { header: "State" },
       { header: "PR" },
     ],
@@ -271,7 +279,7 @@ export const NO_SCAN = "No worktree scan yet. The worktree-scan job writes it ev
 
 export function resultOf(scan: ScanFile | null, now = Date.now()): Result {
   if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now." };
-  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktrees", title: label(r), ...(r.created ? { age_iso: r.created } : {}) }));
+  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...(r.created ? { age_iso: r.created } : {}) }));
   const stale = now - Date.parse(scan.at) > STALE_AFTER_MS;
   return { rows, cached: true, fetchedAt: scan.at, stale, ...(scan.error && !scan.rows.length ? { error: scan.error } : {}), table: tableOf(scan, now) };
 }

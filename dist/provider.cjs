@@ -83,9 +83,9 @@ function shortPath(p, max = PATH_COLUMN_CHARS) {
   const parts = slashed.split("/");
   let tail = parts.pop() ?? "";
   while (parts.length && `\u2026/${parts[parts.length - 1]}/${tail}`.length <= max) tail = `${parts.pop()}/${tail}`;
-  return tail.length + 2 > max ? `\u2026${tail.slice(tail.length - (max - 1))}` : `\u2026/${tail}`;
+  return tail.length + 2 > max ? `${tail.slice(0, max - 1)}\u2026` : `\u2026/${tail}`;
 }
-var isMerged = (r) => r.pr?.state === "MERGED" || r.mergedIntoBase === true && !r.dirty;
+var nothingToLand = (r) => r.pr?.state !== "OPEN" && (r.pr?.state === "MERGED" || r.mergedIntoBase === true) && r.dirty === 0 && r.unpushed === 0;
 var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
 function stateCells(r, now = Date.now()) {
   const c = [r.managed ? chip("Managed", { icon: "folder" }) : chip("External", { icon: "link", quiet: true })];
@@ -138,7 +138,7 @@ ${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`
   const commands = [];
   if (r.managed && !r.missing) {
     commands.push({ label: "Status in a terminal", text: `dodd wt status ${quotePath(r.path)}` });
-    if (!isMerged(r)) commands.push({ label: "Land it (opens or updates the PR)", text: `dodd wt land ${quotePath(r.path)}` });
+    if (!nothingToLand(r)) commands.push({ label: "Land it (opens or updates the PR)", text: `dodd wt land ${quotePath(r.path)}` });
     if (r.cleanup.eligible) {
       commands.push({ label: "See what cleanup would remove (removes nothing)", text: "dodd wt cleanup --dry-run" });
       blocks.push({
@@ -242,9 +242,11 @@ function tableOf(scan, now = Date.now()) {
       sort: r.created ?? "",
       filters,
       cells: [
-        // The branch first, then the end of the path as a quiet chip: one column, so the branch keeps its room
-        // when the inspector narrows the register.
-        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true })],
+        // The branch first, then the end of the path and the linked task as quiet chips: one column, so the branch
+        // keeps its room when the inspector narrows the register. Session and Age return as columns once the core
+        // hides secondary columns beside the inspector on pack pages.
+        // Not a mono column: the core hides mono and dim columns beside the inspector, and this one must stay.
+        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true }), ...r.linkedTask ? [chip(r.linkedTask, { icon: "task", quiet: true })] : []],
         stateCells(r, now),
         prCells(r)
       ],
@@ -259,7 +261,7 @@ function tableOf(scan, now = Date.now()) {
   return {
     version: 1,
     columns: [
-      { header: "Branch and path", mono: true, fill: true },
+      { header: "Branch and path", fill: true },
       { header: "State" },
       { header: "PR" }
     ],
@@ -279,7 +281,7 @@ function tableOf(scan, now = Date.now()) {
 var NO_SCAN = "No worktree scan yet. The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
 function resultOf(scan, now = Date.now()) {
   if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now." };
-  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktrees", title: label(r), ...r.created ? { age_iso: r.created } : {} }));
+  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...r.created ? { age_iso: r.created } : {} }));
   const stale = now - Date.parse(scan.at) > STALE_AFTER_MS;
   return { rows, cached: true, fetchedAt: scan.at, stale, ...scan.error && !scan.rows.length ? { error: scan.error } : {}, table: tableOf(scan, now) };
 }

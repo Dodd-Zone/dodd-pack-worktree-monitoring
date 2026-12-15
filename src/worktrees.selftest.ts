@@ -233,9 +233,18 @@ try {
     const group = detailOf(row(merged), scan.at, now).blocks?.find((b) => b.heading === "Removes every allowed worktree");
     assert(group?.mono && group.text.startsWith("dodd wt cleanup --yes\n"), JSON.stringify(group));
     assert(!JSON.stringify(detailOf(row(busy), scan.at, now).blocks).includes("cleanup --yes"), "a worktree cleanup keeps has no cleanup --yes");
-    const landed = { ...row(busy), pr: null, mergedIntoBase: true, dirty: 0 };
-    assert(!(detailOf(landed, scan.at, now).commands ?? []).some((c) => /Land it/.test(c.label)), "merged into the base: no Land it");
-    assert((detailOf({ ...landed, dirty: 2 }, scan.at, now).commands ?? []).some((c) => /Land it/.test(c.label)), "uncommitted work keeps Land it");
+    // "Land it" goes only when merged and nothing new came after: wt land opens a new PR when the old one is not open.
+    const lands = (over: Partial<WtRow>) => (detailOf({ ...row(busy), dirty: 0, unpushed: 0, ...over }, scan.at, now).commands ?? []).some((c) => /Land it/.test(c.label));
+    const openPr = { number: 9, state: "OPEN" as const, url: "https://example.com/pull/9" };
+    const donePr = { ...openPr, state: "MERGED" as const };
+    assert(!lands({ pr: null, mergedIntoBase: true }), "merged into the base, nothing new: no Land it");
+    assert(!lands({ pr: donePr }), "merged PR, nothing new: no Land it");
+    assert(lands({ pr: donePr, unpushed: 3 }), "merged PR with unpushed commits keeps Land it");
+    assert(lands({ pr: donePr, dirty: 2 }), "merged PR with uncommitted work keeps Land it");
+    assert(lands({ pr: null, mergedIntoBase: true, dirty: 2 }), "uncommitted work keeps Land it");
+    assert(lands({ pr: openPr, mergedIntoBase: true }), "an open PR keeps Land it");
+    assert(lands({ pr: donePr, dirty: null }) && lands({ pr: donePr, unpushed: null }), "an unknown count is not clean");
+    assert(lands({ pr: undefined, mergedIntoBase: false }), "not merged: Land it");
   });
   test("the register shows the branch and the end of the path in one column, the inspector the whole path", () => {
     const a = "/srv/wt/dodd-zone/fix-alpha-worktree", b = "/srv/wt/dodd-zone/fix-beta-worktree";
@@ -244,12 +253,23 @@ try {
     assert.equal(shortPath(a, 24), "…/fix-alpha-worktree");
     assert.notEqual(shortPath(a, 24), shortPath(b, 24));
     const long = shortPath("D:\\wt\\x\\y\\z-a-very-long-folder-name-indeed-yes", 28);
-    assert(long.length === 28 && long.startsWith("…") && long.endsWith("long-folder-name-indeed-yes"), long);
+    assert(long.length === 28 && long.startsWith("z-a-very-long") && long.endsWith("…"), long);
     for (const r of scan.rows) {
       assert.equal(table.items[r.path].cells[0][0].text, r.branch ?? path.basename(r.path), "the branch comes first");
       assert.equal(table.items[r.path].cells[0][1].text, shortPath(r.path));
+      assert.equal(table.items[r.path].cells[0][2]?.text, r.linkedTask ?? undefined, "the linked task is a chip beside the branch");
       assert.equal(detailOf(r, scan.at, now).facts?.[0].cells[0].text, r.path, "the inspector keeps the full path");
     }
+  });
+  test("the identity column is not mono or dim, so the core never hides it beside the inspector", () => {
+    const col = table.columns[0];
+    assert(col.fill && !col.mono && !col.dim && !col.optional, JSON.stringify(col));
+    assert.equal(table.columns.length, table.items[scan.rows[0].path].cells.length);
+    assert(table.items[row(busy).path].cells[0].some((c) => c.kind === "chip" && c.text === "T-0001"));
+  });
+  test("Today rows name the source Worktree scan", () => {
+    const r = createDashboardProvider({ workspace: home, cacheDir: path.join(stateDir, "cache") }).cachedSource("worktrees");
+    assert(r.rows.length > 0 && r.rows.every((x: { srcLabel: string }) => x.srcLabel === "Worktree scan"));
   });
   test("Open PR is never an unqualified zero while PR state is unchecked (V60-18)", () => {
     const filt = (t: ReturnType<typeof tableOf>) => t.filters.map((x) => x.id);
