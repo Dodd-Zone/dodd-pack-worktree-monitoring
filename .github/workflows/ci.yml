@@ -1,8 +1,11 @@
 name: CI
 
 # GitHub-hosted runners only. Each run checks out the Dodd core at the tag this release is
-# tested against (v0.60.0, the whole of host.core) beside the pack, installs both and runs the
-# pack's checks with DODD_CORE_ROOT set. The core is public: its checkout needs no key.
+# tested against (every tag of host.core: v0.60.0 and v0.61.0) beside the pack, installs both and
+# runs the pack's checks with DODD_CORE_ROOT set. The core is public: its checkout needs no key.
+#
+# dist/ is tracked but ignored, and the dashboard and jobs run from it. The core is never bundled,
+# so a fresh build must equal the committed dist/ whatever core the run tests against.
 
 on:
   pull_request:
@@ -62,7 +65,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         # 24 and 26 (the current LTS). Node 22 is not supported.
         node: [24, 26]
-        core-ref: [v0.60.0]
+        core-ref: [v0.60.0, v0.61.0]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
@@ -106,3 +109,14 @@ jobs:
       - name: Self-tests
         working-directory: pack
         run: node scripts/build.mjs selftest
+      - name: dist/ is fresh
+        working-directory: pack
+        shell: bash
+        run: |
+          # Build, then the committed dist/ must be byte-equal: a change to src/ or to a bundled
+          # dependency commits the rebuild (git add -f dist, because it is ignored). A built file
+          # that is not tracked is as stale as a changed one.
+          node scripts/build.mjs build
+          git diff --exit-code -- dist
+          untracked="$(git ls-files --others --ignored --exclude-standard -- dist)"
+          if [ -n "$untracked" ]; then echo "Built but not committed:"; echo "$untracked"; exit 1; fi

@@ -94,7 +94,7 @@ export const RepoSchema = z
         seed: z.enum(["env", "off"]).default("env"),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     flaky: z
       .object({
         // Test files whose failure is reported but (once the runner adapters exist)
@@ -103,11 +103,11 @@ export const RepoSchema = z
         quarantine: z.array(QuarantineSchema).default([]),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     review: z
       .object({ "high-risk": z.array(z.string().min(1)).default([]), "run-app": z.array(z.string().min(1)).default([]) })
       .strict()
-      .default({}),
+      .prefault({}),
     landing: z.enum(["pr", "ff-main", "none"]).default("pr"),
     // The gh account for this repo: every gh call wt makes for it runs with
     // GH_TOKEN from `gh auth token --user <ghUser>` (never printed or stored).
