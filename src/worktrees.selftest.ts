@@ -16,7 +16,7 @@ import { stringify } from "yaml";
 import { askDecision, coreRoot, patchPresence, presenceState, readPresence, stateDirOf, touchPresence } from "./core.ts";
 import { landQuestionOpen, listRows, sessionWord, type WtRow } from "./contract.ts";
 import { runScan, scanFile } from "./scan.ts";
-import { attentionOf, chipsOf, createDashboardProvider, detailOf, MAX_SCAN_BYTES, needsOf, prCells, quotePath, readScan, shortPath, stateCells, tableOf } from "./provider.ts";
+import { attentionOf, chipsOf, createDashboardProvider, detailOf, MAX_SCAN_BYTES, needsOf, prCells, quotePath, readScan, shortPath, stampOf, stateCells, tableOf } from "./provider.ts";
 import { verify } from "./verify.ts";
 import { create } from "./wt.ts";
 
@@ -266,6 +266,21 @@ try {
     assert(col.fill && !col.mono && !col.dim && !col.optional, JSON.stringify(col));
     assert.equal(table.columns.length, table.items[scan.rows[0].path].cells.length);
     assert(table.items[row(busy).path].cells[0].some((c) => c.kind === "chip" && c.text === "T-0001"));
+  });
+  test("the footer and the inspector show a formatted local time, never the raw UTC instant (V61 S7)", () => {
+    const at = "2026-12-15T23:31:53.967Z";
+    const d = new Date(at);
+    const p = (n: number) => String(n).padStart(2, "0");
+    const local = `${d.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()]} ${d.getFullYear()}, ${p(d.getHours())}:${p(d.getMinutes())}`;
+    assert.equal(stampOf(at), local);
+    assert.equal(stampOf("not a date"), "an unknown time");
+    const t = tableOf({ ...scan, at }, Date.parse(at) + 3 * 60_000);
+    assert(t.note?.startsWith(`Scanned 3 min ago (${local}).`), t.note);
+    assert(!/\d{4}-\d{2}-\d{2}T/.test(t.note ?? ""), "no ISO instant in the footer");
+    for (const r of scan.rows) {
+      const note = detailOf(r, at, Date.parse(at)).note ?? "";
+      assert(note.includes(`From the scan of ${local}.`) && !note.includes(at), note);
+    }
   });
   test("Today rows name the source Worktree scan", () => {
     const r = createDashboardProvider({ workspace: home, cacheDir: path.join(stateDir, "cache") }).cachedSource("worktrees");

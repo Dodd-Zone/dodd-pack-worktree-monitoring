@@ -46,6 +46,21 @@ export function agoText(iso: string, now: number): string {
   const h = Math.round(min / 60);
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad2 = (n: number) => String(n).padStart(2, "0");
+/**
+ * "15 Dec 2026, 12:12": the dashboard's date and time format (shortDateTime), in the zone of this machine, which is
+ * the workspace's zone (the provider runs in the dashboard's own process). The scan file keeps the UTC instant;
+ * the page never shows it raw.
+ */
+export function stampOf(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "an unknown time";
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+/** "3 min ago (15 Dec 2026, 12:12)": the relative time, then the formatted local time. */
+export const whenText = (iso: string, now: number): string => (Number.isFinite(Date.parse(iso)) ? `${agoText(iso, now)} (${stampOf(iso)})` : agoText(iso, now));
 const label = (r: WtRow) => r.branch ?? path.basename(r.path);
 
 /** How many characters of a path the register shows (the full path stays in the inspector). */
@@ -154,8 +169,8 @@ export function detailOf(r: WtRow, scanAt: string, now = Date.now()): DashboardD
     blocks,
     ...(commands.length ? { commands } : {}),
     note: r.managed
-      ? `From the scan of ${scanAt}. Nothing runs from this page: land and remove in a terminal.`
-      : `External: not made by dodd wt, so no action is offered. From the scan of ${scanAt}.`,
+      ? `From the scan of ${stampOf(scanAt)}. Nothing runs from this page: land and remove in a terminal.`
+      : `External: not made by dodd wt, so no action is offered. From the scan of ${stampOf(scanAt)}.`,
   };
 }
 
@@ -267,7 +282,7 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
       { id: "external", label: "External" }, ...prFilters, { id: "removable", label: "Cleanup would remove" },
     ],
     empty: "No worktrees in the last scan.",
-    note: `Scanned ${agoText(scan.at, now)} (${scan.at}).${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,
+    note: `Scanned ${whenText(scan.at, now)}.${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,
     items,
   };
 }
