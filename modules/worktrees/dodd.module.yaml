@@ -5,8 +5,8 @@ dashboardProvider:
   entry: ../../dist/provider.cjs
 contributes:
   inbound:
-    - { id: worktrees, label: Worktrees, reader: provider, renderer: provider, producer: worktree-scan, staleAfterHours: 2 }
+    - { id: worktrees, label: Worktree scan, reader: provider, renderer: provider, producer: worktree-scan, staleAfterHours: 2 }
   pages:
-    - { id: worktrees, label: Worktrees, description: "The worktrees of your profiled repos: state, pull request, verify evidence and what cleanup would do.", sources: [worktrees] }
+    - { id: worktrees, label: Register, description: "State, pull request and cleanup of each worktree.", sources: [worktrees] }
   attention:
     - { id: needs-you, rule: provider, source: worktrees }

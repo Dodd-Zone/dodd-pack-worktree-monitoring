@@ -4,6 +4,16 @@ Worktrees pack (`Dodd-Zone/dodd-pack-worktree-monitoring`). Each release has its
 
 ## Unreleased
 
+## 0.4.1 (2026-12-16)
+
+- **Changed:** Supports core 0.61: `host.core` is now `>=0.60.0 <0.62.0` (was `>=0.60.0 <0.61.0`), so Worktrees stays active on core 0.60.x and 0.61.x.
+- **Fixed:** The Worktrees page keeps branch names visible beside the inspector, no longer reports unchecked pull requests as zero, and puts the destructive cleanup command in its own group; `dist/provider.cjs` is rebuilt so the fixes ship.
+- **Fixed:** The Worktrees page shows when it last scanned as a relative time plus a formatted local time, not a raw UTC instant.
+
+### Upgrade notes
+
+See `changelog/0.4.1.md` for the steps (Before, After, Verify).
+
 ## 0.4.0 (2026-12-15)
 
 - **Changed:** First public release, from the Dodd-Zone organization: `host.core` is now `>=0.60.0 <0.61.0` (was `>=0.51.0 <0.54.0`), tested on core v0.60.0. CI uses hosted runners and an anonymous core checkout; the repository starts from one snapshot commit. No command, page, tool or job changed.
