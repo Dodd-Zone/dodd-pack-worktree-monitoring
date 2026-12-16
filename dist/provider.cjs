@@ -48,9 +48,11 @@ __export(provider_exports, {
   readScan: () => readScan,
   resultOf: () => resultOf,
   shortPath: () => shortPath,
+  stampOf: () => stampOf,
   stateCells: () => stateCells,
   tableOf: () => tableOf,
-  version: () => version
+  version: () => version,
+  whenText: () => whenText
 });
 module.exports = __toCommonJS(provider_exports);
 var import_node_fs = __toESM(require("node:fs"), 1);
@@ -75,6 +77,14 @@ function agoText(iso, now) {
   const h = Math.round(min / 60);
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
+var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var pad2 = (n) => String(n).padStart(2, "0");
+function stampOf(iso) {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "an unknown time";
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+var whenText = (iso, now) => Number.isFinite(Date.parse(iso)) ? `${agoText(iso, now)} (${stampOf(iso)})` : agoText(iso, now);
 var label = (r) => r.branch ?? import_node_path.default.basename(r.path);
 var PATH_COLUMN_CHARS = 20;
 function shortPath(p, max = PATH_COLUMN_CHARS) {
@@ -154,7 +164,7 @@ ${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`
     facts,
     blocks,
     ...commands.length ? { commands } : {},
-    note: r.managed ? `From the scan of ${scanAt}. Nothing runs from this page: land and remove in a terminal.` : `External: not made by dodd wt, so no action is offered. From the scan of ${scanAt}.`
+    note: r.managed ? `From the scan of ${stampOf(scanAt)}. Nothing runs from this page: land and remove in a terminal.` : `External: not made by dodd wt, so no action is offered. From the scan of ${stampOf(scanAt)}.`
   };
 }
 function needsOf(r, staleNote = "") {
@@ -274,7 +284,7 @@ function tableOf(scan, now = Date.now()) {
       { id: "removable", label: "Cleanup would remove" }
     ],
     empty: "No worktrees in the last scan.",
-    note: `Scanned ${agoText(scan.at, now)} (${scan.at}).${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,
+    note: `Scanned ${whenText(scan.at, now)}.${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,
     items
   };
 }
@@ -327,7 +337,9 @@ function createDashboardProvider(context) {
   readScan,
   resultOf,
   shortPath,
+  stampOf,
   stateCells,
   tableOf,
-  version
+  version,
+  whenText
 });
