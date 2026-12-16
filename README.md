@@ -76,8 +76,8 @@ dashboard with its branch, linked task, pull request, verify evidence and cleanu
 ## Install
 
 > [!IMPORTANT]
-> Worktrees 0.4.1 declares `host.core: ">=0.60.0 <0.62.0"` and is tested on core 0.60.0 and a core
-> 0.61 development build. It needs Node.js 24 or newer, and profiles or project files that name the
+> Worktrees 0.4.1 declares `host.core: ">=0.60.0 <0.62.0"`. It is tested on core 0.60.0 and on a 0.61
+> build before the 0.61.0 release, and released core 0.61.0 activates it and serves its page. It needs Node.js 24 or newer, and profiles or project files that name the
 > repos (see [docs/worktrees.md](docs/worktrees.md)). Verified on Windows; Linux and WSL covered by
 > CI; macOS unverified.
 
@@ -115,7 +115,7 @@ The core must be in the supported range; the pack has no dependencies of its own
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pack-dark.png">
-  <img src="docs/assets/pack-light.png" width="100%" alt="Worktrees pack: dodd packs install worktree-monitoring, the core's gate, then each contribution and where it shows: worktrees (page and provider) → the Worktrees register, Today rows and task chips; wt (command) → dodd wt; worktree-scan (job every 30 minutes) → scan.json; wt_* MCP tools (granted) → agent sessions.">
+  <img src="docs/assets/pack-light.png" width="100%" alt="Worktrees pack: dodd packs install worktree-monitoring --yes, the core's gate, then each contribution and where it shows: worktrees (page and provider) → the Worktrees register, Today rows and task chips; wt (command) → dodd wt; worktree-scan (job every 30 minutes) → scan.json; remote-heads (job every 10 minutes) → stage.moved notices; worktree-health (weekly job, off by default) → a cleanup dry-run report; wt_* MCP tools (granted) → agent sessions.">
 </picture>
 
 `dodd.pack.yaml` declares every part the host runs:
