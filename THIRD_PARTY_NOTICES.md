@@ -30,7 +30,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-## zod 3.25.76 (MIT)
+## zod 4.6.6 (MIT)
 
 https://github.com/colinhacks/zod
 
