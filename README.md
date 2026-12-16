@@ -30,7 +30,7 @@ PR state is unchecked the filter reads "PR unknown". Sessions are shown as
 
 - A Dodd core with pack commands, provider table details, attention lists, task chips,
   lock identity with `files:`, and (for the MCP tools) the tool dispatcher and grants.
-  Worktrees 0.4.0 declares `>=0.60.0 <0.61.0` and is tested on core 0.60.0.
+  Worktrees 0.4.1 declares `>=0.60.0 <0.62.0` and is tested on core 0.60.0 and a core 0.61 development build.
 - Platforms: verified on Windows; Linux/WSL covered by CI; macOS unverified.
 - Profiles or project files that name the repos (see docs/worktrees.md).
 
