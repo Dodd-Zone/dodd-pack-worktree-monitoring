@@ -92,7 +92,9 @@ core's MCP server with real grants.
 bundles neither. Their license texts are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which always travels with the pack.
 The build also copies it into `dist/`, and the two bundles start with a comment that
-points to it. `dist/` is committed only by the release step, which must add that copy.
+points to it. A pull request that changes `src/` or a bundled dependency commits the rebuilt
+`dist/` (`git add -f dist`), including that copy; CI fails a pull request whose `dist/` differs
+from a fresh build.
 
 ## Core internals
 
@@ -113,8 +115,8 @@ scan file.
 - `hook-stop` loads `src/verify-hook.mjs` as its own file. The manifest lists
   it, `src/is-main.mjs` and `dist/windows/` under `files:`, so a lock covers
   them.
-- `dist/` is built by `node scripts/build.mjs build` and is committed only by the
-  release step.
+- `dist/` is built by `node scripts/build.mjs build` and is tracked: every pull request
+  that changes what it bundles commits the rebuild, and CI compares it to a fresh build.
 
 ## Development
 
