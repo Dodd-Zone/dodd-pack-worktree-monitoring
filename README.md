@@ -38,7 +38,7 @@ PR state is unchecked the filter reads "PR unknown". Sessions are shown as
 
 1. Clone this repository beside the workspace (for example `../packages/dodd-pack-worktree-monitoring`:
    `git clone https://github.com/Dodd-Zone/dodd-pack-worktree-monitoring.git`)
-   and check out a release tag, which carries the built `dist/`: `git switch --detach v0.4.0`.
+   and check out a release tag, which carries the built `dist/`: `git switch --detach v0.4.1`.
 2. Add its `modules` folder to `moduleRoots` in the workspace's `dodd.config.yaml`
    (`../packages/dodd-pack-worktree-monitoring/modules`).
 3. Restart the dashboard. The Register page appears under the pack, and `dodd wt help` lists the command.
