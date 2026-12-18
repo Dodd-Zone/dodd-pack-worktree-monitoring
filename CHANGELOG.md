@@ -4,6 +4,16 @@ Worktrees pack (`Dodd-Zone/dodd-pack-worktree-monitoring`). Each release has its
 
 ## Unreleased
 
+## 0.4.2 (2026-12-18)
+
+- **Changed:** Worktrees supports Dodd core 0.62.x and 0.63.x and keeps support for 0.60.x and 0.61.x.
+- **Changed:** The README shows the Worktrees register, installation steps and a diagram of how the pack connects to Dodd.
+- **Security:** Updated Zod to 4.6.6 and esbuild to 0.28.1. CI tests core 0.60.0 and 0.61.0 and checks every pull request for missing, changed or obsolete bundles.
+
+### Upgrade notes
+
+See [changelog/0.4.2.md](changelog/0.4.2.md) for profile validation changes and upgrade steps.
+
 ## 0.4.1 (2026-12-16)
 
 - **Changed:** Supports core 0.61: `host.core` is now `>=0.60.0 <0.62.0` (was `>=0.60.0 <0.61.0`), so Worktrees stays active on core 0.60.x and 0.61.x.
