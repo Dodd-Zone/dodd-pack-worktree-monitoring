@@ -116,7 +116,9 @@ jobs:
           # Build, then the committed dist/ must be byte-equal: a change to src/ or to a bundled
           # dependency commits the rebuild (git add -f dist, because it is ignored). A built file
           # that is not tracked is as stale as a changed one.
+          # Start empty so outputs the build stopped producing appear as deletions.
+          rm -rf -- dist
           node scripts/build.mjs build
           git diff --exit-code -- dist
-          untracked="$(git ls-files --others --ignored --exclude-standard -- dist)"
+          untracked="$(git ls-files --others -- dist)"
           if [ -n "$untracked" ]; then echo "Built but not committed:"; echo "$untracked"; exit 1; fi

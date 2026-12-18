@@ -2,28 +2,16 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Worktrees pack: dodd wt, and a register of every worktree with its PR, proof and cleanup state. Install with dodd packs install worktree-monitoring.">
+  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Worktrees pack. Track branches, pull requests and review evidence.">
 </picture>
 
 <p>
-  <a href="https://github.com/Dodd-Zone/dodd"><b>Dōdd core</b></a> ·
-  <a href="#install"><b>Install</b></a> ·
+  <a href="https://dodd.zone/"><b>Website</b></a> ·
+  <a href="#install"><b>Setup</b></a> ·
   <a href="docs/worktrees.md"><b>Docs</b></a> ·
   <a href="https://github.com/Dodd-Zone/dodd-pack-worktree-monitoring/tags"><b>Releases</b></a> ·
-  <a href="CHANGELOG.md"><b>Changelog</b></a> ·
-  <a href="https://dodd.zone"><b>Website</b></a>
+  <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
-
-<a href="https://github.com/Dodd-Zone/dodd-pack-worktree-monitoring/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/Dodd-Zone/dodd-pack-worktree-monitoring/ci.yml?branch=main&style=flat-square&label=ci"></a>
-<a href="https://github.com/Dodd-Zone/dodd-pack-worktree-monitoring/tags"><img alt="Latest release tag" src="https://img.shields.io/github/v/tag/Dodd-Zone/dodd-pack-worktree-monitoring?sort=semver&style=flat-square&label=release"></a>
-<a href="dodd.pack.yaml"><img alt="Supports Dōdd core 0.60 and 0.61" src="https://img.shields.io/badge/core-%3E%3D0.60%20%3C0.62-5f6b69?style=flat-square"></a><!-- core range = host.core in dodd.pack.yaml: update this badge with the range -->
-<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/Dodd-Zone/dodd-pack-worktree-monitoring?style=flat-square"></a>
-
-<br><br>
-
-<img src="docs/assets/screens/worktrees.jpg" width="100%" alt="The Worktrees register with sample data: five managed worktrees grouped by repository, each with its branch, linked task, state words such as Uncommitted, Proof stale, Verified full and Verify failed, and its pull request state.">
-
-<sub>System › Packs › Worktrees, with sample data.</sub>
 
 </div>
 
@@ -73,16 +61,23 @@ dashboard with its branch, linked task, pull request, verify evidence and cleanu
 </tr>
 </table>
 
+<div align="center">
+
+<img src="docs/assets/screens/worktrees.jpg" width="100%" alt="The Worktrees register with sample data: five managed worktrees grouped by repository, each with its branch, linked task, state words such as Uncommitted, Proof stale, Verified full and Verify failed, and its pull request state.">
+
+<sub>System › Packs › Worktrees, with sample data.</sub>
+
+</div>
+
 ## Install
 
 > [!IMPORTANT]
-> Worktrees 0.4.1 declares `host.core: ">=0.60.0 <0.62.0"`. It is tested on core 0.60.0 and on a 0.61
-> build before the 0.61.0 release, and released core 0.61.0 activates it and serves its page. It needs Node.js 24 or newer, and profiles or project files that name the
-> repos (see [docs/worktrees.md](docs/worktrees.md)). Verified on Windows; Linux and WSL covered by
-> CI; macOS unverified.
+> You need Node.js 24 or newer, Git, a core compatible with `host.core` in
+> [`dodd.pack.yaml`](dodd.pack.yaml), and profiles or project files that name your repositories.
+> Verified on Windows, with Linux and WSL covered by CI. macOS is unverified.
 
-Pick it when `setup` offers the catalog packs (`--packs worktree-monitoring`), or add it later.
-With the dashboard stopped:
+Choose Worktrees during setup (or pass `--packs worktree-monitoring`). To add it later in a versions-layout
+install, stop the dashboard and run:
 
 ```bash
 dodd packs install worktree-monitoring         # shows what it would install; changes nothing
@@ -100,8 +95,7 @@ under System › Packs, and `dodd wt help` lists the command. Then grant the MCP
 <br>
 
 1. Clone this repository beside the workspace (for example `../packages/dodd-pack-worktree-monitoring`:
-   `git clone https://github.com/Dodd-Zone/dodd-pack-worktree-monitoring.git`) and check out a release
-   tag, which carries the built `dist/`: `git switch --detach v0.4.1`.
+   `git clone https://github.com/Dodd-Zone/dodd-pack-worktree-monitoring.git`) and check out a [release tag](https://github.com/Dodd-Zone/dodd-pack-worktree-monitoring/tags) compatible with your core. The tag carries the built `dist/`.
 2. Add its `modules` folder to `moduleRoots` in the workspace's `dodd.config.yaml`
    (`../packages/dodd-pack-worktree-monitoring/modules`).
 3. Restart the dashboard. The Register page appears under the pack, and `dodd wt help` lists the command.
