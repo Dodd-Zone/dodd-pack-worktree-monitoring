@@ -29016,12 +29016,29 @@ function list(args = {}, opts = {}) {
   const c = context(opts);
   return listWith(c, args);
 }
+var volumeFolders = /* @__PURE__ */ new Set(["system volume information", "$recycle.bin", "_devdrive-check"]);
 function listWith(c, args) {
   const records = readRecords(c.home);
   const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
   const wtRoot = c.profiles.defaults.wtRoot;
   const out = [];
   const known = /* @__PURE__ */ new Set();
+  const skip = (name, reason) => {
+    if (args.onSkip) args.onSkip(name, reason);
+    else c.log(`skipped ${name} (${reason})`);
+  };
+  const denied = (name, error62) => {
+    const code = error62?.code;
+    if (code !== "EPERM" && code !== "EACCES") throw error62;
+    skip(name, code);
+  };
+  const add = (repo, p, dir, kind) => {
+    try {
+      out.push(describe3(c, repo, p, dir, kind, records, prs));
+    } catch (error62) {
+      denied(path9.basename(dir), error62);
+    }
+  };
   for (const repo of c.profiles.repos) {
     if (!isGitRepo(repo.base, c.env)) continue;
     for (const p of worktreeList(repo.base, c.env)) {
@@ -29029,7 +29046,7 @@ function listWith(c, args) {
       known.add(normPath(p.path));
       const kind = samePath(p.path, repo.base) ? "base" : isUnder(p.path, wtRoot) ? "wt" : "other";
       if (!args.all && kind !== "wt") continue;
-      out.push(describe3(c, repo, p, p.path, kind, records, prs));
+      add(repo, p, p.path, kind);
     }
   }
   if (fs9.existsSync(wtRoot)) {
@@ -29037,12 +29054,24 @@ function listWith(c, args) {
       if (!repoDir.isDirectory()) continue;
       const repo = c.profiles.repos.find((r) => r.name.toLowerCase() === repoDir.name.toLowerCase());
       if (!repo && projectScope()) continue;
-      for (const d of fs9.readdirSync(path9.join(wtRoot, repoDir.name), { withFileTypes: true })) {
+      const name = process.platform === "win32" ? repoDir.name.replace(/[. ]+$/, "") : repoDir.name;
+      if (volumeFolders.has(name.toLowerCase())) {
+        skip(repoDir.name, "reserved volume folder");
+        continue;
+      }
+      let children;
+      try {
+        children = fs9.readdirSync(path9.join(wtRoot, repoDir.name), { withFileTypes: true });
+      } catch (error62) {
+        denied(repoDir.name, error62);
+        continue;
+      }
+      for (const d of children) {
         if (!d.isDirectory()) continue;
         const p = path9.join(wtRoot, repoDir.name, d.name);
         if (known.has(normPath(p))) continue;
         const stub = repo ?? { name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" };
-        out.push(describe3(c, stub, null, p, "unknown", records, prs));
+        add(stub, null, p, "unknown");
       }
     }
   }
@@ -29686,12 +29715,15 @@ function scanRows(opts = {}) {
   const o = { ...opts, env: env2 };
   let entries;
   let prError;
+  const skipped = [];
+  const onSkip = (name, reason) => skipped.push({ name, reason });
   try {
-    entries = list({ all: true, noPr: opts.noPr }, o);
+    entries = list({ all: true, noPr: opts.noPr, onSkip }, o);
   } catch (e) {
-    if (opts.noPr) throw e;
+    if (opts.noPr || e?.code) throw e;
     prError = e.message;
-    entries = list({ all: true, noPr: true }, o);
+    skipped.length = 0;
+    entries = list({ all: true, noPr: true, onSkip }, o);
   }
   entries = entries.filter((e) => e.kind !== "base");
   const tasks2 = readTasks(home);
@@ -29748,7 +29780,7 @@ function scanRows(opts = {}) {
       linkedTask
     };
   });
-  return { rows, ...prError ? { prError } : {} };
+  return { rows, skipped, ...prError ? { prError } : {} };
 }
 
 // src/scan.ts
@@ -29771,8 +29803,8 @@ function runScan(opts = {}) {
   const now = (opts.now?.() ?? /* @__PURE__ */ new Date()).toISOString();
   let scan;
   try {
-    const { rows, prError } = scanRows({ ...opts, home });
-    scan = { version: SCAN_VERSION, at: now, rows, ...prError ? { prError } : {} };
+    const { rows, skipped, prError } = scanRows({ ...opts, home });
+    scan = { version: SCAN_VERSION, at: now, rows, skipped, skippedCount: skipped.length, ...prError ? { prError } : {} };
   } catch (e) {
     const last = previous(file2);
     const error62 = e.message;
@@ -29812,6 +29844,9 @@ async function main2(argv, out = (s) => console.log(s), err = (s) => console.err
       const { file: file2, scan } = runScan({ home: option(rest, "--home"), noPr: rest.includes("--no-pr") });
       if (rest.includes("--json")) out(JSON.stringify(scan));
       else out(scan.error ? `wt scan: ${scan.error}; wrote ${file2}` : `wt scan: ${scan.rows.length} worktree${scan.rows.length === 1 ? "" : "s"}; wrote ${file2}`);
+      if (!rest.includes("--json") && scan.skipped?.length) {
+        out(`skipped ${scan.skipped.length}: ${scan.skipped.map((s) => `${s.name} (${s.reason})`).join(", ")}`);
+      }
       return scan.error ? 1 : 0;
     } catch (e) {
       err(`wt scan: ${e.message}`);

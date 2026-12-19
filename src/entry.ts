@@ -52,6 +52,9 @@ export async function main(argv: string[], out = (s: string) => console.log(s), 
       const { file, scan } = runScan({ home: option(rest, "--home"), noPr: rest.includes("--no-pr") });
       if (rest.includes("--json")) out(JSON.stringify(scan));
       else out(scan.error ? `wt scan: ${scan.error}; wrote ${file}` : `wt scan: ${scan.rows.length} worktree${scan.rows.length === 1 ? "" : "s"}; wrote ${file}`);
+      if (!rest.includes("--json") && scan.skipped?.length) {
+        out(`skipped ${scan.skipped.length}: ${scan.skipped.map(s => `${s.name} (${s.reason})`).join(", ")}`);
+      }
       return scan.error ? 1 : 0;
     } catch (e) {
       err(`wt scan: ${(e as Error).message}`);

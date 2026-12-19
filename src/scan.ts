@@ -22,6 +22,8 @@ export interface ScanFile {
   /** When the rows were read. */
   at: string;
   rows: WtRow[];
+  skipped?: { name: string; reason: string }[];
+  skippedCount?: number;
   /** Why the last attempt could not list worktrees; the rows are then those of `at`. */
   error?: string;
   errorAt?: string;
@@ -49,8 +51,8 @@ export function runScan(opts: EnrichOptions = {}): { file: string; scan: ScanFil
   const now = (opts.now?.() ?? new Date()).toISOString();
   let scan: ScanFile;
   try {
-    const { rows, prError } = scanRows({ ...opts, home });
-    scan = { version: SCAN_VERSION, at: now, rows, ...(prError ? { prError } : {}) };
+    const { rows, skipped, prError } = scanRows({ ...opts, home });
+    scan = { version: SCAN_VERSION, at: now, rows, skipped, skippedCount: skipped.length, ...(prError ? { prError } : {}) };
   } catch (e) {
     const last = previous(file);
     const error = (e as Error).message;
