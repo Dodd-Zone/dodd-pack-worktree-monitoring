@@ -109,7 +109,7 @@ export function listRows(opts: EnrichOptions = {}): WtRow[] {
 }
 
 /** listRows, plus why PR state could not be read when gh failed (the rows are then listed without gh). */
-export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: string } {
+export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: string; skipped: { name: string; reason: string }[] } {
   const env = opts.env ?? process.env;
   const home = path.resolve((opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME ?? "").trim());
   const now = opts.now?.() ?? new Date();
@@ -122,12 +122,15 @@ export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: s
   // gh, so every row stays and its PR state reads "unknown".
   let entries: WtEntry[];
   let prError: string | undefined;
+  const skipped: { name: string; reason: string }[] = [];
+  const onSkip = (name: string, reason: string) => skipped.push({ name, reason });
   try {
-    entries = list({ all: true, noPr: opts.noPr }, o);
+    entries = list({ all: true, noPr: opts.noPr, onSkip }, o);
   } catch (e) {
-    if (opts.noPr) throw e;
+    if (opts.noPr || (e as NodeJS.ErrnoException)?.code) throw e;
     prError = (e as Error).message;
-    entries = list({ all: true, noPr: true }, o);
+    skipped.length = 0;
+    entries = list({ all: true, noPr: true, onSkip }, o);
   }
   entries = entries.filter((e) => e.kind !== "base");
   const tasks = readTasks(home);
@@ -187,5 +190,5 @@ export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: s
       linkedTask,
     };
   });
-  return { rows, ...(prError ? { prError } : {}) };
+  return { rows, skipped, ...(prError ? { prError } : {}) };
 }

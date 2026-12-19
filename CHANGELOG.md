@@ -4,6 +4,14 @@ Worktrees pack (`Dodd-Zone/dodd-pack-worktree-monitoring`). Each release has its
 
 ## Unreleased
 
+## 0.4.3 (2026-12-19)
+
+- **Fixed:** Worktree scans on mounted volumes: listing and cleanup skip system folders such as `System Volume Information` and inaccessible entries, and keep reporting readable worktrees. Skipped entries are reported by name and reason, including registered checkouts that deny access. The supported core range is unchanged.
+
+### Upgrade notes
+
+See [changelog/0.4.3.md](changelog/0.4.3.md) for the upgrade steps.
+
 ## 0.4.2 (2026-12-18)
 
 - **Changed:** Worktrees supports Dodd core 0.62.x and 0.63.x and keeps support for 0.60.x and 0.61.x.
