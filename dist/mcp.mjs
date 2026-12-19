@@ -28262,6 +28262,11 @@ function list(args = {}, opts = {}) {
   const c = context(opts);
   return listWith(c, args);
 }
+var volumeFolders = /* @__PURE__ */ new Set(["system volume information", "$recycle.bin", "_devdrive-check"]);
+function accessDenied(error62) {
+  const code = error62?.code;
+  return code === "EPERM" || code === "EACCES";
+}
 function listWith(c, args) {
   const records = readRecords(c.home);
   const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
@@ -28280,15 +28285,26 @@ function listWith(c, args) {
   }
   if (fs7.existsSync(wtRoot)) {
     for (const repoDir of fs7.readdirSync(wtRoot, { withFileTypes: true })) {
-      if (!repoDir.isDirectory()) continue;
+      if (!repoDir.isDirectory() || volumeFolders.has(repoDir.name.toLowerCase())) continue;
       const repo = c.profiles.repos.find((r) => r.name.toLowerCase() === repoDir.name.toLowerCase());
       if (!repo && projectScope()) continue;
-      for (const d of fs7.readdirSync(path7.join(wtRoot, repoDir.name), { withFileTypes: true })) {
+      let children;
+      try {
+        children = fs7.readdirSync(path7.join(wtRoot, repoDir.name), { withFileTypes: true });
+      } catch (error62) {
+        if (accessDenied(error62)) continue;
+        throw error62;
+      }
+      for (const d of children) {
         if (!d.isDirectory()) continue;
         const p = path7.join(wtRoot, repoDir.name, d.name);
         if (known.has(normPath(p))) continue;
         const stub = repo ?? { name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" };
-        out.push(describe3(c, stub, null, p, "unknown", records, prs));
+        try {
+          out.push(describe3(c, stub, null, p, "unknown", records, prs));
+        } catch (error62) {
+          if (!accessDenied(error62)) throw error62;
+        }
       }
     }
   }

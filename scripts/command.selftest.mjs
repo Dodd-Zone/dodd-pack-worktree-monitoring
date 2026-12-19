@@ -47,6 +47,52 @@ try {
   const written = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
   check("scan without profiles records why and exits 1", scan.status === 1 && written?.version === 1 && written.rows.length === 0 && typeof written.error === "string", `${scan.status} ${scan.stderr} ${JSON.stringify(written)}`);
 
+  // A mounted volume has system folders beside real repo folders. Put a child in
+  // each so even a readable system folder would produce a spurious unknown row.
+  const root = path.join(tmp, "volume");
+  fs.mkdirSync(path.join(ws, "profiles"));
+  fs.writeFileSync(path.join(ws, "profiles", "_defaults.yaml"), `wtRoot: ${JSON.stringify(root)}\n`);
+  for (const name of ["system VOLUME Information", "$Recycle.Bin", "_DevDrive-Check", "app"]) {
+    fs.mkdirSync(path.join(root, name, "work"), { recursive: true });
+  }
+  const scanArgs = ["scan", "--home", ws, "--no-pr", "--json"];
+  const onlyApp = (r) => {
+    const result = JSON.parse(fs.readFileSync(file, "utf8"));
+    return r.status === 0 && !result.error && result.rows.length === 1 && result.rows[0].path === path.join(root, "app", "work");
+  };
+  const volume = run(scanArgs, base);
+  check("scan ignores volume folders case-insensitively", onlyApp(volume), volume.stdout);
+
+  // Inject errors in the child only, independent of the runner's ACLs.
+  const blocked = path.join(root, "blocked");
+  fs.mkdirSync(blocked);
+  const preload = path.join(tmp, "deny.cjs");
+  fs.writeFileSync(preload, `
+    const fs = require("node:fs");
+    const method = process.env.DENY_METHOD;
+    const read = fs[method];
+    fs[method] = (dir, ...args) => {
+      if (dir === process.env.DENY_DIR) throw Object.assign(new Error("scan fault"), { code: process.env.DENY_CODE });
+      return read(dir, ...args);
+    };
+  `);
+  const fault = (dir, code, method = "readdirSync") => spawnSync(process.execPath, ["--require", preload, wt, ...scanArgs], {
+    env: { ...base, DENY_DIR: dir, DENY_CODE: code, DENY_METHOD: method }, encoding: "utf8", cwd: tmp, windowsHide: true,
+  });
+  for (const code of ["EPERM", "EACCES"]) {
+    const denied = fault(blocked, code);
+    check(`scan still writes the readable sibling after ${code}`, onlyApp(denied), denied.stdout);
+  }
+  const child = path.join(blocked, "private");
+  fs.mkdirSync(child);
+  const deniedStat = fault(child, "EACCES", "statSync");
+  check("a denied stat skips only that unknown worktree", onlyApp(deniedStat), deniedStat.stdout);
+  for (const [dir, code] of [[root, "EPERM"], [blocked, "EIO"]]) {
+    const failed = fault(dir, code);
+    const last = JSON.parse(fs.readFileSync(file, "utf8"));
+    check(`scan retains the last good rows on ${code} at ${path.basename(dir)}`, failed.status === 1 && last.error === "scan fault" && last.rows.length === 1, failed.stdout);
+  }
+
   const hookInput = JSON.stringify({ session_id: "s", cwd: ws, stop_hook_active: false, hook_event_name: "Stop" });
   const hook = run(["hook-stop"], { ...base, DODD_CORE_ROOT: CORE }, hookInput);
   check("hook-stop with nothing to verify allows the stop silently", hook.status === 0 && hook.stdout === "", `${hook.status} ${hook.stdout} ${hook.stderr}`);

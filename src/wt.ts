@@ -537,6 +537,14 @@ export function list(args: ListArgs = {}, opts: WtOptions = {}): WtEntry[] {
   return listWith(c, args);
 }
 
+// A mounted volume can have protected folders alongside the repo folders.
+const volumeFolders = new Set(["system volume information", "$recycle.bin", "_devdrive-check"]);
+
+function accessDenied(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  return code === "EPERM" || code === "EACCES";
+}
+
 function listWith(c: Ctx, args: ListArgs): WtEntry[] {
   const records = readRecords(c.home);
   const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
@@ -556,15 +564,26 @@ function listWith(c: Ctx, args: ListArgs): WtEntry[] {
   // Folders under <wtRoot>/<repo>/ that no profiled repo lists as a worktree.
   if (fs.existsSync(wtRoot)) {
     for (const repoDir of fs.readdirSync(wtRoot, { withFileTypes: true })) {
-      if (!repoDir.isDirectory()) continue;
+      if (!repoDir.isDirectory() || volumeFolders.has(repoDir.name.toLowerCase())) continue;
       const repo = c.profiles.repos.find((r) => r.name.toLowerCase() === repoDir.name.toLowerCase());
       if (!repo && projectScope()) continue; // a scoped MCP call never looks into another project's folders
-      for (const d of fs.readdirSync(path.join(wtRoot, repoDir.name), { withFileTypes: true })) {
+      let children;
+      try {
+        children = fs.readdirSync(path.join(wtRoot, repoDir.name), { withFileTypes: true });
+      } catch (error) {
+        if (accessDenied(error)) continue;
+        throw error;
+      }
+      for (const d of children) {
         if (!d.isDirectory()) continue;
         const p = path.join(wtRoot, repoDir.name, d.name);
         if (known.has(normPath(p))) continue;
         const stub: RepoProfile = repo ?? ({ name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" } as unknown as RepoProfile);
-        out.push(describe(c, stub, null, p, "unknown", records, prs));
+        try {
+          out.push(describe(c, stub, null, p, "unknown", records, prs));
+        } catch (error) {
+          if (!accessDenied(error)) throw error;
+        }
       }
     }
   }

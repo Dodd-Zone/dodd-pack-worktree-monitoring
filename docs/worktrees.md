@@ -161,6 +161,11 @@ each base exists and is a git repo, that its remote matches `remote`, that
 
 ## Commands
 
+When looking for unregistered worktrees, list, scan and cleanup skip
+`System Volume Information`, `$RECYCLE.BIN` and `_devdrive-check` directly under
+`wtRoot` (any casing). A permission denial on a child skips that entry.
+If listing the root fails, the scan keeps the previous rows and reports the error.
+
 | Command | Does |
 |---|---|
 | `wt profiles [--json]` | Validate the profiles (read-only). Exit 1 if a repo has a problem. |
