@@ -528,6 +528,7 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
 
 export interface ListArgs {
   all?: boolean;
+  onSkip?: (name: string, reason: string) => void;
   /** Skip gh (faster, offline). */
   noPr?: boolean;
 }
@@ -540,17 +541,28 @@ export function list(args: ListArgs = {}, opts: WtOptions = {}): WtEntry[] {
 // A mounted volume can have protected folders alongside the repo folders.
 const volumeFolders = new Set(["system volume information", "$recycle.bin", "_devdrive-check"]);
 
-function accessDenied(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException)?.code;
-  return code === "EPERM" || code === "EACCES";
-}
-
 function listWith(c: Ctx, args: ListArgs): WtEntry[] {
   const records = readRecords(c.home);
   const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
   const wtRoot = c.profiles.defaults.wtRoot;
   const out: WtEntry[] = [];
   const known = new Set<string>();
+  const skip = (name: string, reason: string) => {
+    if (args.onSkip) args.onSkip(name, reason);
+    else c.log(`skipped ${name} (${reason})`);
+  };
+  const denied = (name: string, error: unknown) => {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code !== "EPERM" && code !== "EACCES") throw error;
+    skip(name, code);
+  };
+  const add = (repo: RepoProfile, p: PorcelainEntry | null, dir: string, kind: WtEntry["kind"]) => {
+    try {
+      out.push(describe(c, repo, p, dir, kind, records, prs));
+    } catch (error) {
+      denied(path.basename(dir), error);
+    }
+  };
   for (const repo of c.profiles.repos) {
     if (!isGitRepo(repo.base, c.env)) continue;
     for (const p of worktreeList(repo.base, c.env)) {
@@ -558,32 +570,33 @@ function listWith(c: Ctx, args: ListArgs): WtEntry[] {
       known.add(normPath(p.path));
       const kind: WtEntry["kind"] = samePath(p.path, repo.base) ? "base" : isUnder(p.path, wtRoot) ? "wt" : "other";
       if (!args.all && kind !== "wt") continue;
-      out.push(describe(c, repo, p, p.path, kind, records, prs));
+      add(repo, p, p.path, kind);
     }
   }
   // Folders under <wtRoot>/<repo>/ that no profiled repo lists as a worktree.
   if (fs.existsSync(wtRoot)) {
     for (const repoDir of fs.readdirSync(wtRoot, { withFileTypes: true })) {
-      if (!repoDir.isDirectory() || volumeFolders.has(repoDir.name.toLowerCase())) continue;
+      if (!repoDir.isDirectory()) continue;
       const repo = c.profiles.repos.find((r) => r.name.toLowerCase() === repoDir.name.toLowerCase());
       if (!repo && projectScope()) continue; // a scoped MCP call never looks into another project's folders
+      const name = process.platform === "win32" ? repoDir.name.replace(/[. ]+$/, "") : repoDir.name;
+      if (volumeFolders.has(name.toLowerCase())) {
+        skip(repoDir.name, "reserved volume folder");
+        continue;
+      }
       let children;
       try {
         children = fs.readdirSync(path.join(wtRoot, repoDir.name), { withFileTypes: true });
       } catch (error) {
-        if (accessDenied(error)) continue;
-        throw error;
+        denied(repoDir.name, error);
+        continue;
       }
       for (const d of children) {
         if (!d.isDirectory()) continue;
         const p = path.join(wtRoot, repoDir.name, d.name);
         if (known.has(normPath(p))) continue;
         const stub: RepoProfile = repo ?? ({ name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" } as unknown as RepoProfile);
-        try {
-          out.push(describe(c, stub, null, p, "unknown", records, prs));
-        } catch (error) {
-          if (!accessDenied(error)) throw error;
-        }
+        add(stub, null, p, "unknown");
       }
     }
   }

@@ -28263,16 +28263,28 @@ function list(args = {}, opts = {}) {
   return listWith(c, args);
 }
 var volumeFolders = /* @__PURE__ */ new Set(["system volume information", "$recycle.bin", "_devdrive-check"]);
-function accessDenied(error62) {
-  const code = error62?.code;
-  return code === "EPERM" || code === "EACCES";
-}
 function listWith(c, args) {
   const records = readRecords(c.home);
   const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
   const wtRoot = c.profiles.defaults.wtRoot;
   const out = [];
   const known = /* @__PURE__ */ new Set();
+  const skip = (name, reason) => {
+    if (args.onSkip) args.onSkip(name, reason);
+    else c.log(`skipped ${name} (${reason})`);
+  };
+  const denied = (name, error62) => {
+    const code = error62?.code;
+    if (code !== "EPERM" && code !== "EACCES") throw error62;
+    skip(name, code);
+  };
+  const add = (repo, p, dir, kind) => {
+    try {
+      out.push(describe3(c, repo, p, dir, kind, records, prs));
+    } catch (error62) {
+      denied(path7.basename(dir), error62);
+    }
+  };
   for (const repo of c.profiles.repos) {
     if (!isGitRepo(repo.base, c.env)) continue;
     for (const p of worktreeList(repo.base, c.env)) {
@@ -28280,31 +28292,32 @@ function listWith(c, args) {
       known.add(normPath(p.path));
       const kind = samePath(p.path, repo.base) ? "base" : isUnder(p.path, wtRoot) ? "wt" : "other";
       if (!args.all && kind !== "wt") continue;
-      out.push(describe3(c, repo, p, p.path, kind, records, prs));
+      add(repo, p, p.path, kind);
     }
   }
   if (fs7.existsSync(wtRoot)) {
     for (const repoDir of fs7.readdirSync(wtRoot, { withFileTypes: true })) {
-      if (!repoDir.isDirectory() || volumeFolders.has(repoDir.name.toLowerCase())) continue;
+      if (!repoDir.isDirectory()) continue;
       const repo = c.profiles.repos.find((r) => r.name.toLowerCase() === repoDir.name.toLowerCase());
       if (!repo && projectScope()) continue;
+      const name = process.platform === "win32" ? repoDir.name.replace(/[. ]+$/, "") : repoDir.name;
+      if (volumeFolders.has(name.toLowerCase())) {
+        skip(repoDir.name, "reserved volume folder");
+        continue;
+      }
       let children;
       try {
         children = fs7.readdirSync(path7.join(wtRoot, repoDir.name), { withFileTypes: true });
       } catch (error62) {
-        if (accessDenied(error62)) continue;
-        throw error62;
+        denied(repoDir.name, error62);
+        continue;
       }
       for (const d of children) {
         if (!d.isDirectory()) continue;
         const p = path7.join(wtRoot, repoDir.name, d.name);
         if (known.has(normPath(p))) continue;
         const stub = repo ?? { name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" };
-        try {
-          out.push(describe3(c, stub, null, p, "unknown", records, prs));
-        } catch (error62) {
-          if (!accessDenied(error62)) throw error62;
-        }
+        add(stub, null, p, "unknown");
       }
     }
   }
@@ -28664,12 +28677,15 @@ function scanRows(opts = {}) {
   const o = { ...opts, env: env2 };
   let entries;
   let prError;
+  const skipped = [];
+  const onSkip = (name, reason) => skipped.push({ name, reason });
   try {
-    entries = list({ all: true, noPr: opts.noPr }, o);
+    entries = list({ all: true, noPr: opts.noPr, onSkip }, o);
   } catch (e) {
-    if (opts.noPr) throw e;
+    if (opts.noPr || e?.code) throw e;
     prError = e.message;
-    entries = list({ all: true, noPr: true }, o);
+    skipped.length = 0;
+    entries = list({ all: true, noPr: true, onSkip }, o);
   }
   entries = entries.filter((e) => e.kind !== "base");
   const tasks2 = readTasks(home);
@@ -28726,7 +28742,7 @@ function scanRows(opts = {}) {
       linkedTask
     };
   });
-  return { rows: rows2, ...prError ? { prError } : {} };
+  return { rows: rows2, skipped, ...prError ? { prError } : {} };
 }
 
 // src/provider.ts

@@ -164,6 +164,8 @@ each base exists and is a git repo, that its remote matches `remote`, that
 When looking for unregistered worktrees, list, scan and cleanup skip
 `System Volume Information`, `$RECYCLE.BIN` and `_devdrive-check` directly under
 `wtRoot` (any casing). A permission denial on a child skips that entry.
+This also applies to Git-listed checkouts. `wt scan` reports skipped names, reasons
+and a count, available as `skipped` and `skippedCount` with `--json`.
 If listing the root fails, the scan keeps the previous rows and reports the error.
 
 | Command | Does |

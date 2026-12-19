@@ -1,6 +1,6 @@
 schema: dodd.pack/1
 id: worktree-monitoring
-version: 0.4.2
+version: 0.4.3
 label: Worktrees
 description: The `dodd wt` command (create, list, status, verify, land, cleanup), the Stop-hook verify, the Worktrees page with Today rows and task chips, the weekly worktree health report and the stage watcher.
 packApi: 1

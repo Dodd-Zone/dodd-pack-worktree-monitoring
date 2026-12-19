@@ -62,6 +62,13 @@ try {
   };
   const volume = run(scanArgs, base);
   check("scan ignores volume folders case-insensitively", onlyApp(volume), volume.stdout);
+  const summary = run(scanArgs.slice(0, -1), base);
+  check("scan reports skipped count and names in text", /skipped 3/.test(summary.stdout) && summary.stdout.includes("$Recycle.Bin"), summary.stdout);
+  const nested = path.join(root, "app", "_DevDrive-Check");
+  fs.mkdirSync(nested);
+  const nestedScan = run(scanArgs, base);
+  check("reserved names below a repo are ordinary worktrees", JSON.parse(nestedScan.stdout).rows.some(r => r.path === nested));
+  fs.rmdirSync(nested);
 
   // Inject errors in the child only, independent of the runner's ACLs.
   const blocked = path.join(root, "blocked");
@@ -72,6 +79,9 @@ try {
     const method = process.env.DENY_METHOD;
     const read = fs[method];
     fs[method] = (dir, ...args) => {
+      if (dir === process.env.DENY_DIR && process.env.DENY_CODE === "ALIASES") {
+        return read(dir, ...args).map(d => ["app", "blocked"].includes(d.name) ? d : { name: d.name + ". ", isDirectory: () => true });
+      }
       if (dir === process.env.DENY_DIR) throw Object.assign(new Error("scan fault"), { code: process.env.DENY_CODE });
       return read(dir, ...args);
     };
@@ -79,6 +89,10 @@ try {
   const fault = (dir, code, method = "readdirSync") => spawnSync(process.execPath, ["--require", preload, wt, ...scanArgs], {
     env: { ...base, DENY_DIR: dir, DENY_CODE: code, DENY_METHOD: method }, encoding: "utf8", cwd: tmp, windowsHide: true,
   });
+  if (process.platform === "win32") {
+    const aliases = fault(root, "ALIASES");
+    check("Windows trailing dots and spaces cannot bypass the root exclusions", onlyApp(aliases) && JSON.parse(aliases.stdout).skippedCount === 3, aliases.stdout);
+  }
   for (const code of ["EPERM", "EACCES"]) {
     const denied = fault(blocked, code);
     check(`scan still writes the readable sibling after ${code}`, onlyApp(denied), denied.stdout);
@@ -91,6 +105,31 @@ try {
     const failed = fault(dir, code);
     const last = JSON.parse(fs.readFileSync(file, "utf8"));
     check(`scan retains the last good rows on ${code} at ${path.basename(dir)}`, failed.status === 1 && last.error === "scan fault" && last.rows.length === 1, failed.stdout);
+  }
+
+  // Git knows this checkout but the pack has no creation record for it.
+  const repo = path.join(tmp, "repo");
+  const registered = path.join(root, "app", "registered");
+  const git = (...args) => {
+    const r = spawnSync("git", args, { env: base, cwd: tmp, encoding: "utf8", windowsHide: true });
+    if (r.status !== 0) throw new Error(r.stderr);
+  };
+  git("init", "-b", "main", repo);
+  git("-C", repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial");
+  git("-C", repo, "worktree", "add", "-b", "feat/registered", registered);
+  fs.writeFileSync(path.join(ws, "profiles", "AA.yaml"), JSON.stringify({ repos: [{ name: "app", base: repo, remote: "owner/app" }] }));
+  const normal = run(scanArgs, base);
+  check("fixture includes the Git-listed checkout", normal.status === 0 && JSON.parse(normal.stdout).rows.some(r => r.kind === "wt" && r.path === registered), normal.stdout);
+  for (const code of ["EPERM", "EACCES", "EIO"]) {
+    const result = fault(registered, code, "statSync");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (code === "EIO") {
+      check("unexpected registered checkout errors fail the scan", result.status === 1 && saved.error === "scan fault", result.stdout);
+    } else {
+      check(`registered ${code} skips only that row and records its name and reason`,
+        result.status === 0 && saved.rows.length === 2 && saved.rows.every(r => r.path !== registered) &&
+        saved.skippedCount === 4 && saved.skipped.some(s => s.name === "registered" && s.reason === code), result.stdout);
+    }
   }
 
   const hookInput = JSON.stringify({ session_id: "s", cwd: ws, stop_hook_active: false, hook_event_name: "Stop" });
