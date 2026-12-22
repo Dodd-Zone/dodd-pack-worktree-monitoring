@@ -27212,14 +27212,16 @@ var SHAPES = [
   new RegExp(`(?:(?<!\\d)|${ESCAPE})\\d{8,10}:AA[\\w-]{33}[\\w-]*`, "g")
   // Telegram
 ];
+var FOUND = "\uFDD0";
+var markFound = (match) => FOUND.repeat(match.length);
 var NAMED_SHAPES = [
-  /github_pat_(\w{20}\w*)/g,
+  /github_pat_([\w\uFDD0]{20}[\w\uFDD0]*)/g,
   // GitHub, fine-grained
-  /glpat-([\w-]{16}[\w-]*(?:\.[\w-]+)*)/g,
+  /glpat-([\w\uFDD0-]{16}[\w\uFDD0-]*(?:\.[\w\uFDD0-]+)*)/g,
   // GitLab
-  /xox[abeprs]-([A-Za-z][\w-]{9}[\w-]*)/g,
+  /xox[abeprs]-([A-Za-z\uFDD0][\w\uFDD0-]{9}[\w\uFDD0-]*)/g,
   // Slack, older
-  new RegExp(`${START}sk-(?:ant|proj|svcacct|admin|or)-([\\w-]{40}[\\w-]*)`, "g")
+  new RegExp(`${START}sk-(?:ant|proj|svcacct|admin|or)-([\\w\uFDD0-]{40}[\\w\uFDD0-]*)`, "g")
   // model providers; real keys have 58 and more
 ];
 function isWords(value) {
@@ -27232,8 +27234,12 @@ var BEGIN_KEY = /-{4,5} ?BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}/;
 var END_KEY = /-{4,5} ?END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}/;
 var KEY_HEADER = /^\s{0,8}(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID|Subject|X-[\w-]{1,40}): /i;
 var GAP = String.raw`(?:[^A-Za-z0-9/\x1b]|\x1b\[[\d;:]{0,20}[mK])*`;
-var KEY_WORD = new RegExp(String.raw`${GAP}([A-Za-z0-9/][A-Za-z0-9+/]*={0,2})(?![^\s"'\x60,;\\\x1b])`, "y");
+var CUT = String.raw`(?:\.\.|[)\]}>|…]|</|[[(<](?:\.\.|…))`;
+var KEY_WORD = new RegExp(String.raw`${GAP}([A-Za-z0-9/][A-Za-z0-9+/]*={0,2})(?=${CUT}|[.!?]?(?:[\s"'\x60,;\\\x1b]|$))`, "y");
 var BLANK = new RegExp(`^${GAP}$`);
+var IS_CUT = new RegExp(`^${CUT}`);
+var OPENED = /(?<!\x1b)[[({<]/;
+var CAMEL_CASE = /^(?=.{6})[A-Za-z][a-z]+(?:[A-Z][a-z]+)+$/;
 var ALONE = new RegExp(`^(?:${GAP}$|\\\\?["'\`])`);
 function keyPart(line) {
   let end = 0;
@@ -27241,7 +27247,9 @@ function keyPart(line) {
   for (let m; m = KEY_WORD.exec(line); end = KEY_WORD.lastIndex) {
     const [, word] = m;
     const long = word.length >= 20 && /[\d+/]/.test(word) || word.endsWith("=");
-    if (isWords(word.replace(/=/g, "")) || /^[0-9a-f]{40}$/.test(word) || !(long || ALONE.test(line.slice(KEY_WORD.lastIndex)))) break;
+    const rest = line.slice(KEY_WORD.lastIndex);
+    const last = IS_CUT.test(rest) ? !OPENED.test(m[0]) && !CAMEL_CASE.test(word) : ALONE.test(rest);
+    if (isWords(word.replace(/=/g, "")) || /^[0-9a-f]{40}$/.test(word) || !(long || last)) break;
   }
   return end;
 }
@@ -27286,10 +27294,10 @@ function hideKeys(text) {
   return out;
 }
 function maskShapes(text) {
-  let out = hideKeys(text).replace(DOTTED, (m) => m.split(".").length >= 3 && (m.length > 80 || !FILE_END.test(m)) ? MASK : m);
-  for (const re of SHAPES) out = out.replace(re, MASK);
-  for (const re of NAMED_SHAPES) out = out.replace(re, (m, value) => isWords(value) ? m : MASK);
-  return out.replace(HEADER, `$1${MASK}`);
+  let out = hideKeys(text).replace(DOTTED, (m) => m.split(".").length >= 3 && (m.length > 80 || !FILE_END.test(m)) ? markFound(m) : m);
+  for (const re of SHAPES) out = out.replace(re, markFound);
+  for (const re of NAMED_SHAPES) out = out.replace(re, (m, value) => isWords(value) ? m : markFound(m));
+  return out.replace(/\uFDD0+/g, MASK).replace(HEADER, `$1${MASK}`);
 }
 function maskText(text) {
   return maskShapes(text.replace(/'([a-z][a-z+]{1,11}:\/\/[^'\r\n]*)'/gi, (_, url2) => `'${hideInUrls(url2)}'`).replace(/[^\s"<>`]+/g, (run2) => run2.includes("@") ? hideInUrls(run2) : run2).replace(/(%3A%2F%2F)((?:[^\s%&"'<>]|%(?!2F|3F|23))*)%40/gi, (m, scheme, user) => user === "git" ? m : `${scheme}${MASK}%40`));
