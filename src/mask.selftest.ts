@@ -91,6 +91,21 @@ await test("a key of a named shape is masked whole, whatever it holds", () => {
   }
 });
 
+await test("a sign-in header is masked whole before, around and after every shape", () => {
+  const words = ["gl", "pat-", "rotation-helper-"].join("");
+  const value = "abcd1234efgh567x";
+  for (const key of [...TOKENS.slice(0, -1), ...TOKENS.slice(0, -1).map((token) => words + token), `${words}${CLASSIC}-tail`]) {
+    const seen = JSON.stringify(key.slice(0, 30));
+    for (const label of ["Authorization: Bearer ", '{"authorization":"Basic ', "authorization: [ 'Bearer "]) {
+      for (const [before, after] of [["", ""], ["abcd", ""], [value, ""], ["", "/abcd"], ["abcd/", "/abcd"]]) assert.equal(maskText(`${label}${before}${key}${after}" next`), `${label}${MASK}" next`, seen);
+      for (const between of [" ", "\n", "-", "_", ""]) {
+        const text = maskText(`${key}${between}${label}${value}" next`);
+        assert(!text.includes(value) && text.endsWith(`${label.slice(label.search(/basic|bearer/i))}${MASK}" next`), `${seen}: ${text}`);
+      }
+    }
+  }
+});
+
 await test("private key blocks are masked to their end, and the output after them stays", () => {
   const [begin, end] = [(kind: string) => ["-----BEGIN ", kind, "-----"].join(""), (kind: string) => ["-----END ", kind, "-----"].join("")];
   const lines = ["MIIEfa+e".repeat(8), "9/fakeKey".repeat(7) + "0", "QmFzZTY0ZmFrZQ=="];

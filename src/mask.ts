@@ -76,8 +76,8 @@ export const DOTTED = /(?:gh[pousr]_\d+_|eyJ)[\w-]*(?:\.[\w-]+)*/g;
 /** The end of a file name such as `ghs_1_token.test.ts`. */
 const FILE_END = /\.(?:[cm]?[jt]sx?|json|ya?ml|md|html|s?css|snap|csv|sql|txt|log|sh|py|go|rs|rb|java)$/;
 
-/** A sign-in header's value; the header and its scheme stay. */
-const HEADER = /(authorization[\\"']{0,4}\s{0,3}[:=]\s{0,3}(?:\[\s{0,12})?[\\"']{0,4}(?:basic|bearer)\s{1,3})[\w.~+/=-]{16}[\w.~+/=-]*/gi;
+/** A sign-in header's value; the header and its scheme stay. A found key may stand in the value, or end with the header's name. */
+const HEADER = /((?:authorization|\uFDD0)[\\"']{0,4}\s{0,3}[:=]\s{0,3}(?:\[\s{0,12})?[\\"']{0,4}(?:basic|bearer)\s{1,3})[\w\uFDD0.~+/=-]{16}[\w\uFDD0.~+/=-]*/gi;
 
 const BEGIN_KEY = /-{4,5} ?BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}/;
 const END_KEY = /-{4,5} ?END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}/;
@@ -159,7 +159,7 @@ function maskShapes(text: string): string {
   let out = hideKeys(text).replace(DOTTED, (m) => (m.split(".").length >= 3 && (m.length > 80 || !FILE_END.test(m)) ? markFound(m) : m));
   for (const re of SHAPES) out = out.replace(re, markFound);
   for (const re of NAMED_SHAPES) out = out.replace(re, (m, value: string) => (isWords(value) ? m : markFound(m)));
-  return out.replace(/\uFDD0+/g, MASK).replace(HEADER, `$1${MASK}`);
+  return out.replace(HEADER, `$1${MASK}`).replace(/\uFDD0+/g, MASK);
 }
 
 /** `text` with the user info of its URLs and every known token shape masked; everything else stays as it is. */
