@@ -312,7 +312,7 @@ try {
     fs.unlinkSync(shared);
     fs.linkSync(path.join(store, "shared.txt"), shared);
     fs.linkSync(path.join(store, "shared.txt"), path.join(deps, "third.txt"));
-    assert.match(recover(1, full, "--yes").message, /new, changed/, "a name that was not there before Git's removal");
+    assert.match(recover(1, full, "--yes").message, /hard-linked/, "a name that was not there before Git's removal");
     fs.unlinkSync(path.join(deps, "third.txt"));
     const readme = path.join(full, "README.md");
     fs.appendFileSync(readme, "more\n");
