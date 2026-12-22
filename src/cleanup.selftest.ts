@@ -210,7 +210,8 @@ try {
     assert.equal(removal(r, next)?.removed, true, "the run goes on with the next worktree");
     assert.equal(removal(r, stuck)?.removed, false);
     const note = removal(r, stuck)!.notes.at(-1)!;
-    assert.match(note, /^git worktree remove failed: .* Git no longer lists the worktree, but \d+ files? stayed in .*, the first is cache\/in use\/data\.txt\. /, note);
+    // Windows deletes in name order, so there the first file is the one in use. Elsewhere the order is not fixed.
+    assert.match(note, windows ? /^git worktree remove failed: .* Git no longer lists the worktree, but \d+ files? stayed in .*, the first is cache\/in use\/data\.txt\. / : /^git worktree remove failed: .* Git no longer lists the worktree, but \d+ files? stayed in .*, the first is .+\. /, note);
     assert(!note.includes("\n"), "one line");
     assert(fs.existsSync(file));
     assert(fs.readFileSync(ledgerFile(home), "utf8").includes("a-stuck"), "its undo line was written before the removal");
