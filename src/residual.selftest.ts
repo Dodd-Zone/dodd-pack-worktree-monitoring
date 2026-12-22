@@ -291,12 +291,13 @@ try {
       fs.chmodSync(path.join(deps, "own.txt"), 0o444);
       put(deep, "deep\n");
       fs.symlinkSync(outside, path.join(deps, "folder"), "junction");
-      // Git deletes in name order and goes on after a failure: hold one file of each kind.
-      const release = await holdFixture(["shared.txt", "again.txt", "read-only.txt", "own.txt"].map((name) => path.join(deps, name)).concat("\\\\?\\" + deep));
+      // Git deletes in name order and stops at the first file it cannot delete, so all of these stay.
+      const release = await holdFixture(["\\\\?\\" + deep]);
       const removal = wt(1, "cleanup", "--yes", "--min-age", "0").removable[0];
       await release();
-      assert.match(removal.notes.at(-1), /but 5 files stayed in .* cleanup --recover /, JSON.stringify(removal.notes));
+      assert.match(removal.notes.at(-1), /but \d+ files stayed in .*deep\.txt.* cleanup --recover /, JSON.stringify(removal.notes));
       assert(!fs.existsSync(path.join(deps, "folder")));
+      for (const name of ["shared.txt", "again.txt", "read-only.txt", "own.txt"]) assert(fs.existsSync(path.join(deps, name)), name);
     }
     const kept = () => {
       for (const name of ["shared.txt", "read-only.txt"]) assert.equal(fs.readFileSync(path.join(store, name), "utf8"), "store\n");
@@ -313,6 +314,10 @@ try {
     fs.linkSync(path.join(store, "shared.txt"), path.join(deps, "third.txt"));
     assert.match(recover(1, full, "--yes").message, /new, changed/, "a name that was not there before Git's removal");
     fs.unlinkSync(path.join(deps, "third.txt"));
+    const readme = path.join(full, "README.md");
+    fs.appendFileSync(readme, "more\n");
+    assert.match(recover(1, full, "--yes").message, /new, changed/, "an edit after Git's removal");
+    fs.unlinkSync(readme);
     fs.symlinkSync(outside, path.join(deps, "folder"), "junction");
     assert.match(recover(1, full, "--yes").message, /link, redirection/, "the link is back");
     fs.unlinkSync(path.join(deps, "folder"));

@@ -213,6 +213,13 @@ export function recordRemovalOutcome(c: Ctx, repo: RepoProfile, evidence: Eviden
   const file = evidenceFile(c, evidence.target);
   if (readEvidence(c, evidence.target)?.attempt !== evidence.attempt) throw new Error("cleanup evidence changed during Git removal");
   if (stat(evidence.target)) {
+    // Git makes a file writable before it deletes it. On ReFS that changes the change time, also when the file
+    // stays: take the new one where everything else is as before, so that later changes still show.
+    for (const entry of evidence.entries) {
+      if (!entry.file || entry.directory || entry.identity.endsWith(":*")) continue;
+      const info = stat(path.join(evidence.target, entry.name));
+      if (info?.isFile() && identity(info, true) === entry.identity.replace(/[^:]+$/, "*")) entry.identity = identity(info, false);
+    }
     writeFileAtomic(file, JSON.stringify({ ...evidence, state: "deregistered" }));
   } else {
     fs.unlinkSync(file);
