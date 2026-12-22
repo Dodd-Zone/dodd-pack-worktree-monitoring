@@ -51,12 +51,19 @@ export const SHAPES: RegExp[] = [
   new RegExp(`(?:(?<!\\d)|${ESCAPE})\\d{8,10}:AA[\\w-]{33}[\\w-]*`, "g"), // Telegram
 ];
 
+/**
+ * Stands for every character of a found shape until all shapes were looked for, so that a key which holds
+ * another shape still has its own. A noncharacter: no text has it.
+ */
+const FOUND = "\uFDD0";
+const markFound = (match: string) => FOUND.repeat(match.length);
+
 /** Shapes a repository or branch name can have too (`sk-admin-dashboard-frontend`): not masked when the value is words. */
 export const NAMED_SHAPES: RegExp[] = [
-  /github_pat_(\w{20}\w*)/g, // GitHub, fine-grained
-  /glpat-([\w-]{16}[\w-]*(?:\.[\w-]+)*)/g, // GitLab
-  /xox[abeprs]-([A-Za-z][\w-]{9}[\w-]*)/g, // Slack, older
-  new RegExp(`${START}sk-(?:ant|proj|svcacct|admin|or)-([\\w-]{40}[\\w-]*)`, "g"), // model providers; real keys have 58 and more
+  /github_pat_([\w\uFDD0]{20}[\w\uFDD0]*)/g, // GitHub, fine-grained
+  /glpat-([\w\uFDD0-]{16}[\w\uFDD0-]*(?:\.[\w\uFDD0-]+)*)/g, // GitLab
+  /xox[abeprs]-([A-Za-z\uFDD0][\w\uFDD0-]{9}[\w\uFDD0-]*)/g, // Slack, older
+  new RegExp(`${START}sk-(?:ant|proj|svcacct|admin|or)-([\\w\uFDD0-]{40}[\\w\uFDD0-]*)`, "g"), // model providers; real keys have 58 and more
 ];
 
 /** Words with separators between them: no part is as long, or as mixed, as a part of a random value. */
@@ -69,27 +76,36 @@ export const DOTTED = /(?:gh[pousr]_\d+_|eyJ)[\w-]*(?:\.[\w-]+)*/g;
 /** The end of a file name such as `ghs_1_token.test.ts`. */
 const FILE_END = /\.(?:[cm]?[jt]sx?|json|ya?ml|md|html|s?css|snap|csv|sql|txt|log|sh|py|go|rs|rb|java)$/;
 
-/** A sign-in header's value; the header and its scheme stay. */
-const HEADER = /(authorization[\\"']{0,4}\s{0,3}[:=]\s{0,3}(?:\[\s{0,12})?[\\"']{0,4}(?:basic|bearer)\s{1,3})[\w.~+/=-]{16}[\w.~+/=-]*/gi;
+/** A sign-in header's value; the header and its scheme stay. A found key may stand in the value, or end with the header's name. */
+const HEADER = /((?:authorization|\uFDD0)[\\"']{0,4}\s{0,3}[:=]\s{0,3}(?:\[\s{0,12})?[\\"']{0,4}(?:basic|bearer)\s{1,3})[\w\uFDD0.~+/=-]{16}[\w\uFDD0.~+/=-]*/gi;
 
 const BEGIN_KEY = /-{4,5} ?BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}/;
 const END_KEY = /-{4,5} ?END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}/;
 const KEY_HEADER = /^\s{0,8}(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID|Subject|X-[\w-]{1,40}): /i;
 /** Quotes, punctuation, spaces and colour codes around a word. */
 const GAP = String.raw`(?:[^A-Za-z0-9/\x1b]|\x1b\[[\d;:]{0,20}[mK])*`;
-const KEY_WORD = new RegExp(String.raw`${GAP}([A-Za-z0-9/][A-Za-z0-9+/]*={0,2})(?![^\s"'\x60,;\\\x1b])`, "y");
+/** Where a key was cut short or the text around it goes on: dots, a closing bracket or tag, a table line. */
+const CUT = String.raw`(?:\.\.|[)\]}>|…]|</|[[(<](?:\.\.|…))`;
+const KEY_WORD = new RegExp(String.raw`${GAP}([A-Za-z0-9/][A-Za-z0-9+/]*={0,2})(?=${CUT}|[.!?]?(?:[\s"'\x60,;\\\x1b]|$))`, "y");
 const BLANK = new RegExp(`^${GAP}$`);
+const IS_CUT = new RegExp(`^${CUT}`);
+/** An opening bracket before a word (`[WebServer] started`): the closing one after it says nothing about a key. */
+const OPENED = /(?<!\x1b)[[({<]/;
+/** A name in code (`}, refreshMs);`) looks like the short end of a key too. */
+const CAMEL_CASE = /^(?=.{6})[A-Za-z][a-z]+(?:[A-Z][a-z]+)+$/;
 /** What follows the last word of a line or of a quoted text. */
 const ALONE = new RegExp(`^(?:${GAP}$|\\\\?["'\x60])`);
 
-/** How much of the start of `line` is base64 of a key: long or padded words, or one shorter word that stands alone. */
+/** How much of the start of `line` is base64 of a key: long or padded words, or one shorter word that stands alone or was cut. */
 function keyPart(line: string): number {
   let end = 0;
   KEY_WORD.lastIndex = 0;
   for (let m; (m = KEY_WORD.exec(line)); end = KEY_WORD.lastIndex) {
     const [, word] = m;
     const long = (word.length >= 20 && /[\d+/]/.test(word)) || word.endsWith("=");
-    if (isWords(word.replace(/=/g, "")) || /^[0-9a-f]{40}$/.test(word) || !(long || ALONE.test(line.slice(KEY_WORD.lastIndex)))) break;
+    const rest = line.slice(KEY_WORD.lastIndex);
+    const last = IS_CUT.test(rest) ? !OPENED.test(m[0]) && !CAMEL_CASE.test(word) : ALONE.test(rest);
+    if (isWords(word.replace(/=/g, "")) || /^[0-9a-f]{40}$/.test(word) || !(long || last)) break;
   }
   return end;
 }
@@ -140,10 +156,10 @@ function hideKeys(text: string): string {
 }
 
 function maskShapes(text: string): string {
-  let out = hideKeys(text).replace(DOTTED, (m) => (m.split(".").length >= 3 && (m.length > 80 || !FILE_END.test(m)) ? MASK : m));
-  for (const re of SHAPES) out = out.replace(re, MASK);
-  for (const re of NAMED_SHAPES) out = out.replace(re, (m, value: string) => (isWords(value) ? m : MASK));
-  return out.replace(HEADER, `$1${MASK}`);
+  let out = hideKeys(text).replace(DOTTED, (m) => (m.split(".").length >= 3 && (m.length > 80 || !FILE_END.test(m)) ? markFound(m) : m));
+  for (const re of SHAPES) out = out.replace(re, markFound);
+  for (const re of NAMED_SHAPES) out = out.replace(re, (m, value: string) => (isWords(value) ? m : markFound(m)));
+  return out.replace(HEADER, `$1${MASK}`).replace(/\uFDD0+/g, MASK);
 }
 
 /** `text` with the user info of its URLs and every known token shape masked; everything else stays as it is. */
