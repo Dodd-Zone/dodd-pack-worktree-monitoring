@@ -9,7 +9,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { readMachineRegistry, readProjectDocuments } from "./core.ts";
-import { safeRemote } from "./mask.ts";
+import { maskText, withoutUserInfo } from "./mask.ts";
 
 export const PROFILES_DIR = "profiles";
 export const DEFAULTS_FILE = "_defaults.yaml";
@@ -153,9 +153,10 @@ export interface Profiles {
   warnings: string[];
 }
 
+/** A profile problem. Its text can quote the file (YAML and schema errors do), so it is masked. */
 export class ProfileError extends Error {
   constructor(message: string) {
-    super(message);
+    super(maskText(message));
     this.name = "ProfileError";
   }
 }
@@ -365,7 +366,7 @@ const MAX_REMOTE_CHARS = 2048;
 /** "owner/name" from a profile's remote (owner/name, https URL or ssh URL), or null. Never holds the URL's user info. */
 export function ownerRepo(remote: string): string | null {
   if (remote.length > MAX_REMOTE_CHARS) return null;
-  const s = safeRemote(remote.trim()).replace(/\.git$/, "");
+  const s = withoutUserInfo(remote.trim()).replace(/\.git$/, "");
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return s;
   const [name, owner, host] = s.split("/").reverse();
   if (name && owner) {

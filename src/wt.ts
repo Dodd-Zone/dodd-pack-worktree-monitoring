@@ -85,7 +85,7 @@ function checkCanonicalRemote(repo: RepoProfile, dir: string, env: NodeJS.Proces
     return slug?.replace(/\.git$/i, "").toLowerCase() === repo.remote.toLowerCase();
   };
   if (!remote || remote.split(/\r?\n/).some((url) => !matches(url))) {
-    throw new WtError(`The bound clone's ${repo.remoteName} does not match repository ${safeRemote(repo.remote)}.`);
+    throw new WtError(`The bound clone's ${repo.remoteName} does not match repository ${repo.remote}.`);
   }
 }
 
@@ -799,10 +799,10 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     const user = gh(["api", "user", "--hostname", "github.com", "--jq", ".login"], ghEnv, abs);
     const login = user?.code === 0 ? user.stdout.trim() : "";
     if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login) || (preferred && preferred.toLowerCase() !== login.toLowerCase())) {
-      throw new WtError(`Could not verify the signed-in GitHub account for ${safeRemote(repo.remote)}.`);
+      throw new WtError(`Could not verify the signed-in GitHub account for ${repo.remote}.`);
     }
     // The PR and API calls use this account; the push uses Git's own credentials.
-    c.log(`GitHub CLI account @${login} (pull request and API calls), repository ${safeRemote(repo.remote)}`);
+    c.log(`GitHub CLI account @${login} (pull request and API calls), repository ${repo.remote}`);
     const transport = transportIdentity(abs, repo, c.env);
     c.log(transport.text);
     if (transport.verified && preferred && transport.verified.toLowerCase() !== preferred.toLowerCase()) {

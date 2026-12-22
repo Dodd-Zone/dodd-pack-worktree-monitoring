@@ -7463,52 +7463,124 @@ import { spawnSync } from "node:child_process";
 
 // src/mask.ts
 var MASK = "***";
-var SCHEME_END = /(:\\?\/\\?\/)/;
+var SCHEME_END = /(:\\{0,4}\/\\{0,4}\/)/;
 function hideUserInfo(part) {
-  const end = part.search(/[/?#]/);
+  const end = part.search(/\\{0,4}[/?#]|'[,\])}]/);
   const authority = end < 0 ? part : part.slice(0, end);
   let at = authority.lastIndexOf("@");
   const host = authority.slice(at + 1).replace(/^\[[^\]]*\]/, "");
-  if (/:(?!\d*$)/.test(host)) at = Math.max(at, part.lastIndexOf("@"));
-  return at < 0 || part.slice(0, at) === "git" ? part : MASK + part.slice(at);
+  if (/:(?!\d*$|\$\{\w+\}$)/.test(host)) at = Math.max(at, part.lastIndexOf("@"));
+  else if (at < 0 && /:\d+$/.test(host) && /^@[\w.-]+\.[a-z]{2,}(?::\d+)?\//i.test(part.slice(part.lastIndexOf("@")))) at = part.lastIndexOf("@");
+  if (at < 0 || part.slice(0, at) === "git" || /^@sha\d{3}:[0-9a-f]{32}/.test(part.slice(at, at + 40))) return part;
+  return MASK + part.slice(at);
 }
 function hideInUrls(text) {
   return text.split(SCHEME_END).map((part, i) => i > 0 && i % 2 === 0 ? hideUserInfo(part) : part).join("");
 }
+var ESCAPE = String.raw`(?<=\[[\d;:]{0,20}[mK]|\\(?:[nrt]|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})|%[0-9A-Fa-f]{2})`;
+var START = `(?:(?<![A-Za-z0-9])|${ESCAPE})`;
 var SHAPES = [
   /gh[pousr]_[A-Za-z0-9]{30}[A-Za-z0-9]*/g,
   // GitHub, classic
-  /github_pat_[A-Za-z0-9]{20}\w*/g,
-  // GitHub, fine-grained
-  /glpat-[\w-]{16}[\w.-]*/g,
-  // GitLab
-  /xox[abeprs]-[\w-]{10}[\w-]*/g,
+  /xox[abeprs]-\d[\w-]{9}[\w-]*/g,
   // Slack
   /AIza[\w-]{35}/g,
   // Google
-  /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{30}[A-Za-z0-9]*/g,
-  /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/g,
+  /npm_[A-Za-z0-9]{30}[A-Za-z0-9]*/g,
+  /(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/g,
   // AWS
-  /(?<![A-Za-z0-9])sk-(?:(?:ant|proj|svcacct|admin|or)-[\w-]{20}|[A-Za-z0-9]{32})[\w-]*/g,
-  // model providers
-  /(?<![A-Za-z0-9])(?:[rs]k_(?:live|test)|whsec)_[A-Za-z0-9]{16}[A-Za-z0-9]*/g,
+  new RegExp(`${START}sk-[A-Za-z0-9]{32}[\\w-]*`, "g"),
+  // model providers, older keys
+  new RegExp(`${START}[rs]k_(?:live|test)_[A-Za-z0-9]{16}[A-Za-z0-9]*`, "g"),
   // Stripe
-  /(?<!\d)\d{8,10}:AA[\w-]{33}[\w-]*/g,
+  /whsec_[A-Za-z0-9]{16}[A-Za-z0-9]*/g,
+  new RegExp(`(?:(?<!\\d)|${ESCAPE})\\d{8,10}:AA[\\w-]{33}[\\w-]*`, "g")
   // Telegram
-  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[^-]*-----END [A-Z ]{0,40}PRIVATE KEY-----/g
 ];
+var NAMED_SHAPES = [
+  /github_pat_(\w{20}\w*)/g,
+  // GitHub, fine-grained
+  /glpat-([\w-]{16}[\w-]*(?:\.[\w-]+)*)/g,
+  // GitLab
+  /xox[abeprs]-([A-Za-z][\w-]{9}[\w-]*)/g,
+  // Slack, older
+  new RegExp(`${START}sk-(?:ant|proj|svcacct|admin|or)-([\\w-]{40}[\\w-]*)`, "g")
+  // model providers; real keys have 58 and more
+];
+function isWords(value) {
+  return value.split(/[-_./+]/).every((part) => /^(?!\d{9})(?:[a-z\d]{0,15}|[A-Z][a-z\d]{0,14}|[A-Z]{1,15}\d{0,8})$/.test(part));
+}
 var DOTTED = /(?:gh[pousr]_\d+_|eyJ)[\w-]*(?:\.[\w-]+)*/g;
-var HEADER = /(authorization[\\"']{0,2}\s{0,3}[:=]\s{0,3}[\\"']{0,2}(?:basic|bearer)\s{1,3})[\w.~+/=-]{16}[\w.~+/=-]*/gi;
+var FILE_END = /\.(?:[cm]?[jt]sx?|json|ya?ml|md|html|s?css|snap|csv|sql|txt|log|sh|py|go|rs|rb|java)$/;
+var HEADER = /(authorization[\\"']{0,4}\s{0,3}[:=]\s{0,3}(?:\[\s{0,12})?[\\"']{0,4}(?:basic|bearer)\s{1,3})[\w.~+/=-]{16}[\w.~+/=-]*/gi;
+var BEGIN_KEY = /-{4,5} ?BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}/;
+var END_KEY = /-{4,5} ?END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)? ?-{4,5}/;
+var KEY_HEADER = /^\s{0,8}(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID|Subject|X-[\w-]{1,40}): /i;
+var GAP = String.raw`(?:[^A-Za-z0-9/\x1b]|\x1b\[[\d;:]{0,20}[mK])*`;
+var KEY_WORD = new RegExp(String.raw`${GAP}([A-Za-z0-9/][A-Za-z0-9+/]*={0,2})(?![^\s"'\x60,;\\\x1b])`, "y");
+var BLANK = new RegExp(`^${GAP}$`);
+var ALONE = new RegExp(`^(?:${GAP}$|\\\\?["'\`])`);
+function keyPart(line) {
+  let end = 0;
+  KEY_WORD.lastIndex = 0;
+  for (let m; m = KEY_WORD.exec(line); end = KEY_WORD.lastIndex) {
+    const [, word] = m;
+    const long = word.length >= 20 && /[\d+/]/.test(word) || word.endsWith("=");
+    if (isWords(word.replace(/=/g, "")) || /^[0-9a-f]{40}$/.test(word) || !(long || ALONE.test(line.slice(KEY_WORD.lastIndex)))) break;
+  }
+  return end;
+}
+var LOOSE = [/\d+/y, /\s+/y, /[:-]/y];
+function samePrefix(line, prefix) {
+  const after = (re, text, from) => {
+    re.lastIndex = from;
+    return re.test(text) ? re.lastIndex : 0;
+  };
+  let [i, j] = [0, 0];
+  while (i < line.length && j < prefix.length) {
+    const both = LOOSE.map((re) => [after(re, line, i), after(re, prefix, j)]).find(([a, b]) => a && b);
+    if (both) [i, j] = both;
+    else if (line[i++] !== prefix[j++]) return i - 1;
+  }
+  return i;
+}
+function keyEnd(text, prefix) {
+  let [at, end, body] = [0, 0, false];
+  for (const [i, line] of text.split(/(\r?\n|\\{1,8}[nr])/).entries()) {
+    if (i % 2 === 0) {
+      const from = i > 0 ? samePrefix(line, prefix) : 0;
+      const rest = line.slice(from);
+      const part = keyPart(rest);
+      if (part) [end, body] = [at + from + part, true];
+      else if (!body && KEY_HEADER.test(rest)) end = at + line.length;
+      else if (!BLANK.test(rest)) break;
+      if (part && !BLANK.test(rest.slice(part))) break;
+    }
+    at += line.length;
+  }
+  return end;
+}
+function hideKeys(text) {
+  const [before, ...blocks] = text.split(BEGIN_KEY);
+  let [out, previous] = [before, before];
+  for (const block of blocks) {
+    const end = END_KEY.exec(block);
+    out += MASK + block.slice(end ? end.index + end[0].length : keyEnd(block, previous.slice(previous.lastIndexOf("\n") + 1)));
+    previous = block;
+  }
+  return out;
+}
 function maskShapes(text) {
-  let out = text.replace(DOTTED, (m, at, all) => m.split(".").length >= 3 && (m.length > 80 || !/[A-Za-z]/.test(all.charAt(at - 1))) ? MASK : m);
+  let out = hideKeys(text).replace(DOTTED, (m) => m.split(".").length >= 3 && (m.length > 80 || !FILE_END.test(m)) ? MASK : m);
   for (const re of SHAPES) out = out.replace(re, MASK);
+  for (const re of NAMED_SHAPES) out = out.replace(re, (m, value) => isWords(value) ? m : MASK);
   return out.replace(HEADER, `$1${MASK}`);
 }
 function maskText(text) {
-  return maskShapes(text.replace(/[^\s"<>`]+/g, (run2) => run2.includes("@") ? hideInUrls(run2) : run2));
+  return maskShapes(text.replace(/'([a-z][a-z+]{1,11}:\/\/[^'\r\n]*)'/gi, (_, url2) => `'${hideInUrls(url2)}'`).replace(/[^\s"<>`]+/g, (run2) => run2.includes("@") ? hideInUrls(run2) : run2).replace(/(%3A%2F%2F)((?:[^\s%&"'<>]|%(?!2F|3F|23))*)%40/gi, (m, scheme, user) => user === "git" ? m : `${scheme}${MASK}%40`));
 }
-function safeRemote(remote) {
-  return maskShapes(SCHEME_END.test(remote) ? hideInUrls(remote) : hideUserInfo(remote));
+function withoutUserInfo(remote) {
+  return SCHEME_END.test(remote) ? hideInUrls(remote) : hideUserInfo(remote);
 }
 
 // src/exec.ts
@@ -27387,7 +27459,7 @@ var ProjectFileSchema = external_exports.object({
 }).strict();
 var ProfileError = class extends Error {
   constructor(message) {
-    super(message);
+    super(maskText(message));
     this.name = "ProfileError";
   }
 };
@@ -27592,7 +27664,7 @@ function findRepo(profiles, name) {
 var MAX_REMOTE_CHARS = 2048;
 function ownerRepo(remote) {
   if (remote.length > MAX_REMOTE_CHARS) return null;
-  const s = safeRemote(remote.trim()).replace(/\.git$/, "");
+  const s = withoutUserInfo(remote.trim()).replace(/\.git$/, "");
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return s;
   const [name, owner, host] = s.split("/").reverse();
   if (name && owner) {
@@ -28039,7 +28111,7 @@ function checkCanonicalRemote(repo, dir, env, pushing = false) {
     return slug?.replace(/\.git$/i, "").toLowerCase() === repo.remote.toLowerCase();
   };
   if (!remote || remote.split(/\r?\n/).some((url2) => !matches(url2))) {
-    throw new WtError(`The bound clone's ${repo.remoteName} does not match repository ${safeRemote(repo.remote)}.`);
+    throw new WtError(`The bound clone's ${repo.remoteName} does not match repository ${repo.remote}.`);
   }
 }
 function checkCanonicalBase(repo, env) {

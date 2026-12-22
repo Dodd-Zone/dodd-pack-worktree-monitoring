@@ -116,6 +116,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dodd-wt-health-"));
   fs.writeFileSync(path.join(legacy, "_defaults.yaml"), "baseRef: origin/stage\n");
   fs.writeFileSync(path.join(legacy, "APP.yaml"), "repos:\n  - name: app\n    base: /tmp/app\n    remote: example/app\n");
   check("remote-head watcher retains legacy profile support", watchedRepos(path.dirname(legacy)).length === 1);
+  const entry = (name, remote) => `  - name: ${name}\n    base: /tmp/${name}\n    remote: ${remote}\n`;
+  fs.writeFileSync(path.join(legacy, "APP.yaml"), `repos:\n${entry("app", ["https://user:x", "github.com/example/app.git"].join("@"))}${entry("long", `https://github.com/example/${"a".repeat(2048)}`)}${entry("none", '""')}`);
+  check("remote-head watcher reads owner/name by the engine's rule", JSON.stringify(watchedRepos(path.dirname(legacy)).map((r) => r.repo)) === '["example/app"]');
 }
 try {
   const ws = path.join(tmp, "ws");

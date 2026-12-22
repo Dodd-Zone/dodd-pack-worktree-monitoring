@@ -22,14 +22,8 @@ const { isMainModule } = await fromCore("packages/core-lib/src/is-main.mjs");
 const { stateDirOf } = await fromCore("ops/scripts/lib/legacy-names.mjs");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-
-/** owner/name from a profile's remote (owner/name, https or ssh URL), or null. Same rule as @dodd/wt ownerRepo. */
-export function ownerRepo(remote) {
-  const s = String(remote ?? '').trim().replace(/\.git$/, '');
-  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return s;
-  const m = /github\.com[/:]([^/]+)\/([^/]+)$/.exec(s) ?? /^[^@]+@[^:]+:([^/]+)\/([^/]+)$/.exec(s);
-  return m ? `${m[1]}/${m[2]}` : null;
-}
+// owner/name of a profile's remote, by the engine's own rule.
+const { ownerRepo } = await import(coreFileURL(path.join(HERE, '..', '..', '..', '..', 'dist', 'index.mjs')).href);
 
 /** The repos to watch: { name, base, remote, branch, repo } for each profile repo on <remote>/stage. */
 export function watchedRepos(ws) {
@@ -68,7 +62,7 @@ export function watchedRepos(ws) {
       const slash = baseRef.indexOf('/');
       const remote = slash > 0 ? baseRef.slice(0, slash) : 'origin';
       const branch = slash > 0 ? baseRef.slice(slash + 1) : baseRef;
-      const repo = ownerRepo(r?.remote);
+      const repo = ownerRepo(String(r?.remote ?? ''));
       if (branch !== 'stage' || !repo || !r?.base) continue;
       if (out.some((o) => o.repo.toLowerCase() === repo.toLowerCase())) continue;
       out.push({ name: String(r.name ?? repo), base: String(r.base), remote, branch, repo });
