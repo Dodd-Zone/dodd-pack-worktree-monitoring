@@ -524,7 +524,7 @@ try {
       assert.equal(j.addFolder.path, j.path);
       for (const k of ["desktop", "cli", "codex", "note"]) assert(typeof j.addFolder[k] === "string" && j.addFolder[k].length > 0, k);
       // A path with a space is quoted in the commands.
-      const spaced = addFolderHint("C:/some dir/repo");
+      const spaced = addFolderHint("C:/some dir/repo", "win32");
       assert(spaced.cli.includes('/add-dir "C:/some dir/repo"') && spaced.codex.includes('codex -C "C:/some dir/repo"'), spaced.cli);
       assert.equal(await main(["bogus"], (s) => lines.push(s), (s) => errs.push(s)), 2);
     } finally {

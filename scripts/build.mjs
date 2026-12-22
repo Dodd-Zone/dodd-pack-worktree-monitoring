@@ -33,6 +33,7 @@ const env = { ...process.env, DODD_CORE_ROOT: core };
 // Self-tests in run order: the engine tests as core ran them (services/wt
 // package.json `selftest`), the Stop hook, then the pack's own checks.
 const SELFTESTS = [
+  ["tsx", "src/mask.selftest.ts"],
   ["tsx", "src/selftest.ts"],
   ["tsx", "src/residual.selftest.ts"],
   ["tsx", "src/verify.selftest.ts"],
