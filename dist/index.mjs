@@ -29083,7 +29083,7 @@ function describe3(c, repo, p, wtPath, kind, records, prs) {
     if (!entry.created) entry.created = new Date(createdMs).toISOString();
   }
   if (!exists || kind === "unknown" || entry.prunable) return entry;
-  const status2 = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain"], c.env);
+  const status2 = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
   entry.dirty = status2 === null ? null : status2.split(/\r?\n/).filter(Boolean).length;
   const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
   entry.unpushed = unpushed === null ? null : Number(unpushed);
