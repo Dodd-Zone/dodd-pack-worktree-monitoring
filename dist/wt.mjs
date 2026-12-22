@@ -27666,6 +27666,7 @@ function trackedSymlinks(root, env) {
 function findLinks(root, opts = {}) {
   const links = [];
   const opaque = [];
+  const repos = [];
   const stack = [root];
   try {
     while (stack.length) {
@@ -27673,6 +27674,7 @@ function findLinks(root, opts = {}) {
       for (const ent of fs3.readdirSync(dir, { withFileTypes: true })) {
         const file2 = path3.join(dir, ent.name);
         const rel = path3.relative(root, file2).split(path3.sep).join("/");
+        if (dir !== root && ent.name.toLowerCase() === ".git") repos.push(path3.posix.dirname(rel));
         if (ent.isSymbolicLink()) {
           links.push(rel);
           if (!isLink(file2)) opaque.push(rel);
@@ -27683,22 +27685,26 @@ function findLinks(root, opts = {}) {
       }
     }
   } catch (error62) {
-    return { links, opaque, error: error62.message };
+    return { links, opaque, repos, error: error62.message };
   }
   links.sort();
-  if (!links.length) return { links, opaque };
+  repos.sort();
+  if (!links.length) return { links, opaque, repos };
   const tracked = trackedSymlinks(root, opts.env);
-  if (tracked === null) return { links, opaque, error: "could not list the symlinks Git tracks" };
+  if (tracked === null) return { links, opaque, repos, error: "could not list the symlinks Git tracks" };
   const committed = links.filter((l) => tracked.has(l));
   if ((opts.platform ?? process.platform) === "win32" && committed.length) {
-    return { links, opaque, error: `contains a committed symlink on Windows (${committed.slice(0, 3).join(", ")}); remove it by hand` };
+    return { links, opaque, repos, error: `contains a committed symlink on Windows (${committed.slice(0, 3).join(", ")}); remove it by hand` };
   }
-  return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)) };
+  return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)), repos };
+}
+function holdsRepos(repos) {
+  return repos.length ? `another repository or worktree lies inside: ${repos.slice(0, 3).join(", ")}${repos.length > 3 ? `, and ${repos.length - 3} more` : ""}` : null;
 }
 function removeLinks(root, opts = {}) {
   const scan = findLinks(root, opts);
   if (scan.error) return { ok: false, removed: [], problems: [scan.error] };
-  const stopped = opts.before?.();
+  const stopped = holdsRepos(scan.repos) ?? opts.before?.();
   if (stopped) return { ok: false, removed: [], problems: [], stopped };
   const problems = [];
   const removed = [];
@@ -28548,10 +28554,14 @@ import { fileURLToPath } from "node:url";
 var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
 var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
 var MAX_SCAN_BYTES = 5 * 1024 * 1024;
+var psQuote = (s) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
+var shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 function quotePath(p) {
   const slashed = p.replace(/\\/g, "/");
   if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
-  return slashed.includes("'") ? `"${slashed}"` : `'${slashed}'`;
+  if (!/['\u2018-\u201b]/.test(slashed)) return `'${slashed}'`;
+  if (!/[$`!"\u201c-\u201e]/.test(slashed)) return `"${slashed}"`;
+  return process.platform === "win32" ? psQuote(slashed) : shQuote(slashed);
 }
 
 // src/residual.ts
@@ -28723,8 +28733,8 @@ function leftoverNote(c, target, noRecovery) {
   const windows = process.platform === "win32";
   const home = c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
   const why = windows ? noRecovery || (supportedVolume(target) ? "" : "it needs an NTFS volume with a drive letter") : "it is for Windows";
-  const rd = `cmd /c 'rd /s /q "\\\\?\\${target.replace(/'/g, "''")}"'`;
-  const next = !why ? `then run: dodd wt cleanup --recover ${quotePath(target)} --yes${home}` : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${quotePath(target)}`}`;
+  const rd = `$env:WT_LEFT = ${psQuote(path8.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
+  const next = !why ? `then run: dodd wt cleanup --recover ${quotePath(target)} --yes${home}` : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
   return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it, ${next}`;
 }
 function readEvidence(c, target) {
@@ -28860,11 +28870,14 @@ function resolveHome(opts = {}) {
   if (!fs9.existsSync(abs)) throw new WtError(`Workspace not found: ${abs}`);
   return abs;
 }
+var GIT_PLACE = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"];
 function context(opts) {
   const home = resolveHome(opts);
+  const env = { ...opts.env ?? process.env };
+  for (const name of GIT_PLACE) delete env[name];
   return {
     home,
-    env: opts.env ?? process.env,
+    env,
     profiles: scopeProfiles(loadProfiles(home)),
     log: opts.log ?? (() => {
     }),
@@ -29554,9 +29567,13 @@ function cleanupReasons(e, minAgeDays, now = /* @__PURE__ */ new Date()) {
   if (e.ageDays !== null && e.ageDays < minAgeDays) r.push(`younger than ${minAgeDays} day${minAgeDays === 1 ? "" : "s"}`);
   return r;
 }
-function hasSubmodule(dir, env) {
-  const files = gitOut(dir, ["ls-files", "--stage"], env);
-  return files === null ? null : /^160000 /m.test(files);
+function indexReason(dir, env) {
+  const r = git(dir, ["ls-files", "--stage", "-v", "-z"], env);
+  if (r.code !== 0) return "git state unreadable";
+  const files = r.stdout.split("\0");
+  if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => fs9.existsSync(path9.join(dir, f)));
+  return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
 function changedSince(e, base, env) {
   const now = askGit(base, e.path, env);
@@ -29581,8 +29598,8 @@ function cleanup(args = {}, opts = {}) {
   const result = { dryRun, minAgeDays, removable: [], attention: [] };
   for (const e of entries) {
     const reasons = cleanupReasons(e, minAgeDays, c.now());
-    const submodule = reasons.length ? false : hasSubmodule(e.path, c.env);
-    if (submodule !== false) reasons.push(submodule ? "has a submodule: Git does not remove such a worktree" : "git state unreadable");
+    const indexed = reasons.length ? null : indexReason(e.path, c.env);
+    if (indexed) reasons.push(indexed);
     if (reasons.length) {
       result.attention.push({ entry: e, reasons });
       continue;
@@ -29591,6 +29608,11 @@ function cleanup(args = {}, opts = {}) {
     const found = findLinks(e.path, { env: c.env });
     if (found.error) {
       result.attention.push({ entry: e, reasons: [`could not scan for links: ${found.error}`] });
+      continue;
+    }
+    const holds = holdsRepos(found.repos);
+    if (holds) {
+      result.attention.push({ entry: e, reasons: [holds] });
       continue;
     }
     const ledger = {
@@ -29633,7 +29655,7 @@ function cleanup(args = {}, opts = {}) {
       continue;
     }
     if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
-    const rm = git(repo.base, [...LONG_NAMES, "worktree", "remove", e.path], c.env);
+    const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], c.env);
     let deregistered = askGit(repo.base, e.path, c.env) === null;
     const residual = fs9.existsSync(e.path);
     if (evidence) {

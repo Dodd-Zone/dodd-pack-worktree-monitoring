@@ -44,9 +44,11 @@ __export(provider_exports, {
   detailOf: () => detailOf,
   needsOf: () => needsOf,
   prCells: () => prCells,
+  psQuote: () => psQuote,
   quotePath: () => quotePath,
   readScan: () => readScan,
   resultOf: () => resultOf,
+  shQuote: () => shQuote,
   shortPath: () => shortPath,
   stampOf: () => stampOf,
   stateCells: () => stateCells,
@@ -63,10 +65,14 @@ var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
 var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
 var MAX_SCAN_BYTES = 5 * 1024 * 1024;
 var chip = (text, extra = {}) => ({ text, kind: "chip", ...extra });
+var psQuote = (s) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
+var shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 function quotePath(p) {
   const slashed = p.replace(/\\/g, "/");
   if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
-  return slashed.includes("'") ? `"${slashed}"` : `'${slashed}'`;
+  if (!/['\u2018-\u201b]/.test(slashed)) return `'${slashed}'`;
+  if (!/[$`!"\u201c-\u201e]/.test(slashed)) return `"${slashed}"`;
+  return process.platform === "win32" ? psQuote(slashed) : shQuote(slashed);
 }
 function agoText(iso, now) {
   const ms = now - Date.parse(iso);
@@ -333,9 +339,11 @@ function createDashboardProvider(context) {
   detailOf,
   needsOf,
   prCells,
+  psQuote,
   quotePath,
   readScan,
   resultOf,
+  shQuote,
   shortPath,
   stampOf,
   stateCells,
