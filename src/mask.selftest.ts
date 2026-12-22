@@ -11,7 +11,7 @@ import { stringify } from "yaml";
 import { addFolderHint } from "./add-folder.ts";
 import { main } from "./cli.ts";
 import { ghTokenFor, tail } from "./exec.ts";
-import { MASK, maskSecrets, safeRemote } from "./mask.ts";
+import { MASK, maskText, safeRemote } from "./mask.ts";
 import { ownerRepo } from "./profiles.ts";
 import { verify } from "./verify.ts";
 
@@ -41,25 +41,25 @@ await test("the user info of a URL is masked and the rest of the URL stays", () 
     [`user:a/${PASS}`, "example.com/app"], [`user:a#${PASS}`, "example.com/app"], [`user:a?${PASS}`, "example.com/app"], [`user:a@${PASS}`, "example.com/app"],
     [`me@example.com:${PASS}`, "example.com/app"], [`me@example.com:a/${PASS}`, "example.com/app"], [`git:${PASS}`, "example.com/app"], [`user:${PASS}`, "[::1]:3000/app"],
   ]) {
-    assert.equal(maskSecrets(`fatal: unable to access 'https://${userInfo}@${rest}/': failed`), `fatal: unable to access 'https://${MASK}@${rest}/': failed`);
+    assert.equal(maskText(`fatal: unable to access 'https://${userInfo}@${rest}/': failed`), `fatal: unable to access 'https://${MASK}@${rest}/': failed`);
     assert.equal(safeRemote(`https://${userInfo}@${rest}`), `https://${MASK}@${rest}`);
   }
-  assert.equal(maskSecrets(`could not read Password for 'https://${PASS}@example.com': disabled`), `could not read Password for 'https://${MASK}@example.com': disabled`);
-  assert.equal(maskSecrets(`{"a":"https:\\/\\/u:${PASS}@example.com\\/app","b":1}`), `{"a":"https:\\/\\/${MASK}@example.com\\/app","b":1}`);
+  assert.equal(maskText(`could not read Password for 'https://${PASS}@example.com': disabled`), `could not read Password for 'https://${MASK}@example.com': disabled`);
+  assert.equal(maskText(`{"a":"https:\\/\\/u:${PASS}@example.com\\/app","b":1}`), `{"a":"https:\\/\\/${MASK}@example.com\\/app","b":1}`);
   assert.equal(safeRemote(`user:${PASS} x@example.com/team/app`), `${MASK}@example.com/team/app`);
 });
 
 await test("known token shapes are masked wherever they stand", () => {
   for (const token of TOKENS) {
     for (const [before, after] of [["", ""], ["token=", " next"], ["(", ")."], ['{"t":"', '"}'], ["TOKEN_", "\nnext"]])
-      assert.equal(maskSecrets(before + token + after), before + MASK + after, before + token.slice(0, 6));
+      assert.equal(maskText(before + token + after), before + MASK + after, before + token.slice(0, 6));
   }
   // Right after a letter: a color code or an escaped line break.
-  for (const token of [CLASSIC, FINE, APP]) assert.equal(maskSecrets(`\u001b[32m${token} log\\n${token}`), `\u001b[32m${MASK} log\\n${MASK}`);
+  for (const token of [CLASSIC, FINE, APP]) assert.equal(maskText(`\u001b[32m${token} log\\n${token}`), `\u001b[32m${MASK} log\\n${MASK}`);
   const basic = Buffer.from(`x-access-token:${PASS}`).toString("base64");
-  assert.equal(maskSecrets(`AUTHORIZATION: basic ${basic}`), `AUTHORIZATION: basic ${MASK}`);
-  const once = maskSecrets(`https://${CLASSIC}@github.com/o/r ${FINE}`);
-  assert.equal(maskSecrets(once), once);
+  assert.equal(maskText(`AUTHORIZATION: basic ${basic}`), `AUTHORIZATION: basic ${MASK}`);
+  const once = maskText(`https://${CLASSIC}@github.com/o/r ${FINE}`);
+  assert.equal(maskText(once), once);
 });
 
 await test("ordinary output stays as it is", () => {
@@ -70,7 +70,7 @@ await test("ordinary output stays as it is", () => {
     " * [new branch] feat/task-admin-page-redesign-of-the-list -> origin/feat/x", `task-${SHA}`, "Basic usage works", "authorization: token validation passed",
     "http://localhost:5173/@fs/srv/app/index.ts", "http://[::1]:3000/@vite/client", "https://unpkg.com/@scope/pkg@1.2.3/index.js", "https://example.com/a?mail=someone@example.com",
     "git@github.com:owner/app.git", "ssh://git@github.com/owner/app.git", "git+ssh://git@github.com/owner/app.git#v1", "https://github.com/owner/app/pull/12", "npm i @scope/pkg@^1.0.0",
-  ]) assert.equal(maskSecrets(line), line);
+  ]) assert.equal(maskText(line), line);
   for (const remote of ["owner/name", "git@github.com:owner/name", "git@github.com:owner/name.git", "ssh://git@github.com/owner/name", "https://github.com/owner/name", "/srv/git/name"]) assert.equal(safeRemote(remote), remote);
 });
 
@@ -116,8 +116,11 @@ await test("the cost grows with the length of the text, not faster", () => {
     const ratio = growth(tail, (length) => `x${make(length)}x`);
     assert(ratio < 22, `${JSON.stringify(unit)}: ratio ${ratio.toFixed(1)}`);
   }
+});
+
+await test("reading owner/name of a remote does bounded work", () => {
   const ratio = growth(ownerRepo, (length) => "github.com:".repeat(length / 11));
-  assert(ratio < 22, `ownerRepo: ratio ${ratio.toFixed(1)}`);
+  assert(ratio < 22, `ratio ${ratio.toFixed(1)}`);
 });
 
 await test("add-folder commands: one argument per path, unquoted paths unchanged", () => {
@@ -162,13 +165,13 @@ const sh = (cwd: string, ...args: string[]) => {
 };
 /** Nothing of the made-up values is in `text`, not even a cut one. */
 const clean = (text: string) => {
-  for (const value of [PASS, ...TOKENS]) assert(!text.includes(value) && !text.includes(value.slice(0, 12)), `unmasked value in: ${maskSecrets(text).slice(0, 2000)}`);
+  for (const value of [PASS, ...TOKENS]) assert(!text.includes(value) && !text.includes(value.slice(0, 12)), `unmasked value in: ${maskText(text).slice(0, 2000)}`);
   return text;
 };
 const cli = async (...argv: string[]) => {
-  const lines: string[] = [];
-  const code = await main(argv, (s) => lines.push(s), (s) => lines.push(s));
-  return { code, text: lines.join("\n") };
+  const [lines, out]: string[][] = [[], []];
+  const code = await main(argv, (s) => { lines.push(s); out.push(s); }, (s) => lines.push(s));
+  return { code, text: lines.join("\n"), out: out.join("\n") };
 };
 
 try {
@@ -179,6 +182,8 @@ try {
   for (const k of ["DODD_GH_ACCOUNTS", "GH_TOKEN", "JARVIS_HOME"]) delete process.env[k];
   Object.assign(process.env, {
     DODD_HOME: home, DODD_WT_GH: path.join(tmp, "gh.mjs"), FIXTURE_STATE: ghState, FIXTURE_OUTPUT: output, GIT_TERMINAL_PROMPT: "0",
+    // No machine or user Git settings, so no credential helper is ever asked.
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(tmp, "empty.gitconfig"), GCM_INTERACTIVE: "never",
     GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
   });
   put(process.env.DODD_WT_GH!, `import fs from "node:fs";
@@ -189,6 +194,7 @@ else if (a[0] === "pr" && a[1] === "create") {
   console.log("https://github.com/owner/app/pull/1");
 } else { console.error(process.env.FIXTURE_OUTPUT); process.exit(1); }
 `);
+  put(process.env.GIT_CONFIG_GLOBAL!, "");
   assert.equal(spawnSync("git", ["init", "--bare", "-b", "main", remote], { windowsHide: true }).status, 0);
   const base = (name: string) => path.join(tmp, name);
   sh(tmp, "clone", remote, base("app"));
@@ -197,9 +203,10 @@ else if (a[0] === "pr" && a[1] === "create") {
   sh(base("app"), "add", "-A");
   sh(base("app"), "commit", "-m", "init");
   sh(base("app"), "push", "-u", "origin", "main");
-  for (const name of ["plain", "offline"]) sh(tmp, "clone", remote, base(name));
+  for (const name of ["plain", "offline", "moved"]) sh(tmp, "clone", remote, base(name));
   // Git prints this URL as it is when it cannot use it; nothing is contacted.
   sh(base("offline"), "remote", "set-url", "origin", `https://fixture:a/${PASS}@example.com/team/app.git`);
+  sh(base("moved"), "remote", "set-url", "origin", `https://${CLASSIC}@github.com/owner/moved.git`); // only read, never fetched
   const print = 'node -e "console.log(process.env.FIXTURE_OUTPUT)"';
   put(path.join(home, "content", "tasks", "settings.yaml"), stringify({ projects: [{ key: "AA", name: "A" }] }));
   put(path.join(home, "profiles", "_defaults.yaml"), stringify({ wtRoot: path.join(tmp, "wt") }));
@@ -207,24 +214,23 @@ else if (a[0] === "pr" && a[1] === "create") {
     { name: "app", base: base("app"), remote: "owner/app", verify: { quick: [print] } },
     { name: "plain", base: base("plain"), remote: `https://${CLASSIC}@example.com/team/plain.git` },
     { name: "offline", base: base("offline"), remote: `https://fixture:${PASS}@github.com/owner/other.git`, setup: print },
+    { name: "moved", base: base("moved"), remote: `https://fixture:${PASS}@github.com/owner/app.git` },
   ] }));
   const folder = (repo: string, slug: string) => path.join(tmp, "wt", repo, slug);
   const commit = (dir: string, message: string) => { put(path.join(dir, "work.txt"), `${message}\n`); sh(dir, "add", "-A"); sh(dir, "commit", "-m", message); };
 
   await test("wt profiles prints remotes without their user info", async () => {
-    sh(base("app"), "remote", "set-url", "origin", `https://${CLASSIC}@github.com/owner/moved.git`);
     for (const args of [["profiles"], ["profiles", "--json"]]) {
       const text = clean((await cli(...args)).text).replaceAll('\\"', '"');
       assert(text.includes(`remote "https://${MASK}@example.com/team/plain.git" is not owner/name`), text);
-      assert(text.includes("remote owner/app does not match the base's origin (owner/moved)"), text);
+      assert(text.includes(`remote https://${MASK}@github.com/owner/app.git does not match the base's origin (owner/moved)`), text);
     }
-    sh(base("app"), "remote", "set-url", "origin", remote);
   });
 
   await test("wt create masks the fetch warning and the setup output, also as JSON and over MCP", async () => {
     const warning = `https://${MASK}@example.com/team/app.git`;
     assert(clean((await cli("create", "offline", "one")).text).includes(warning));
-    const made = JSON.parse(clean((await cli("create", "offline", "two", "--json")).text));
+    const made = JSON.parse(clean((await cli("create", "offline", "two", "--json")).out));
     assert(made.warnings[0].includes(warning) && made.setup.detail.endsWith("12 passed, 0 failed"), JSON.stringify(made.setup));
     const request = JSON.stringify({ protocol: "dodd.tool-call/1", tool: "wt_create", arguments: { repo: "offline", slug: "three" }, grant: { projects: ["AA"] } });
     const mcp = spawnSync(process.execPath, [fileURLToPath(new URL("../dist/mcp.mjs", import.meta.url))], { input: request, encoding: "utf8", windowsHide: true });
@@ -247,7 +253,9 @@ else if (a[0] === "pr" && a[1] === "create") {
     commit(dir, `Add work ${FINE}`);
     const intro = path.join(tmp, "intro.md");
     put(intro, `See https://${CLASSIC}@github.com/owner/app and ${APP}.`);
-    const landed = JSON.parse(clean((await cli("land", dir, "--body-file", intro, "--json")).text));
+    const run = await cli("land", dir, "--body-file", intro, "--json");
+    clean(run.text);
+    const landed = JSON.parse(run.out);
     assert.equal(landed.ok, true, landed.message);
     const pr = JSON.parse(clean(fs.readFileSync(ghState, "utf8")));
     assert.equal(pr.title, `Add work ${MASK}`);

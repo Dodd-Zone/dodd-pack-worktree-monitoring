@@ -7475,7 +7475,7 @@ function hideUserInfo(part) {
 function hideInUrls(text) {
   return text.split(SCHEME_END).map((part, i) => i > 0 && i % 2 === 0 ? hideUserInfo(part) : part).join("");
 }
-var TOKENS = [
+var SHAPES = [
   /gh[pousr]_[A-Za-z0-9]{30}[A-Za-z0-9]*/g,
   // GitHub, classic
   /github_pat_[A-Za-z0-9]{20}\w*/g,
@@ -7499,16 +7499,16 @@ var TOKENS = [
 ];
 var DOTTED = /(?:gh[pousr]_\d+_|eyJ)[\w-]*(?:\.[\w-]+)*/g;
 var HEADER = /(authorization[\\"']{0,2}\s{0,3}[:=]\s{0,3}[\\"']{0,2}(?:basic|bearer)\s{1,3})[\w.~+/=-]{16}[\w.~+/=-]*/gi;
-function maskTokens(text) {
+function maskShapes(text) {
   let out = text.replace(DOTTED, (m, at, all) => m.split(".").length >= 3 && (m.length > 80 || !/[A-Za-z]/.test(all.charAt(at - 1))) ? MASK : m);
-  for (const re of TOKENS) out = out.replace(re, MASK);
+  for (const re of SHAPES) out = out.replace(re, MASK);
   return out.replace(HEADER, `$1${MASK}`);
 }
-function maskSecrets(text) {
-  return maskTokens(text.replace(/[^\s"<>`]+/g, (run2) => run2.includes("@") ? hideInUrls(run2) : run2));
+function maskText(text) {
+  return maskShapes(text.replace(/[^\s"<>`]+/g, (run2) => run2.includes("@") ? hideInUrls(run2) : run2));
 }
 function safeRemote(remote) {
-  return maskTokens(SCHEME_END.test(remote) ? hideInUrls(remote) : hideUserInfo(remote));
+  return maskShapes(SCHEME_END.test(remote) ? hideInUrls(remote) : hideUserInfo(remote));
 }
 
 // src/exec.ts
@@ -7543,7 +7543,7 @@ function runShell(command, cwd, env) {
   return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 function tail(text, lines = 40) {
-  return maskSecrets(text).trimEnd().split(/\r?\n/).slice(-lines).join("\n");
+  return maskText(text).trimEnd().split(/\r?\n/).slice(-lines).join("\n");
 }
 var userTokens = /* @__PURE__ */ new Map();
 function ghDisabled(env = process.env) {
@@ -7561,7 +7561,7 @@ function ghTokenFor(user, env = process.env) {
   const r = setting && /\.(m?js|cjs)$/.test(setting) ? run(process.execPath, [setting, ...args], { env: base }) : run(setting || "gh", args, { env: base });
   const token = r.code === 0 ? r.stdout.trim() : "";
   if (!token) {
-    const why = r.code === 127 ? "gh is not installed" : maskSecrets(r.stderr || "no token").trim().split(/\r?\n/)[0];
+    const why = r.code === 127 ? "gh is not installed" : maskText(r.stderr || "no token").trim().split(/\r?\n/)[0];
     throw new Error(`gh has no token for account "${user}" (${why}). Sign it in with: gh auth login (then check gh auth status), or change ghUser in the profile.`);
   }
   userTokens.set(user, token);
@@ -27596,7 +27596,7 @@ function ownerRepo(remote) {
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return s;
   const [name, owner, host] = s.split("/").reverse();
   if (name && owner) {
-    if (host?.endsWith("github.com")) return `${owner}/${name}`;
+    if (host?.slice(-10) === "github.com") return `${owner}/${name}`;
     const at = owner.indexOf("github.com:");
     if (at >= 0 && owner.length > at + 11) return `${owner.slice(at + 11)}/${name}`;
   }
@@ -27792,11 +27792,7 @@ function callerSession(env) {
 function q(p, platform) {
   if (platform !== "win32") return /[\s"'\\$`!*?[\]{}()<>|&;]/.test(p) ? `'${p.replace(/'/g, "'\\''")}'` : p;
   if (!/[\s"'&|<>^(){};,]/.test(p)) return p;
-  const body = p.replace(/\\+"?|"/g, (m, at) => {
-    const slashes = m.replace('"', "");
-    if (m.endsWith('"')) return `${slashes}${slashes}\\"`;
-    return at + m.length === p.length ? slashes + slashes : slashes;
-  });
+  const body = p.replace(/(\\+)("?)|"/g, (m, slashes = "", quote = m, at) => quote ? `${slashes}${slashes}\\"` : at + m.length === p.length ? slashes + slashes : slashes);
   return `"${body}"`;
 }
 var ADD_FOLDER_ENV = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
@@ -28637,7 +28633,7 @@ function classify(input2) {
   if (input2.branch?.startsWith(input2.fixPrefix)) add("run-it", `bug fix (branch ${input2.branch})`);
   else {
     const fix = input2.messages.find((m) => FIX_SUBJECT_RE.test(m.trim()));
-    if (fix) add("run-it", `bug fix (commit "${maskSecrets(fix).trim().split(/\r?\n/)[0]}")`);
+    if (fix) add("run-it", `bug fix (commit "${maskText(fix).trim().split(/\r?\n/)[0]}")`);
   }
   if (changedLines > LARGE_CHANGE_LINES) add("large-or-codex", `${changedLines} changed lines (> ${LARGE_CHANGE_LINES})`);
   if (input2.harness === "codex") add("large-or-codex", "authored by Codex (worktree record)");

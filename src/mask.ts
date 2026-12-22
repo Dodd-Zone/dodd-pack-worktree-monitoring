@@ -23,12 +23,12 @@ function hideUserInfo(part: string): string {
   return at < 0 || part.slice(0, at) === "git" ? part : MASK + part.slice(at);
 }
 
-/** Mask the user info of every URL in `text`, which has no text between its URLs that must stay apart. */
+/** `text`, one remote or one run of characters without spaces, with the user info of every URL in it masked. */
 function hideInUrls(text: string): string {
   return text.split(SCHEME_END).map((part, i) => (i > 0 && i % 2 === 0 ? hideUserInfo(part) : part)).join("");
 }
 
-const TOKENS: RegExp[] = [
+const SHAPES: RegExp[] = [
   /gh[pousr]_[A-Za-z0-9]{30}[A-Za-z0-9]*/g, // GitHub, classic
   /github_pat_[A-Za-z0-9]{20}\w*/g, // GitHub, fine-grained
   /glpat-[\w-]{16}[\w.-]*/g, // GitLab
@@ -48,20 +48,20 @@ const DOTTED = /(?:gh[pousr]_\d+_|eyJ)[\w-]*(?:\.[\w-]+)*/g;
 /** A sign-in header's value; the header and its scheme stay. */
 const HEADER = /(authorization[\\"']{0,2}\s{0,3}[:=]\s{0,3}[\\"']{0,2}(?:basic|bearer)\s{1,3})[\w.~+/=-]{16}[\w.~+/=-]*/gi;
 
-function maskTokens(text: string): string {
+function maskShapes(text: string): string {
   // A short match right after a letter is the end of a word with a file name behind it, not a token.
   let out = text.replace(DOTTED, (m, at: number, all: string) =>
     m.split(".").length >= 3 && (m.length > 80 || !/[A-Za-z]/.test(all.charAt(at - 1))) ? MASK : m);
-  for (const re of TOKENS) out = out.replace(re, MASK);
+  for (const re of SHAPES) out = out.replace(re, MASK);
   return out.replace(HEADER, `$1${MASK}`);
 }
 
 /** `text` with the user info of its URLs and every known token shape masked; everything else stays as it is. */
-export function maskSecrets(text: string): string {
-  return maskTokens(text.replace(/[^\s"<>`]+/g, (run) => (run.includes("@") ? hideInUrls(run) : run)));
+export function maskText(text: string): string {
+  return maskShapes(text.replace(/[^\s"<>`]+/g, (run) => (run.includes("@") ? hideInUrls(run) : run)));
 }
 
 /** One git remote for printing. `owner/name` and `git@host:owner/name` stay as they are. */
 export function safeRemote(remote: string): string {
-  return maskTokens(SCHEME_END.test(remote) ? hideInUrls(remote) : hideUserInfo(remote));
+  return maskShapes(SCHEME_END.test(remote) ? hideInUrls(remote) : hideUserInfo(remote));
 }

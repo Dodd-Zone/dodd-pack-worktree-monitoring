@@ -15,7 +15,7 @@ import { context, repoForPath, type WtOptions } from "./wt.ts";
 import { readRecords } from "./records.ts";
 import { normPath } from "./profiles.ts";
 import { globToRegExp, matchesAny } from "./glob.ts";
-import { maskSecrets } from "./mask.ts";
+import { maskText } from "./mask.ts";
 
 /** Below this many changed lines (added + deleted), with nothing riskier, the change is T0. */
 export const SMALL_CHANGE_LINES = 20;
@@ -127,7 +127,7 @@ export function classify(input: ClassifyInput): ReviewTier {
   if (input.branch?.startsWith(input.fixPrefix)) add("run-it", `bug fix (branch ${input.branch})`);
   else {
     const fix = input.messages.find((m) => FIX_SUBJECT_RE.test(m.trim()));
-    if (fix) add("run-it", `bug fix (commit "${maskSecrets(fix).trim().split(/\r?\n/)[0]}")`);
+    if (fix) add("run-it", `bug fix (commit "${maskText(fix).trim().split(/\r?\n/)[0]}")`);
   }
   // T2
   if (changedLines > LARGE_CHANGE_LINES) add("large-or-codex", `${changedLines} changed lines (> ${LARGE_CHANGE_LINES})`);

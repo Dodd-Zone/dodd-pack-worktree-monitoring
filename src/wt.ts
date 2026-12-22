@@ -14,7 +14,7 @@ import { redactLocal } from "./core.ts";
 import { parseGhAccounts } from "./core.ts";
 import { readMachineRegistry } from "./core.ts";
 import { gh, ghDisabled, ghTokenFor, git, gitOut, runShell, tail } from "./exec.ts";
-import { maskSecrets, safeRemote } from "./mask.ts";
+import { maskText, safeRemote } from "./mask.ts";
 import { findRepo, loadProfiles, normPath, ownerRepo, ProfileError, samePath, type Profiles, type RepoProfile } from "./profiles.ts";
 import { projectScope, scopeProfiles } from "./scope.ts";
 import { appendLedger, appendRecord, callerSession, readRecords, type LedgerLine, type WorktreeRecord } from "./records.ts";
@@ -898,7 +898,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   // (mask.ts), then this machine's paths become placeholders (core-lib redact-local). The
   // worktree is named by its folder, never its absolute path.
   const body = redactLocal(
-    maskSecrets(intro +
+    maskText(intro +
       (rec?.task ? `Task: ${rec.task}\n\n` : "") +
       (review ? reviewMarkdown(review, reviewer) + "\n" : "") +
       `## Verification (verify.quick, after rebase onto ${repo.baseRef})\n\n` +
@@ -911,13 +911,13 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   fs.mkdirSync(path.dirname(bodyFile), { recursive: true });
   writeFileAtomic(bodyFile, body);
 
-  const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", maskSecrets(args.title ?? head), "--body-file", bodyFile, "--assignee", assignee];
+  const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", maskText(args.title ?? head), "--body-file", bodyFile, "--assignee", assignee];
   const draft = Boolean(args.draft) || t4;
   if (draft) prArgs.push("--draft");
   const r = gh(prArgs, ghEnv, abs);
   if (r === null) return { ...base, stage: "pr", ok: false, bodyFile, message: `Pushed, but gh is unavailable; open the PR by hand with --body-file ${bodyFile}${t4 ? " --draft (T4)" : ""}` };
   if (r.code !== 0) return { ...base, stage: "pr", ok: false, bodyFile, message: `gh pr create failed: ${tail(r.stderr || r.stdout, 5)}` };
-  const shown = maskSecrets(r.stdout);
+  const shown = maskText(r.stdout);
   const url = (shown.match(/https?:\/\/\S+/g) ?? []).pop() ?? shown.trim();
   appendRecord(c.home, { event: "land", at: c.now().toISOString(), repo: repo.name, path: abs, pr: url });
   if (t4) {

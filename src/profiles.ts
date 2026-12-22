@@ -369,7 +369,7 @@ export function ownerRepo(remote: string): string | null {
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return s;
   const [name, owner, host] = s.split("/").reverse();
   if (name && owner) {
-    if (host?.endsWith("github.com")) return `${owner}/${name}`;
+    if (host?.slice(-10) === "github.com") return `${owner}/${name}`;
     const at = owner.indexOf("github.com:");
     if (at >= 0 && owner.length > at + 11) return `${owner.slice(at + 11)}/${name}`;
   }

@@ -27190,7 +27190,7 @@ function hideUserInfo(part) {
 function hideInUrls(text) {
   return text.split(SCHEME_END).map((part, i) => i > 0 && i % 2 === 0 ? hideUserInfo(part) : part).join("");
 }
-var TOKENS = [
+var SHAPES = [
   /gh[pousr]_[A-Za-z0-9]{30}[A-Za-z0-9]*/g,
   // GitHub, classic
   /github_pat_[A-Za-z0-9]{20}\w*/g,
@@ -27214,16 +27214,16 @@ var TOKENS = [
 ];
 var DOTTED = /(?:gh[pousr]_\d+_|eyJ)[\w-]*(?:\.[\w-]+)*/g;
 var HEADER = /(authorization[\\"']{0,2}\s{0,3}[:=]\s{0,3}[\\"']{0,2}(?:basic|bearer)\s{1,3})[\w.~+/=-]{16}[\w.~+/=-]*/gi;
-function maskTokens(text) {
+function maskShapes(text) {
   let out = text.replace(DOTTED, (m, at, all) => m.split(".").length >= 3 && (m.length > 80 || !/[A-Za-z]/.test(all.charAt(at - 1))) ? MASK : m);
-  for (const re of TOKENS) out = out.replace(re, MASK);
+  for (const re of SHAPES) out = out.replace(re, MASK);
   return out.replace(HEADER, `$1${MASK}`);
 }
-function maskSecrets(text) {
-  return maskTokens(text.replace(/[^\s"<>`]+/g, (run2) => run2.includes("@") ? hideInUrls(run2) : run2));
+function maskText(text) {
+  return maskShapes(text.replace(/[^\s"<>`]+/g, (run2) => run2.includes("@") ? hideInUrls(run2) : run2));
 }
 function safeRemote(remote) {
-  return maskTokens(SCHEME_END.test(remote) ? hideInUrls(remote) : hideUserInfo(remote));
+  return maskShapes(SCHEME_END.test(remote) ? hideInUrls(remote) : hideUserInfo(remote));
 }
 
 // src/profiles.ts
@@ -27519,7 +27519,7 @@ function ownerRepo(remote) {
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return s;
   const [name, owner, host] = s.split("/").reverse();
   if (name && owner) {
-    if (host?.endsWith("github.com")) return `${owner}/${name}`;
+    if (host?.slice(-10) === "github.com") return `${owner}/${name}`;
     const at = owner.indexOf("github.com:");
     if (at >= 0 && owner.length > at + 11) return `${owner.slice(at + 11)}/${name}`;
   }
@@ -27531,11 +27531,7 @@ function ownerRepo(remote) {
 function q(p, platform) {
   if (platform !== "win32") return /[\s"'\\$`!*?[\]{}()<>|&;]/.test(p) ? `'${p.replace(/'/g, "'\\''")}'` : p;
   if (!/[\s"'&|<>^(){};,]/.test(p)) return p;
-  const body = p.replace(/\\+"?|"/g, (m, at) => {
-    const slashes = m.replace('"', "");
-    if (m.endsWith('"')) return `${slashes}${slashes}\\"`;
-    return at + m.length === p.length ? slashes + slashes : slashes;
-  });
+  const body = p.replace(/(\\+)("?)|"/g, (m, slashes = "", quote = m, at) => quote ? `${slashes}${slashes}\\"` : at + m.length === p.length ? slashes + slashes : slashes);
   return `"${body}"`;
 }
 var ADD_FOLDER_ENV = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
@@ -27670,7 +27666,7 @@ function runShell(command, cwd, env) {
   return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 function tail(text, lines = 40) {
-  return maskSecrets(text).trimEnd().split(/\r?\n/).slice(-lines).join("\n");
+  return maskText(text).trimEnd().split(/\r?\n/).slice(-lines).join("\n");
 }
 var userTokens = /* @__PURE__ */ new Map();
 function ghDisabled(env = process.env) {
@@ -27688,7 +27684,7 @@ function ghTokenFor(user, env = process.env) {
   const r = setting && /\.(m?js|cjs)$/.test(setting) ? run(process.execPath, [setting, ...args], { env: base }) : run(setting || "gh", args, { env: base });
   const token = r.code === 0 ? r.stdout.trim() : "";
   if (!token) {
-    const why = r.code === 127 ? "gh is not installed" : maskSecrets(r.stderr || "no token").trim().split(/\r?\n/)[0];
+    const why = r.code === 127 ? "gh is not installed" : maskText(r.stderr || "no token").trim().split(/\r?\n/)[0];
     throw new Error(`gh has no token for account "${user}" (${why}). Sign it in with: gh auth login (then check gh auth status), or change ghUser in the profile.`);
   }
   userTokens.set(user, token);
@@ -27981,7 +27977,7 @@ function gamingCheck(wt, baseRef, env, generated = []) {
   for (const [f, lines] of added) {
     for (const marker of SKIP_MARKERS) {
       const hit = lines.find((l) => marker.re.test(l));
-      if (hit) all.push({ kind: "skip-marker", file: f, detail: `added ${marker.label}: ${maskSecrets(hit).trim().slice(0, 120)}` });
+      if (hit) all.push({ kind: "skip-marker", file: f, detail: `added ${marker.label}: ${maskText(hit).trim().slice(0, 120)}` });
     }
   }
   const isGen = (f) => matchesAny(f, generated) !== null;
@@ -28017,7 +28013,7 @@ function gamingCheck(wt, baseRef, env, generated = []) {
   if (head && head !== mergeBase) {
     const msg = gitOut(wt, ["log", "-1", "--format=%B"], env) ?? "";
     const m = ALLOW_RE.exec(msg);
-    if (m) allowed = maskSecrets(m[1]).trim();
+    if (m) allowed = maskText(m[1]).trim();
   }
   return { mergeBase, findings, ...info.length ? { info } : {}, allowed, ok: findings.length === 0 || allowed !== null };
 }
@@ -28334,7 +28330,7 @@ function classify(input2) {
   if (input2.branch?.startsWith(input2.fixPrefix)) add("run-it", `bug fix (branch ${input2.branch})`);
   else {
     const fix = input2.messages.find((m) => FIX_SUBJECT_RE.test(m.trim()));
-    if (fix) add("run-it", `bug fix (commit "${maskSecrets(fix).trim().split(/\r?\n/)[0]}")`);
+    if (fix) add("run-it", `bug fix (commit "${maskText(fix).trim().split(/\r?\n/)[0]}")`);
   }
   if (changedLines > LARGE_CHANGE_LINES) add("large-or-codex", `${changedLines} changed lines (> ${LARGE_CHANGE_LINES})`);
   if (input2.harness === "codex") add("large-or-codex", "authored by Codex (worktree record)");
@@ -29342,7 +29338,7 @@ function landInner(c, args, opts) {
   const head = gitOut(abs, ["log", "-1", "--format=%s"], c.env) ?? branch;
   const intro = args.bodyFile ? fs9.readFileSync(args.bodyFile, "utf8").trim() + "\n\n" : "";
   const body = redactLocal(
-    maskSecrets(intro + (rec?.task ? `Task: ${rec.task}
+    maskText(intro + (rec?.task ? `Task: ${rec.task}
 
 ` : "") + (review ? reviewMarkdown(review, reviewer) + "\n" : "") + `## Verification (verify.quick, after rebase onto ${repo.baseRef})
 
@@ -29354,13 +29350,13 @@ Opened by \`dodd wt land\` from the worktree \`${path9.basename(abs)}\`.
   const bodyFile = path9.join(stateDirOf(c.home), "wt", "pr-bodies", `${repo.name}--${branch.replace(/[\\/]/g, "-")}.md`);
   fs9.mkdirSync(path9.dirname(bodyFile), { recursive: true });
   writeFileAtomic(bodyFile, body);
-  const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", maskSecrets(args.title ?? head), "--body-file", bodyFile, "--assignee", assignee];
+  const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", maskText(args.title ?? head), "--body-file", bodyFile, "--assignee", assignee];
   const draft = Boolean(args.draft) || t4;
   if (draft) prArgs.push("--draft");
   const r = gh(prArgs, ghEnv, abs);
   if (r === null) return { ...base, stage: "pr", ok: false, bodyFile, message: `Pushed, but gh is unavailable; open the PR by hand with --body-file ${bodyFile}${t4 ? " --draft (T4)" : ""}` };
   if (r.code !== 0) return { ...base, stage: "pr", ok: false, bodyFile, message: `gh pr create failed: ${tail(r.stderr || r.stdout, 5)}` };
-  const shown = maskSecrets(r.stdout);
+  const shown = maskText(r.stdout);
   const url2 = (shown.match(/https?:\/\/\S+/g) ?? []).pop() ?? shown.trim();
   appendRecord(c.home, { event: "land", at: c.now().toISOString(), repo: repo.name, path: abs, pr: url2 });
   if (t4) {

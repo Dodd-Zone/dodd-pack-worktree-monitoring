@@ -21,11 +21,8 @@ function q(p: string, platform: NodeJS.Platform): string {
   if (platform !== "win32") return /[\s"'\\$`!*?[\]{}()<>|&;]/.test(p) ? `'${p.replace(/'/g, "'\\''")}'` : p;
   if (!/[\s"'&|<>^(){};,]/.test(p)) return p;
   // The Windows argument rule: backslashes count double before a quote, the closing one included.
-  const body = p.replace(/\\+"?|"/g, (m, at: number) => {
-    const slashes = m.replace('"', "");
-    if (m.endsWith('"')) return `${slashes}${slashes}\\"`;
-    return at + m.length === p.length ? slashes + slashes : slashes;
-  });
+  const body = p.replace(/(\\+)("?)|"/g, (m, slashes = "", quote = m, at: number) =>
+    quote ? `${slashes}${slashes}\\"` : at + m.length === p.length ? slashes + slashes : slashes);
   return `"${body}"`;
 }
 
