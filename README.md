@@ -1,10 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/banner-phone-dark.svg">
-  <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-light.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Worktrees pack. Track branches, pull requests and review evidence.">
+  <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd Worktrees pack. Track branches, pull requests and review evidence.">
 </picture>
 
 <p>
@@ -109,10 +107,7 @@ The core must be in the supported range; the pack has no dependencies of its own
 
 ## How it plugs in
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pack-dark.png">
-  <img src="docs/assets/pack-light.png" width="100%" alt="Worktrees pack: dodd packs install worktree-monitoring --yes, the core's gate, then each contribution and where it shows: worktrees (page and provider) → the Worktrees register, Today rows and task chips; wt (command) → dodd wt; worktree-scan (job every 30 minutes) → scan.json; remote-heads (job every 10 minutes) → stage.moved notices; worktree-health (weekly job, off by default) → a cleanup dry-run report; wt_* MCP tools (granted) → agent sessions.">
-</picture>
+<img src="docs/assets/pack-dark.png" width="100%" alt="Worktrees pack: dodd packs install worktree-monitoring --yes, the core's gate, then each contribution and where it shows: worktrees (page and provider) → the Worktrees register, Today rows and task chips; wt (command) → dodd wt; worktree-scan (job every 30 minutes) → scan.json; remote-heads (job every 10 minutes) → stage.moved notices; worktree-health (weekly job, off by default) → a cleanup dry-run report; wt_* MCP tools (granted) → agent sessions.">
 
 `dodd.pack.yaml` declares every part the host runs:
 
