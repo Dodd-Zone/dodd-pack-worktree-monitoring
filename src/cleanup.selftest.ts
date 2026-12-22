@@ -161,6 +161,7 @@ try {
     const [clean, sub, dirty] = ["same-clean", "same-sub", "same-dirty"].map(make);
     // A submodule on the base branch: Git refuses to remove such a worktree, even a clean and merged one.
     sh(sub, "update-index", "--add", "--cacheinfo", `160000,${sh(base, "rev-parse", "HEAD")},vendored`);
+    fs.mkdirSync(path.join(sub, "vendored"));
     sh(sub, "commit", "-m", "vendor");
     sh(sub, "push", "origin", "HEAD:main");
     put(path.join(dirty, "work.txt"), "work\n");
@@ -177,6 +178,7 @@ try {
     assert(!fs.existsSync(clean));
     assert.equal(reasons(dry, sub), "has a submodule: Git does not remove such a worktree");
     drop(sub, dirty, hand);
+    sh(base, "push", "--force", "origin", "main"); // the next worktrees start without the submodule
   });
 
   await test("a worktree with names far over 260 characters is removed completely; an unsaved file there keeps it", () => {

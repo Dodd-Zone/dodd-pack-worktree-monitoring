@@ -180,7 +180,7 @@ try {
     try {
       const removal = wt(1, "cleanup", "--yes", "--min-age", "0").removable[0];
       assert.equal(removal.removed, false);
-      assert(removal.notes.some((line: string) => /Git deregistered/.test(line)), JSON.stringify(removal.notes));
+      assert(removal.notes.some((line: string) => /Git no longer lists the worktree, but 2 files stayed in .*, the first is run\/one\.txt.* cleanup --recover /.test(line)), JSON.stringify(removal.notes));
       assert.doesNotMatch(git(base, "worktree", "list", "--porcelain"), /\/fixture(?:\n|$)/);
       assert.deepEqual(residualFiles.map((file) => fs.readFileSync(file, "utf8")), ["one\n", "two\n"]);
       assert.equal(recover(0, target).status, "ready");
