@@ -13,7 +13,7 @@
 // core's task_update). wt_cleanup is a dry run unless confirm is true, and confirm needs the
 // confirm_token of a dry run that matches what would be removed now. Its candidates are the granted
 // repos' worktrees under the wt root (there is no `all`), and min_age_days can only raise the profile's
-// age floor. The engine writes each undo line to the ledger before it removes anything, removes every
+// age floor. A worktree that Git has locked, or that `wt create` has no record of, is never one. The engine writes each undo line to the ledger before it removes anything, removes every
 // link in the worktree (node_modules or any other) as a link without following it, and never forces a
 // removal.
 

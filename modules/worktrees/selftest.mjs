@@ -24,7 +24,7 @@ const check = (name, cond, detail = "") => {
 
 // ---- grouping against the real reasons (this pack's engine bundle: cleanupReasons)
 const { cleanupReasons, STALE_PR_DAYS } = await import(pathToFileURL(path.join(HERE, "..", "..", "dist", "index.mjs")).href);
-const base = { repo: "r", project: "P", path: "/w/r/x", kind: "wt", exists: true, prunable: false, branch: "feat/x", head: "abc", dirty: 0, unpushed: 0, upstream: "origin/feat/x", upstreamGone: false, mergedIntoBase: true, pr: null, task: null, session: null, harness: null, created: null, ageDays: 10, isProtected: false };
+const base = { repo: "r", project: "P", path: "/w/r/x", kind: "wt", exists: true, prunable: false, branch: "feat/x", head: "abc", dirty: 0, unpushed: 0, upstream: "origin/feat/x", upstreamGone: false, mergedIntoBase: true, pr: null, task: null, session: null, harness: null, created: null, ageDays: 10, isProtected: false, locked: null, notMadeHere: null };
 const NOW = new Date("2026-11-09T12:00:00Z");
 const daysAgo = (d) => new Date(NOW.getTime() - d * 86_400_000).toISOString();
 const cases = [
@@ -41,6 +41,9 @@ const cases = [
   ["pr-unknown", { mergedIntoBase: false, pr: undefined }],
   ["missing", { exists: false }],
   ["unregistered", { kind: "unknown" }],
+  ["locked", { locked: "" }],
+  ["locked", { locked: "on a USB drive" }],
+  ["external", { notMadeHere: "no creation record" }],
   ["young", { ageDays: 1 }],
   ["other", { isProtected: true }],
 ];

@@ -93,10 +93,17 @@ export function findLinks(root: string, opts: ScanOptions = {}): LinkScan {
   return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)) };
 }
 
+export interface RemoveOptions extends ScanOptions {
+  /** Asked once, after the scan and before the first link goes; a reason to stop keeps every link. */
+  before?: () => string | null;
+}
+
 export interface LinkRemoval {
   ok: boolean;
   /** The links removed as links. */
   removed: string[];
+  /** Why `before` stopped it: nothing was touched. */
+  stopped?: string;
   /** One line per problem: the link, and why it stayed. */
   problems: string[];
 }
@@ -107,9 +114,11 @@ export interface LinkRemoval {
  * here. A path that stopped being a link is never removed (`unlink` refuses a folder, and
  * `rmdir` a folder with content), and a fresh scan afterwards must find nothing left.
  */
-export function removeLinks(root: string, opts: ScanOptions = {}): LinkRemoval {
+export function removeLinks(root: string, opts: RemoveOptions = {}): LinkRemoval {
   const scan = findLinks(root, opts);
   if (scan.error) return { ok: false, removed: [], problems: [scan.error] };
+  const stopped = opts.before?.();
+  if (stopped) return { ok: false, removed: [], problems: [], stopped };
   const problems: string[] = [];
   const removed: string[] = [];
   for (const rel of scan.links) {

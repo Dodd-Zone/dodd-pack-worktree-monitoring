@@ -1,7 +1,7 @@
 // Recovery is a separate, explicit cleanup of one Windows directory. Git's
 // removal attempt is the only source of evidence that can authorize it.
 import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -12,6 +12,7 @@ import { presenceDir, presenceState } from "./core.ts";
 import { z } from "zod";
 import { git, gitOut } from "./exec.ts";
 import { normPath, samePath, type RepoProfile } from "./profiles.ts";
+import { quotePath } from "./provider.ts";
 import type { Ctx, WtEntry } from "./wt.ts";
 
 const MAX_ENTRIES = 25_000;
@@ -177,6 +178,43 @@ export function recordRemovalOutcome(c: Ctx, repo: RepoProfile, evidence: Eviden
     fs.unlinkSync(file);
   }
   return true;
+}
+
+/** Whether removePinned accepts the volume: local NTFS with a drive letter, not a volume mounted as a folder. */
+function supportedVolume(target: string): boolean {
+  const drive = path.parse(target).root;
+  const { SystemRoot } = process.env;
+  if (!SystemRoot || !/^[a-z]:\\$/i.test(drive) || fs.statSync(target).dev !== fs.statSync(drive).dev) return false;
+  const host = path.join(SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const r = spawnSync(host, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `[IO.DriveInfo]::new('${drive[0]}').DriveFormat`], { encoding: "utf8", windowsHide: true });
+  return r.stdout?.trim() === "NTFS";
+}
+
+/**
+ * For the user, when Git took a worktree off its list and left files: what stayed, and one command
+ * that works here. `noRecovery`: why `--recover` has no evidence to work with, "" when it has.
+ */
+export function leftoverNote(c: Ctx, target: string, noRecovery: string): string {
+  let files = 0;
+  let first = "";
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[] = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { /* no rights to read it: Git's error names it */ }
+    for (const entry of entries) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(file);
+      else if (!files++) first = path.relative(target, file).replace(/\\/g, "/");
+    }
+  };
+  walk(target);
+  const stayed = files ? `${files} file${files === 1 ? "" : "s"} stayed in ${target}, the first is ${first}` : `empty folders stayed in ${target}`;
+  const windows = process.platform === "win32";
+  const home = c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
+  const why = windows ? noRecovery || (supportedVolume(target) ? "" : "it needs an NTFS volume with a drive letter") : "it is for Windows";
+  const next = !why
+    ? `then run: dodd wt cleanup --recover ${quotePath(target)} --yes${home}`
+    : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: cmd /c rd /s /q "\\\\?\\${target}"` : `: rm -rf -- ${quotePath(target)}`}`;
+  return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it, ${next}`;
 }
 
 function readEvidence(c: Ctx, target: string): Evidence | null {

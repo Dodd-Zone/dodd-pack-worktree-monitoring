@@ -54,14 +54,23 @@ export function appendLedger(home: string, line: LedgerLine): void {
   appendLine(ledgerFile(home), line);
 }
 
-/** The merged record per worktree path (later lines override earlier fields). */
+/** The merged record per worktree path; empty when there are none, or they cannot be read. */
 export function readRecords(home: string): Map<string, WorktreeRecord> {
+  return loadRecords(home) ?? new Map();
+}
+
+/**
+ * The merged record per worktree path (later lines override earlier fields), or null when the file
+ * is there but cannot be read. A removal, or a line about another repository, ends what was
+ * recorded before it: a later worktree at the same path does not inherit it.
+ */
+export function loadRecords(home: string): Map<string, WorktreeRecord> | null {
   const out = new Map<string, WorktreeRecord>();
   let text = "";
   try {
     text = fs.readFileSync(recordsFile(home), "utf8");
-  } catch {
-    return out;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? out : null;
   }
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -73,7 +82,8 @@ export function readRecords(home: string): Map<string, WorktreeRecord> {
         out.set(key, rec);
         continue;
       }
-      const prev = out.get(key);
+      const last = out.get(key);
+      const prev = last && last.event !== "remove" && last.repo === rec.repo ? last : undefined;
       const merged: WorktreeRecord = { ...(prev ?? rec), event: rec.event, at: rec.at };
       for (const [k, v] of Object.entries(rec)) if (v !== undefined && v !== null) (merged as unknown as Record<string, unknown>)[k] = v;
       out.set(key, merged);
@@ -82,6 +92,24 @@ export function readRecords(home: string): Map<string, WorktreeRecord> {
     }
   }
   return out;
+}
+
+/**
+ * Why a worktree does not count as made by `wt create`, or null when it does: its path has a
+ * creation record for this repository, and the folder is not newer than that record (a worktree
+ * made by hand where a recorded one used to be).
+ */
+export function notMadeHere(records: Map<string, WorktreeRecord> | null, repo: string, dir: string): string | null {
+  if (!records) return "the creation records cannot be read";
+  const rec = records.get(normPath(dir));
+  if (!rec || rec.event === "remove") return "no creation record";
+  if (String(rec.repo).toLowerCase() !== repo.toLowerCase()) return "its creation record is for another repository";
+  const created = Date.parse(rec.created ?? "");
+  if (Number.isNaN(created)) return "no creation record";
+  const folder = fs.statSync(dir, { throwIfNoEntry: false });
+  // A file system without creation times reports the change time instead: that says nothing.
+  if (folder && folder.birthtimeMs !== folder.ctimeMs && folder.birthtimeMs - created > 60_000) return "the folder is newer than its creation record";
+  return null;
 }
 
 /** Session id and harness of the calling agent, best effort. */

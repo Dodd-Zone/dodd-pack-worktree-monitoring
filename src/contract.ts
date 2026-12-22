@@ -2,7 +2,7 @@
 // G15) on top of the engine's `wt list` entries. The engine files stay as
 // copied from the core; this layer reads what they record:
 //
-//   managed       made by `wt create` (a create record) under the worktree root
+//   managed       made by `wt create` (a creation record for this repo and path) under the worktree root
 //   missing       registered, but the folder is gone (or git calls it prunable)
 //   verify        the latest verify evidence for the branch: level, time, pass
 //   proofStale    the worktree changed since that evidence (fingerprint differs)
@@ -176,12 +176,12 @@ export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: s
     return {
       ...e,
       task: recorded,
-      managed: e.kind === "wt" && e.created !== null,
+      managed: e.kind === "wt" && e.notMadeHere === null,
       missing,
       verify: sidecar ? { level: sidecar.level, at: sidecar.at, ok: sidecar.ok } : null,
       proofStale,
-      // `wt cleanup` acts on worktrees under the root; an external one is never offered for removal here.
-      cleanup: e.kind === "wt" ? { eligible: reasons.length === 0, reasons } : { eligible: false, reasons: ["external: not made by dodd wt under the worktree root"] },
+      // `wt cleanup` acts on worktrees under the root; one outside it is never offered for removal here.
+      cleanup: { eligible: e.kind === "wt" && !reasons.length, reasons: e.kind === "wt" || reasons.length ? reasons : ["outside the worktree root: only cleanup --all removes it"] },
       tier,
       tierReasons,
       reviewDecision: open && repo && !opts.noPr && !prError && e.pr ? prReviewDecision(repo, e.pr.number, env2) : undefined,

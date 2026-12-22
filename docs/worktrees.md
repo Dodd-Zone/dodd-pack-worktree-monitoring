@@ -504,27 +504,40 @@ A worktree is removed only when **all** of these hold:
 - it has no unpushed commits (every commit is on some remote ref);
 - its branch is merged into `baseRef`, or its PR is merged or closed (squash merges count through the PR);
 - it is at least `cleanupMinAgeDays` old (default 3; `--min-age` overrides), so a fresh, empty worktree is never swept away;
-- it is not a base clone or a `protected` path.
+- it is not a base clone or a `protected` path;
+- it is not locked (`git worktree lock`);
+- Dodd made it: its path has a creation record from `wt create` for this repository;
+- it has no submodule, because Git does not remove such a worktree.
+
+`--all` also looks outside `wtRoot`, but it lifts none of these rules.
 
 Everything else is listed under **Needs attention** with the reason:
-uncommitted, unpushed, pushed but not merged (PR open; `, stale Nd` after 7
+locked in Git (with Git's lock reason), not made by dodd wt, uncommitted, unpushed, pushed but not merged (PR open; `, stale Nd` after 7
 days with no activity on the PR), not merged with no PR,
 PR state unknown (gh unavailable), younger than the minimum age, registered but
 missing on disk (`git worktree prune`), or a folder under `wtRoot` that is not a
-registered worktree.
+registered worktree. The dry run asks the same questions as the real run, so both list the same worktrees.
+
+**Who made a worktree.** `wt create` writes the creation record as soon as Git has made the worktree,
+before the setup command. A worktree made with `git worktree add` or by another program has no record:
+cleanup lists it and never removes it. The same goes for a record of another repository or path (a
+worktree moved with `git worktree move`), for a worktree made by hand where a recorded one used to be,
+and for every worktree when `.dodd/worktrees.jsonl` cannot be read. Remove those with `git worktree remove`.
 
 Removal never uses `--force`. For each worktree, in order:
 
 1. A **ledger line** is appended to `<workspace>/.dodd/wt-ledger.jsonl` and
    printed: `{time, repo, path, branch, head, remoteBranchExists, pr, reason, undo}`.
    `undo` is the `git worktree add` command that brings the head back.
-2. A `node_modules` link is removed **as a link**, never followed, so the base's
-   `node_modules` is untouched (KI-031, Windows junctions).
-3. `git worktree remove <path>`. Cleanup reports any Git error and whether a
-   directory remains. For eligible Windows paths, cleanup saves file identities
-   and repository ownership before removal (before unlinking `node_modules` in
-   step 2) and records confirmed Git deregistration even if Git exited with an
-   error. Cleanup reports that a residual needs a separate recovery.
+2. Git is asked again. If the worktree is locked by now, or its branch or commit changed, it is kept and
+   nothing in it is touched. Then every link in it, such as `node_modules`, is removed **as a link**, never
+   followed, so what it points to is untouched (KI-031, Windows junctions).
+3. `git worktree remove <path>`, on Windows with `core.longpaths` on for this one command, so paths over
+   260 characters are removed too. For eligible Windows paths, cleanup saves file identities
+   and repository ownership before step 2 and records confirmed Git deregistration even if Git exited with an
+   error. When files stay behind (a program has one open, or you have no rights to it), the worktree's last
+   line says how many, names the first one and gives the next command: the recovery below, or a command to
+   delete the folder by hand where the recovery cannot work. The run goes on with the next worktree.
 4. `git branch -d <branch>` (the safe delete: it refuses a branch git does not
    see as merged, and says so). This runs only after complete regular removal.
 
@@ -588,7 +601,7 @@ writes `content/ops-runs/worktree-health/YYYY-MM/YYYY-MM-DD-worktree-health.md`:
   line;
 - **Information only**: the kept worktrees with nothing to do yet: an open PR
   with activity in the last 7 days (or no `updatedAt`), and the ones that are
-  only younger than the minimum age. This is the attention report's open-PR
+  only locked in Git, not made by dodd wt, or younger than the minimum age. This is the attention report's open-PR
   rule: `wt cleanup` marks a stale PR with `, stale Nd` through `prStaleDays()`,
   and the report groups by that mark. A worktree with an active PR and a more
   serious reason (uncommitted, unpushed) stays under that reason;
@@ -720,6 +733,10 @@ worktree fail.
 | `DODD_WT_HARNESS` | Harness name recorded when no session id is found. |
 
 ## Tests
+
+`src/cleanup.selftest.ts` covers what cleanup keeps (a lock, also one set after the check; no creation
+record of its own; unreadable records; a submodule), that the dry run and the real run list the same, paths
+far over 260 characters, and a removal that a file in use stops: it runs the command the message gives.
 
 `src/residual.selftest.ts` drives the CLI against a real Git worktree with
 Windows file sharing locks. It checks deregistration with files left behind,
