@@ -316,9 +316,27 @@ else if (a[0] === "pr" && a[1] === "create" && val("--title") !== "refuse") {
     assert(refused.includes("git worktree add failed:") && refused.includes(last), refused);
     assert.equal((await cli("create", "app", "locked")).code, 0);
     sh(base("app"), "worktree", "lock", "--reason", `used by https://fixture:${PASS}@example.com/job`, folder("app", "locked"));
-    const { removable } = cleanup({ yes: true, minAgeDays: 0 });
-    const notes = clean(removable.find((r) => r.entry.branch === "feat/locked")!.notes.join("\n"));
-    assert(notes.includes("git worktree remove failed: ") && notes.includes(`used by https://${MASK}@example.com/job`), notes);
+    // A locked worktree is kept, and its lock reason is masked: as text, as JSON and over MCP.
+    const reason = `locked in Git: used by https://${MASK}@example.com/job`;
+    const request = JSON.stringify({ protocol: "dodd.tool-call/1", tool: "wt_cleanup", arguments: {}, grant: { projects: ["AA"] } });
+    const mcp = spawnSync(process.execPath, [fileURLToPath(new URL("../dist/mcp.mjs", import.meta.url))], { input: request, encoding: "utf8", windowsHide: true });
+    for (const shown of [(await cli("cleanup")).text, (await cli("cleanup", "--json")).out, mcp.stdout]) assert(clean(shown).includes(reason), shown);
+    // Git refuses a removal that cleanup started: it is locked after the last check, when its first link goes.
+    assert.equal((await cli("create", "app", "late")).code, 0);
+    put(path.join(base("app"), ".git", "info", "exclude"), "cache\n");
+    fs.symlinkSync(base("plain"), path.join(folder("app", "late"), "cache"), "junction");
+    const unlink = fs.unlinkSync;
+    fs.unlinkSync = (file) => {
+      if (String(file).endsWith("cache")) sh(base("app"), "worktree", "lock", "--reason", `taken by https://fixture:${PASS}@example.com/late`, folder("app", "late"));
+      unlink(file);
+    };
+    try {
+      const { removable } = cleanup({ yes: true, minAgeDays: 0 });
+      const notes = clean(removable.find((r) => r.entry.branch === "feat/late")!.notes.join("\n"));
+      assert(notes.includes("git worktree remove failed: ") && notes.includes(`taken by https://${MASK}@example.com/late`), notes);
+    } finally {
+      fs.unlinkSync = unlink;
+    }
   });
 
   await test("a profile error that quotes the file is masked", () => {
