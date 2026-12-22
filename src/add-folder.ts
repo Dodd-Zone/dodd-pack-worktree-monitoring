@@ -16,15 +16,23 @@ export interface AddFolderHint {
   note: string;
 }
 
-/** Quote a path for a command line when it has spaces or quotes. */
-function q(p: string): string {
-  return /[\s"']/.test(p) ? `"${p.replace(/"/g, '\\"')}"` : p;
+/** A path as one argument of a command line. A path that needs no quotes stays as it is. */
+function q(p: string, platform: NodeJS.Platform): string {
+  if (platform !== "win32") return /[\s"'\\$`!*?[\]{}()<>|&;]/.test(p) ? `'${p.replace(/'/g, "'\\''")}'` : p;
+  if (!/[\s"'&|<>^(){};,]/.test(p)) return p;
+  // The Windows argument rule: backslashes count double before a quote, the closing one included.
+  const body = p.replace(/\\+"?|"/g, (m, at: number) => {
+    const slashes = m.replace('"', "");
+    if (m.endsWith('"')) return `${slashes}${slashes}\\"`;
+    return at + m.length === p.length ? slashes + slashes : slashes;
+  });
+  return `"${body}"`;
 }
 
 export const ADD_FOLDER_ENV = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
 
-export function addFolderHint(folder: string): AddFolderHint {
-  const p = q(folder);
+export function addFolderHint(folder: string, platform: NodeJS.Platform = process.platform): AddFolderHint {
+  const p = q(folder, platform);
   return {
     path: folder,
     desktop: `"+" > "Add folder" and pick ${folder}, or the session's directory-request tool with that path (the user approves it).`,

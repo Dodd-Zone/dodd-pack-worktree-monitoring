@@ -14,6 +14,7 @@ import { redactLocal } from "./core.ts";
 import { parseGhAccounts } from "./core.ts";
 import { readMachineRegistry } from "./core.ts";
 import { gh, ghDisabled, ghTokenFor, git, gitOut, runShell, tail } from "./exec.ts";
+import { maskSecrets, safeRemote } from "./mask.ts";
 import { findRepo, loadProfiles, normPath, ownerRepo, ProfileError, samePath, type Profiles, type RepoProfile } from "./profiles.ts";
 import { projectScope, scopeProfiles } from "./scope.ts";
 import { appendLedger, appendRecord, callerSession, readRecords, type LedgerLine, type WorktreeRecord } from "./records.ts";
@@ -84,7 +85,7 @@ function checkCanonicalRemote(repo: RepoProfile, dir: string, env: NodeJS.Proces
     return slug?.replace(/\.git$/i, "").toLowerCase() === repo.remote.toLowerCase();
   };
   if (!remote || remote.split(/\r?\n/).some((url) => !matches(url))) {
-    throw new WtError(`The bound clone's ${repo.remoteName} does not match repository ${repo.remote}.`);
+    throw new WtError(`The bound clone's ${repo.remoteName} does not match repository ${safeRemote(repo.remote)}.`);
   }
 }
 
@@ -189,7 +190,7 @@ export function validateProfiles(opts: WtOptions = {}): { home: string; wtRoot: 
       if (r.canonical) {
         try { checkCanonicalBase(r, c.env); } catch (error) { problems.push((error as Error).message); }
       } else if (!url) problems.push(`the base has no remote "${r.remoteName}"`);
-      else if (want && have && want.toLowerCase() !== have.toLowerCase()) problems.push(`remote ${r.remote} does not match the base's ${r.remoteName} (${have})`);
+      else if (want && have && want.toLowerCase() !== have.toLowerCase()) problems.push(`remote ${safeRemote(r.remote)} does not match the base's ${r.remoteName} (${have})`);
       for (const cp of r.copy) {
         const src = path.isAbsolute(cp.from) ? cp.from : path.join(r.base, cp.from);
         notes.push(`copy ${cp.from} -> ${cp.to}: ${fs.existsSync(src) ? "present" : "missing (will be skipped)"}`);
@@ -197,7 +198,7 @@ export function validateProfiles(opts: WtOptions = {}): { home: string; wtRoot: 
       if (r.setup === "link-node-modules") notes.push(`node_modules in base: ${fs.existsSync(path.join(r.base, "node_modules")) ? "present" : "missing"}`);
     }
     for (const p of r.protected) if (!fs.existsSync(p)) notes.push(`protected path not found: ${p}`);
-    if (!ownerRepo(r.remote)) notes.push(`remote "${r.remote}" is not owner/name or a GitHub URL: gh calls will be skipped`);
+    if (!ownerRepo(r.remote)) notes.push(`remote "${safeRemote(r.remote)}" is not owner/name or a GitHub URL: gh calls will be skipped`);
     return { repo: r.name, project: r.project, base: r.base, ok: problems.length === 0, problems, notes };
   });
   return { home: c.home, wtRoot: c.profiles.defaults.wtRoot, repos, warnings: c.profiles.warnings };
@@ -798,10 +799,10 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     const user = gh(["api", "user", "--hostname", "github.com", "--jq", ".login"], ghEnv, abs);
     const login = user?.code === 0 ? user.stdout.trim() : "";
     if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login) || (preferred && preferred.toLowerCase() !== login.toLowerCase())) {
-      throw new WtError(`Could not verify the signed-in GitHub account for ${repo.remote}.`);
+      throw new WtError(`Could not verify the signed-in GitHub account for ${safeRemote(repo.remote)}.`);
     }
     // The PR and API calls use this account; the push uses Git's own credentials.
-    c.log(`GitHub CLI account @${login} (pull request and API calls), repository ${repo.remote}`);
+    c.log(`GitHub CLI account @${login} (pull request and API calls), repository ${safeRemote(repo.remote)}`);
     const transport = transportIdentity(abs, repo, c.env);
     c.log(transport.text);
     if (transport.verified && preferred && transport.verified.toLowerCase() !== preferred.toLowerCase()) {
@@ -871,7 +872,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   if (push.code !== 0) return { ...base, stage: "push", ok: false, message: `git push failed: ${tail(push.stderr, 5)}` };
 
   const slug = ownerRepo(repo.remote);
-  if (!slug) return { ...base, stage: "pr", ok: false, message: `Pushed, but remote "${repo.remote}" is not a GitHub owner/name; open the PR by hand.` };
+  if (!slug) return { ...base, stage: "pr", ok: false, message: `Pushed, but remote "${safeRemote(repo.remote)}" is not a GitHub owner/name; open the PR by hand.` };
   const existing = new PrLookup(ghEnv).get(repo, branch);
   const rec = readRecords(c.home).get(normPath(abs));
   if (existing && existing.state === "OPEN") {
@@ -893,30 +894,31 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
 
   const head = gitOut(abs, ["log", "-1", "--format=%s"], c.env) ?? branch;
   const intro = args.bodyFile ? fs.readFileSync(args.bodyFile, "utf8").trim() + "\n\n" : "";
-  // The body quotes local command output (verify): this machine's paths become
-  // placeholders before it leaves (core-lib redact-local). The worktree is named by
-  // its folder, never its absolute path.
+  // The body quotes local command output (verify): URL user info and tokens are masked
+  // (mask.ts), then this machine's paths become placeholders (core-lib redact-local). The
+  // worktree is named by its folder, never its absolute path.
   const body = redactLocal(
-    intro +
+    maskSecrets(intro +
       (rec?.task ? `Task: ${rec.task}\n\n` : "") +
       (review ? reviewMarkdown(review, reviewer) + "\n" : "") +
       `## Verification (verify.quick, after rebase onto ${repo.baseRef})\n\n` +
       evidenceMarkdown(verify) +
       landEvidenceMarkdown(evidence) +
-      `\nOpened by \`dodd wt land\` from the worktree \`${path.basename(abs)}\`.\n`,
+      `\nOpened by \`dodd wt land\` from the worktree \`${path.basename(abs)}\`.\n`),
     { roots: [[abs, "<worktree>"], [c.home, "<workspace>"]] },
   );
   const bodyFile = path.join(stateDirOf(c.home), "wt", "pr-bodies", `${repo.name}--${branch.replace(/[\\/]/g, "-")}.md`);
   fs.mkdirSync(path.dirname(bodyFile), { recursive: true });
   writeFileAtomic(bodyFile, body);
 
-  const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", args.title ?? head, "--body-file", bodyFile, "--assignee", assignee];
+  const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", maskSecrets(args.title ?? head), "--body-file", bodyFile, "--assignee", assignee];
   const draft = Boolean(args.draft) || t4;
   if (draft) prArgs.push("--draft");
   const r = gh(prArgs, ghEnv, abs);
   if (r === null) return { ...base, stage: "pr", ok: false, bodyFile, message: `Pushed, but gh is unavailable; open the PR by hand with --body-file ${bodyFile}${t4 ? " --draft (T4)" : ""}` };
   if (r.code !== 0) return { ...base, stage: "pr", ok: false, bodyFile, message: `gh pr create failed: ${tail(r.stderr || r.stdout, 5)}` };
-  const url = (r.stdout.match(/https?:\/\/\S+/g) ?? []).pop() ?? r.stdout.trim();
+  const shown = maskSecrets(r.stdout);
+  const url = (shown.match(/https?:\/\/\S+/g) ?? []).pop() ?? shown.trim();
   appendRecord(c.home, { event: "land", at: c.now().toISOString(), repo: repo.name, path: abs, pr: url });
   if (t4) {
     const decision = askForReview(c, repo.name, branch, url, review!, rec);

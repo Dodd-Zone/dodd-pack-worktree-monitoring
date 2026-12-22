@@ -1,6 +1,7 @@
 // Process helpers for wt: git always runs as `git -C <dir>`, never through a cd.
 import { spawnSync } from "node:child_process";
 import { ghEnvFor } from "./core.ts";
+import { maskSecrets } from "./mask.ts";
 
 export interface RunResult {
   code: number;
@@ -47,9 +48,9 @@ export function runShell(command: string, cwd: string, env?: NodeJS.ProcessEnv):
   return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
+/** The last lines of a command's output, masked before the cut so no part of a masked value stays. */
 export function tail(text: string, lines = 40): string {
-  const all = text.replace(/\s+$/, "").split(/\r?\n/);
-  return all.slice(-lines).join("\n");
+  return maskSecrets(text).trimEnd().split(/\r?\n/).slice(-lines).join("\n");
 }
 
 const userTokens = new Map<string, string>();
@@ -75,7 +76,7 @@ export function ghTokenFor(user: string, env: NodeJS.ProcessEnv = process.env): 
   const r = setting && /\.(m?js|cjs)$/.test(setting) ? run(process.execPath, [setting, ...args], { env: base }) : run(setting || "gh", args, { env: base });
   const token = r.code === 0 ? r.stdout.trim() : "";
   if (!token) {
-    const why = r.code === 127 ? "gh is not installed" : (r.stderr || "no token").trim().split(/\r?\n/)[0];
+    const why = r.code === 127 ? "gh is not installed" : maskSecrets(r.stderr || "no token").trim().split(/\r?\n/)[0];
     throw new Error(`gh has no token for account "${user}" (${why}). Sign it in with: gh auth login (then check gh auth status), or change ghUser in the profile.`);
   }
   userTokens.set(user, token);

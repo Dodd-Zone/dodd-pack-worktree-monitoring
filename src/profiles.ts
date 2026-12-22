@@ -9,6 +9,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { readMachineRegistry, readProjectDocuments } from "./core.ts";
+import { safeRemote } from "./mask.ts";
 
 export const PROFILES_DIR = "profiles";
 export const DEFAULTS_FILE = "_defaults.yaml";
@@ -358,10 +359,20 @@ export function findRepo(profiles: Profiles, name: string): RepoProfile {
   return r;
 }
 
-/** "owner/name" from a profile's remote (owner/name, https URL or ssh URL), or null. */
+/** Longer than any real remote. */
+const MAX_REMOTE_CHARS = 2048;
+
+/** "owner/name" from a profile's remote (owner/name, https URL or ssh URL), or null. Never holds the URL's user info. */
 export function ownerRepo(remote: string): string | null {
-  const s = remote.trim().replace(/\.git$/, "");
+  if (remote.length > MAX_REMOTE_CHARS) return null;
+  const s = safeRemote(remote.trim()).replace(/\.git$/, "");
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return s;
-  const m = /github\.com[/:]([^/]+)\/([^/]+)$/.exec(s) ?? /^[^@]+@[^:]+:([^/]+)\/([^/]+)$/.exec(s);
+  const [name, owner, host] = s.split("/").reverse();
+  if (name && owner) {
+    if (host?.endsWith("github.com")) return `${owner}/${name}`;
+    const at = owner.indexOf("github.com:");
+    if (at >= 0 && owner.length > at + 11) return `${owner.slice(at + 11)}/${name}`;
+  }
+  const m = /^[^@]+@[^:]+:([^/]+)\/([^/]+)$/.exec(s);
   return m ? `${m[1]}/${m[2]}` : null;
 }
