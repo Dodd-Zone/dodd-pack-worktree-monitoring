@@ -141,7 +141,7 @@ function detailOf(r, scanAt, now = Date.now()) {
   if (r.created) facts.push({ label: "Created", cells: [{ text: r.created, kind: "age" }] });
   const blocks = [{
     heading: "Cleanup",
-    text: !r.managed ? "Not made by dodd wt: no action is offered here, and cleanup does not offer to remove it." : r.cleanup.eligible ? "The cleanup policy would remove this worktree. Nothing is deleted from this page." : `The cleanup policy keeps it:
+    text: r.cleanup.eligible ? "The cleanup policy would remove this worktree. Nothing is deleted from this page." : `The cleanup policy keeps it:
 ${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`
   }];
   if (r.tier && r.tierReasons.length) blocks.push({ heading: `Why ${r.tier}`, text: r.tierReasons.slice(0, 6).map((x) => `- ${x}`).join("\n") });

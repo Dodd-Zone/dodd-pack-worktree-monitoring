@@ -7396,7 +7396,7 @@ import { createHash as createHash2 } from "node:crypto";
 import path12 from "node:path";
 
 // src/contract.ts
-import path10 from "node:path";
+import path11 from "node:path";
 
 // src/core.ts
 import fs from "node:fs";
@@ -27678,12 +27678,12 @@ function ownerRepo(remote) {
 
 // src/review.ts
 import fs9 from "node:fs";
-import path9 from "node:path";
+import path10 from "node:path";
 
 // src/verify.ts
 import crypto from "node:crypto";
 import fs8 from "node:fs";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/glob.ts
 function globToRegExp(glob) {
@@ -27714,7 +27714,7 @@ function matchesAny(file2, globs) {
 
 // src/wt.ts
 import fs7 from "node:fs";
-import path7 from "node:path";
+import path8 from "node:path";
 
 // src/links.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
@@ -27772,6 +27772,8 @@ function findLinks(root, opts = {}) {
 function removeLinks(root, opts = {}) {
   const scan = findLinks(root, opts);
   if (scan.error) return { ok: false, removed: [], problems: [scan.error] };
+  const stopped = opts.before?.();
+  if (stopped) return { ok: false, removed: [], problems: [], stopped };
   const problems = [];
   const removed = [];
   for (const rel of scan.links) {
@@ -27825,12 +27827,15 @@ function appendLedger(home, line) {
   appendLine(ledgerFile(home), line);
 }
 function readRecords(home) {
+  return loadRecords(home) ?? /* @__PURE__ */ new Map();
+}
+function loadRecords(home) {
   const out = /* @__PURE__ */ new Map();
   let text = "";
   try {
     text = fs4.readFileSync(recordsFile(home), "utf8");
-  } catch {
-    return out;
+  } catch (error62) {
+    return error62.code === "ENOENT" ? out : null;
   }
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -27842,7 +27847,8 @@ function readRecords(home) {
         out.set(key, rec);
         continue;
       }
-      const prev = out.get(key);
+      const last = out.get(key);
+      const prev = last && last.event !== "remove" && last.repo === rec.repo ? last : void 0;
       const merged = { ...prev ?? rec, event: rec.event, at: rec.at };
       for (const [k, v] of Object.entries(rec)) if (v !== void 0 && v !== null) merged[k] = v;
       out.set(key, merged);
@@ -27850,6 +27856,17 @@ function readRecords(home) {
     }
   }
   return out;
+}
+function notMadeHere(records, repo, dir) {
+  if (!records) return "the creation records cannot be read";
+  const rec = records.get(normPath(dir));
+  if (!rec || rec.event === "remove") return "no creation record";
+  if (String(rec.repo).toLowerCase() !== repo.toLowerCase()) return "its creation record is for another repository";
+  const created = Date.parse(rec.created ?? "");
+  if (Number.isNaN(created)) return "no creation record";
+  const folder = fs4.statSync(dir, { throwIfNoEntry: false });
+  if (folder && folder.birthtimeMs !== folder.ctimeMs && folder.birthtimeMs - created > 6e4) return "the folder is newer than its creation record";
+  return null;
 }
 function callerSession(env) {
   if (env.CLAUDE_CODE_SESSION_ID) return { session: env.CLAUDE_CODE_SESSION_ID, harness: "claude" };
@@ -27922,8 +27939,61 @@ function notePresence(u) {
 
 // src/residual.ts
 import { createHash, randomUUID } from "node:crypto";
+import { spawn, spawnSync as spawnSync3 } from "node:child_process";
 import fs6 from "node:fs";
+import path7 from "node:path";
+
+// src/provider.ts
 import path6 from "node:path";
+var PAGE_HREF = "/packs/worktree-monitoring/worktrees";
+var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
+var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
+var MAX_SCAN_BYTES = 5 * 1024 * 1024;
+function quotePath(p) {
+  const slashed = p.replace(/\\/g, "/");
+  if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
+  return slashed.includes("'") ? `"${slashed}"` : `'${slashed}'`;
+}
+var label = (r) => r.branch ?? path6.basename(r.path);
+var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
+function needsOf(r, staleNote = "") {
+  const out = [];
+  {
+    const name = `${r.repo} ${label(r)}`;
+    const open2 = r.pr?.state === "OPEN";
+    if (open2 && r.tier === "T4" && r.reviewDecision !== "APPROVED" && !r.reviewAsked) {
+      out.push({
+        key: keyOf(`t4:${r.repo}:${label(r)}`),
+        severity: "attention",
+        title: `${name}: T4 PR waiting for your review`,
+        reason: `PR #${r.pr.number} is T4${r.tierReasons[0] ? ` (${r.tierReasons[0]})` : ""}; ${r.reviewDecision === void 0 ? "its review decision is unknown (gh could not say)" : "it has no approving review"}.${staleNote}`,
+        href: r.pr.url,
+        external: true
+      });
+    }
+    if (open2 && r.verify && r.proofStale === true) {
+      out.push({
+        key: keyOf(`stale:${r.repo}:${label(r)}`),
+        severity: "attention",
+        title: `${name}: proof stale on an open PR`,
+        reason: `It changed since its ${r.verify.level} verify. Run dodd wt verify in it before landing.${staleNote}`,
+        href: PAGE_HREF
+      });
+    }
+    if (r.missing) {
+      out.push({
+        key: keyOf(`missing:${r.repo}:${label(r)}`),
+        severity: "attention",
+        title: `${name}: missing on disk`,
+        reason: `Git still registers it, but the folder is gone. Run dodd wt cleanup to see what to do.${staleNote}`,
+        href: PAGE_HREF
+      });
+    }
+  }
+  return out;
+}
+
+// src/residual.ts
 var MAX_ENTRIES = 25e3;
 var MAX_DEPTH = 64;
 var entrySchema = external_exports.object({ name: external_exports.string(), directory: external_exports.boolean(), identity: external_exports.string() });
@@ -27941,7 +28011,7 @@ var evidenceSchema = external_exports.object({
 });
 function evidenceFile(c, target) {
   const key = createHash("sha256").update(normPath(target)).digest("hex");
-  return path6.join(stateDirOf(c.home), "wt", "residual", key + ".json");
+  return path7.join(stateDirOf(c.home), "wt", "residual", key + ".json");
 }
 function stat(file2) {
   try {
@@ -27963,7 +28033,7 @@ function canonicalDirectory(dir) {
   return real;
 }
 function scope2(c, target) {
-  const root = path6.resolve(c.profiles.defaults.wtRoot);
+  const root = path7.resolve(c.profiles.defaults.wtRoot);
   if (!under(target, root)) throw new Error("path is outside the configured worktree root");
   for (const repo of c.profiles.repos) {
     for (const configured2 of [repo.base, ...repo.protected]) {
@@ -27977,13 +28047,13 @@ function scope2(c, target) {
 }
 function gitDirectory(c, cwd, flag) {
   const dir = gitOut(cwd, ["rev-parse", "--path-format=absolute", flag], c.env);
-  if (!dir || !path6.isAbsolute(dir)) throw new Error("cannot verify repository identity");
+  if (!dir || !path7.isAbsolute(dir)) throw new Error("cannot verify repository identity");
   return fs6.realpathSync.native(dir);
 }
 function registrations(c, repo) {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
   const paths = listed.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice(9));
-  if (listed.code !== 0 || !paths.length || paths.some((dir) => !path6.isAbsolute(dir))) {
+  if (listed.code !== 0 || !paths.length || paths.some((dir) => !path7.isAbsolute(dir))) {
     throw new Error("cannot verify Git worktree registrations");
   }
   return paths;
@@ -28003,12 +28073,12 @@ function inventory(target, beforeGit = false) {
   function visit2(file2, depth) {
     if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error("directory exceeds recovery inventory limits");
     const info = stat(file2);
-    if (beforeGit && depth === 1 && path6.basename(file2) === "node_modules" && info?.isSymbolicLink()) return;
+    if (beforeGit && depth === 1 && path7.basename(file2) === "node_modules" && info?.isSymbolicLink()) return;
     if (!info || !info.isDirectory() && !info.isFile() || !samePath(fs6.realpathSync.native(file2), file2)) {
       throw new Error("directory contains a link, redirection, or unsupported entry");
     }
     if (info.isFile() && info.nlink !== 1n) throw new Error("directory contains a hard-linked file");
-    const name = path6.relative(target, file2);
+    const name = path7.relative(target, file2);
     const key = normPath(file2);
     if (seen.has(key)) throw new Error("ambiguous filenames in recovery inventory");
     seen.add(key);
@@ -28017,7 +28087,7 @@ function inventory(target, beforeGit = false) {
       const dir = fs6.opendirSync(file2);
       try {
         for (let child = dir.readSync(); child; child = dir.readSync()) {
-          visit2(path6.join(file2, child.name), depth + 1);
+          visit2(path7.join(file2, child.name), depth + 1);
         }
       } finally {
         dir.closeSync();
@@ -28032,7 +28102,7 @@ function prepareResidual(c, repo, e) {
   const target = canonicalDirectory(e.path);
   const common = gitDirectory(c, repo.base, "--git-common-dir");
   const admin = gitDirectory(c, target, "--git-dir");
-  if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) || !samePath(path6.dirname(admin), path6.join(common, "worktrees")) || !isRegistered(c, repo, target) || !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) || !samePath(path6.resolve(admin, fs6.readFileSync(path6.join(admin, "gitdir"), "utf8").trim()), path6.join(target, ".git"))) {
+  if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) || !samePath(path7.dirname(admin), path7.join(common, "worktrees")) || !isRegistered(c, repo, target) || !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) || !samePath(path7.resolve(admin, fs6.readFileSync(path7.join(admin, "gitdir"), "utf8").trim()), path7.join(target, ".git"))) {
     throw new Error("Git does not confirm that this directory belongs to the profiled repository");
   }
   const evidence = {
@@ -28064,6 +28134,38 @@ function recordRemovalOutcome(c, repo, evidence) {
   }
   return true;
 }
+function supportedVolume(target) {
+  const drive = path7.parse(target).root;
+  const { SystemRoot } = process.env;
+  if (!SystemRoot || !/^[a-z]:\\$/i.test(drive) || fs6.statSync(target).dev !== fs6.statSync(drive).dev) return false;
+  const host = path7.join(SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const r = spawnSync3(host, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `[IO.DriveInfo]::new('${drive[0]}').DriveFormat`], { encoding: "utf8", windowsHide: true });
+  return r.stdout?.trim() === "NTFS";
+}
+function leftoverNote(c, target, noRecovery) {
+  let files = 0;
+  let first = "";
+  const walk = (dir) => {
+    let entries = [];
+    try {
+      entries = fs6.readdirSync(dir, { withFileTypes: true });
+    } catch {
+    }
+    for (const entry of entries) {
+      const file2 = path7.join(dir, entry.name);
+      if (entry.isDirectory()) walk(file2);
+      else if (!files++) first = path7.relative(target, file2).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ");
+    }
+  };
+  walk(target);
+  const stayed = files ? `${files} file${files === 1 ? "" : "s"} stayed in ${target}, the first is ${first}` : `empty folders stayed in ${target}`;
+  const windows = process.platform === "win32";
+  const home = c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
+  const why = windows ? noRecovery || (supportedVolume(target) ? "" : "it needs an NTFS volume with a drive letter") : "it is for Windows";
+  const rd = `cmd /c 'rd /s /q "\\\\?\\${target.replace(/'/g, "''")}"'`;
+  const next = !why ? `then run: dodd wt cleanup --recover ${quotePath(target)} --yes${home}` : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${quotePath(target)}`}`;
+  return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it, ${next}`;
+}
 function readEvidence(c, target) {
   const file2 = evidenceFile(c, target);
   const info = stat(file2);
@@ -28083,7 +28185,7 @@ function resolveHome(opts = {}) {
   const env = opts.env ?? process.env;
   const home = (opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME)?.trim();
   if (!home) throw new WtError("DODD_HOME is not set: wt needs the workspace (where profiles/ and .dodd/ live). Set DODD_HOME or pass --home.");
-  const abs = path7.resolve(home);
+  const abs = path8.resolve(home);
   if (!fs7.existsSync(abs)) throw new WtError(`Workspace not found: ${abs}`);
   return abs;
 }
@@ -28098,6 +28200,7 @@ function context(opts) {
     now: opts.now ?? (() => /* @__PURE__ */ new Date())
   };
 }
+var LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 var SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 var TASK_RE = /^T-\d{4,}$/;
 function isGitRepo(dir, env) {
@@ -28124,7 +28227,7 @@ function checkCanonicalBase(repo, env) {
 }
 function checkCanonicalBindings(repo, home, taskId) {
   if (!repo.canonical) return;
-  const content = path7.join(home, "content");
+  const content = path8.join(home, "content");
   const settings = loadTaskSettings(content);
   if (settings.error) throw new WtError("Task project settings are invalid; fix them before creating a worktree.");
   if (taskId) {
@@ -28168,7 +28271,7 @@ function isIgnored(worktree, rel, env) {
   return git(worktree, ["check-ignore", "-q", "--no-index", rel.replace(/\\/g, "/")], env).code === 0;
 }
 function wtPathFor(profiles, repo, slug) {
-  return path7.join(profiles.defaults.wtRoot, repo.name, slug);
+  return path8.join(profiles.defaults.wtRoot, repo.name, slug);
 }
 function create(args, opts = {}) {
   const c = context(opts);
@@ -28193,15 +28296,29 @@ function create(args, opts = {}) {
   const from = args.from ?? repo.baseRef;
   if (gitOut(repo.base, ["rev-parse", "--verify", "--quiet", `${from}^{commit}`], c.env) === null)
     throw new WtError(`${from} does not resolve in ${repo.base}.`);
-  fs7.mkdirSync(path7.dirname(wtPath), { recursive: true });
+  fs7.mkdirSync(path8.dirname(wtPath), { recursive: true });
   c.log(`git -C ${repo.base} worktree add --no-track -b ${branch} ${wtPath} ${from}`);
   const add = git(repo.base, ["worktree", "add", "--no-track", "-b", branch, wtPath, from], c.env);
   if (add.code !== 0) throw new WtError(`git worktree add failed:
 ${tail(add.stderr || add.stdout, 10)}`);
+  const who = callerSession(c.env);
+  const at = c.now().toISOString();
+  const record2 = {
+    event: "create",
+    at,
+    repo: repo.name,
+    path: wtPath,
+    branch,
+    task: args.task ?? null,
+    session: who.session,
+    harness: who.harness,
+    created: at
+  };
+  appendRecord(c.home, record2);
   const copied = [];
   for (const cp of repo.copy) {
-    const src = path7.isAbsolute(cp.from) ? cp.from : path7.join(repo.base, cp.from);
-    const dst = path7.join(wtPath, cp.to);
+    const src = path8.isAbsolute(cp.from) ? cp.from : path8.join(repo.base, cp.from);
+    const dst = path8.join(wtPath, cp.to);
     if (!fs7.existsSync(src)) {
       copied.push({ from: cp.from, to: cp.to, status: "missing" });
       warnings.push(`copy skipped: ${cp.from} not found`);
@@ -28217,14 +28334,14 @@ ${tail(add.stderr || add.stdout, 10)}`);
       warnings.push(`copy refused: ${cp.to} is not gitignored in ${repo.name}, so it could be committed`);
       continue;
     }
-    fs7.mkdirSync(path7.dirname(dst), { recursive: true });
+    fs7.mkdirSync(path8.dirname(dst), { recursive: true });
     fs7.copyFileSync(src, dst);
     copied.push({ from: cp.from, to: cp.to, status: "copied" });
   }
   let setup = { kind: repo.setup, status: "skipped" };
   if (repo.setup === "link-node-modules") {
-    const target = path7.join(repo.base, "node_modules");
-    const link = path7.join(wtPath, "node_modules");
+    const target = path8.join(repo.base, "node_modules");
+    const link = path8.join(wtPath, "node_modules");
     if (!fs7.existsSync(target)) {
       setup = { kind: repo.setup, status: "skipped", detail: `no node_modules in ${repo.base}` };
       warnings.push(`setup skipped: no node_modules in the base; install there first`);
@@ -28238,7 +28355,7 @@ ${tail(add.stderr || add.stdout, 10)}`);
       if (shown) {
         const exclude = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], c.env);
         if (exclude) {
-          fs7.mkdirSync(path7.dirname(exclude), { recursive: true });
+          fs7.mkdirSync(path8.dirname(exclude), { recursive: true });
           const prev = fs7.existsSync(exclude) ? fs7.readFileSync(exclude, "utf8") : "";
           fs7.appendFileSync(exclude, `${prev && !prev.endsWith("\n") ? "\n" : ""}/node_modules
 `, "utf8");
@@ -28261,20 +28378,6 @@ ${tail(add.stderr || add.stdout, 10)}`);
 ${tail(r.stdout + r.stderr, 15)}` };
     if (r.code !== 0) warnings.push(`setup command failed (exit ${r.code}); the worktree is there, fix and rerun it by hand`);
   }
-  const who = callerSession(c.env);
-  const at = c.now().toISOString();
-  const record2 = {
-    event: "create",
-    at,
-    repo: repo.name,
-    path: wtPath,
-    branch,
-    task: args.task ?? null,
-    session: who.session,
-    harness: who.harness,
-    created: at
-  };
-  appendRecord(c.home, record2);
   notePresence({ home: c.home, env: c.env, worktree: wtPath, branch, at });
   return { repo: repo.name, path: wtPath, branch, from, copied, setup, warnings, record: record2, addFolder: addFolderHint(wtPath) };
 }
@@ -28286,6 +28389,11 @@ function prStaleDays(pr, now = /* @__PURE__ */ new Date()) {
   const days = (now.getTime() - t) / 864e5;
   return days >= STALE_PR_DAYS ? Math.floor(days) : null;
 }
+function lockReason(raw) {
+  const quoted = /^"(.*)"$/.exec(raw);
+  const text = !quoted ? raw : quoted[1].replace(/((?:\\[0-7]{3})+)|\\(.)/g, (_, octal, char) => octal ? Buffer.from(octal.slice(1).split("\\").map((o) => parseInt(o, 8))).toString("utf8") : /[abfnrtv]/.test(char) ? " " : char);
+  return maskText(text).replace(/[\s\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200);
+}
 function worktreeList(base, env) {
   const out = gitOut(base, ["worktree", "list", "--porcelain"], env);
   if (out === null) return [];
@@ -28294,14 +28402,19 @@ function worktreeList(base, env) {
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith("worktree ")) {
       if (cur) entries.push(cur);
-      cur = { path: path7.resolve(line.slice(9)), head: null, branch: null, bare: false, prunable: false };
+      cur = { path: path8.resolve(line.slice(9)), head: null, branch: null, bare: false, prunable: false, locked: null };
     } else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5);
     else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
     else if (cur && line === "bare") cur.bare = true;
     else if (cur && line.startsWith("prunable")) cur.prunable = true;
+    else if (cur && /^locked(?: |$)/.test(line)) cur.locked = lockReason(line.slice(7));
   }
   if (cur) entries.push(cur);
   return entries;
+}
+function askGit(base, dir, env) {
+  const all = worktreeList(base, env);
+  return all.length ? all.find((p) => samePath(p.path, dir)) ?? null : void 0;
 }
 function isUnder(child, parent) {
   const c = normPath(child);
@@ -28349,7 +28462,8 @@ var PrLookup = class {
 };
 function describe3(c, repo, p, wtPath, kind, records, prs) {
   const exists = fs7.existsSync(wtPath);
-  const rec = records.get(normPath(wtPath));
+  const last = records?.get(normPath(wtPath));
+  const rec = last?.event === "remove" ? void 0 : last;
   const entry = {
     repo: repo.name,
     project: repo.project,
@@ -28370,7 +28484,9 @@ function describe3(c, repo, p, wtPath, kind, records, prs) {
     harness: rec?.harness ?? null,
     created: rec?.created ?? null,
     ageDays: null,
-    isProtected: repo.protected.some((x) => samePath(x, wtPath))
+    isProtected: repo.protected.some((x) => samePath(x, wtPath)),
+    locked: p?.locked ?? null,
+    notMadeHere: notMadeHere(records, repo.name, wtPath)
   };
   const createdMs = rec?.created ? Date.parse(rec.created) : exists ? fs7.statSync(wtPath).birthtimeMs || fs7.statSync(wtPath).mtimeMs : NaN;
   if (!Number.isNaN(createdMs)) {
@@ -28378,7 +28494,7 @@ function describe3(c, repo, p, wtPath, kind, records, prs) {
     if (!entry.created) entry.created = new Date(createdMs).toISOString();
   }
   if (!exists || kind === "unknown" || entry.prunable) return entry;
-  const status2 = gitOut(wtPath, ["status", "--porcelain"], c.env);
+  const status2 = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain"], c.env);
   entry.dirty = status2 === null ? null : status2.split(/\r?\n/).filter(Boolean).length;
   const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
   entry.unpushed = unpushed === null ? null : Number(unpushed);
@@ -28398,7 +28514,7 @@ function list(args = {}, opts = {}) {
 }
 var volumeFolders = /* @__PURE__ */ new Set(["system volume information", "$recycle.bin", "_devdrive-check"]);
 function listWith(c, args) {
-  const records = readRecords(c.home);
+  const records = loadRecords(c.home);
   const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
   const wtRoot = c.profiles.defaults.wtRoot;
   const out = [];
@@ -28416,7 +28532,7 @@ function listWith(c, args) {
     try {
       out.push(describe3(c, repo, p, dir, kind, records, prs));
     } catch (error62) {
-      denied(path7.basename(dir), error62);
+      denied(path8.basename(dir), error62);
     }
   };
   for (const repo of c.profiles.repos) {
@@ -28441,14 +28557,14 @@ function listWith(c, args) {
       }
       let children;
       try {
-        children = fs7.readdirSync(path7.join(wtRoot, repoDir.name), { withFileTypes: true });
+        children = fs7.readdirSync(path8.join(wtRoot, repoDir.name), { withFileTypes: true });
       } catch (error62) {
         denied(repoDir.name, error62);
         continue;
       }
       for (const d of children) {
         if (!d.isDirectory()) continue;
-        const p = path7.join(wtRoot, repoDir.name, d.name);
+        const p = path8.join(wtRoot, repoDir.name, d.name);
         if (known.has(normPath(p))) continue;
         const stub = repo ?? { name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" };
         add(stub, null, p, "unknown");
@@ -28460,19 +28576,19 @@ function listWith(c, args) {
 function repoForPath(c, wtPath) {
   const common = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"], c.env);
   if (common === null) throw new WtError(`Not a git worktree: ${wtPath}`);
-  const base = path7.dirname(path7.resolve(common));
+  const base = path8.dirname(path8.resolve(common));
   const repo = c.profiles.repos.find((r) => samePath(r.base, base));
   if (!repo) throw new WtError(`${wtPath} belongs to ${base}, which no profile lists as a base.`);
   return repo;
 }
 function status(wtPath, opts = {}) {
   const c = context(opts);
-  const abs = path7.resolve(wtPath);
+  const abs = path8.resolve(wtPath);
   const repo = repoForPath(c, abs);
   const p = worktreeList(repo.base, c.env).find((x) => samePath(x.path, abs)) ?? null;
   if (!p) throw new WtError(`${abs} is not registered as a worktree of ${repo.base}`);
   const kind = samePath(abs, repo.base) ? "base" : isUnder(abs, c.profiles.defaults.wtRoot) ? "wt" : "other";
-  const e = describe3(c, repo, p, abs, kind, readRecords(c.home), new PrLookup(c.env));
+  const e = describe3(c, repo, p, abs, kind, loadRecords(c.home), new PrLookup(c.env));
   const counts = gitOut(abs, ["rev-list", "--left-right", "--count", `HEAD...${repo.baseRef}`], c.env);
   const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null];
   return { ...e, aheadOfBase: ahead ?? null, behindBase: behind ?? null, baseRef: repo.baseRef, verify: repo.verify, landing: repo.landing };
@@ -28482,7 +28598,9 @@ function cleanupReasons(e, minAgeDays, now = /* @__PURE__ */ new Date()) {
   if (e.kind === "base") return ["base clone"];
   if (e.isProtected) return ["protected checkout"];
   if (e.kind === "unknown") return ["not a registered worktree of any profiled repo"];
-  if (!e.exists || e.prunable) return [`registered but its folder is missing (git worktree prune)`];
+  if (e.locked !== null) r.push(e.locked ? `locked in Git: ${e.locked}` : "locked in Git, no reason given");
+  if (!e.exists || e.prunable) return [...r, `registered but its folder is missing (git worktree prune)`];
+  if (e.notMadeHere !== null) r.push(`not made by dodd wt: ${e.notMadeHere}`);
   if (e.dirty === null || e.unpushed === null) r.push("git state unreadable");
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
@@ -28496,6 +28614,16 @@ function cleanupReasons(e, minAgeDays, now = /* @__PURE__ */ new Date()) {
   }
   if (e.ageDays !== null && e.ageDays < minAgeDays) r.push(`younger than ${minAgeDays} day${minAgeDays === 1 ? "" : "s"}`);
   return r;
+}
+function hasSubmodule(dir, env) {
+  const files = gitOut(dir, ["ls-files", "--stage"], env);
+  return files === null ? null : /^160000 /m.test(files);
+}
+function changedSince(e, base, env) {
+  const now = askGit(base, e.path, env);
+  if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
+  if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
+  return now.head === e.head && now.branch === e.branch ? null : "its branch or commit changed since the check";
 }
 function remoteBranchExists(base, remote, branch, env) {
   if (!branch) return null;
@@ -28511,6 +28639,8 @@ function cleanup(args = {}, opts = {}) {
   const result = { dryRun, minAgeDays, removable: [], attention: [] };
   for (const e of entries) {
     const reasons = cleanupReasons(e, minAgeDays, c.now());
+    const submodule = reasons.length ? false : hasSubmodule(e.path, c.env);
+    if (submodule !== false) reasons.push(submodule ? "has a submodule: Git does not remove such a worktree" : "git state unreadable");
     if (reasons.length) {
       result.attention.push({ entry: e, reasons });
       continue;
@@ -28539,6 +28669,7 @@ function cleanup(args = {}, opts = {}) {
     appendLedger(c.home, ledger);
     c.log(`ledger: ${JSON.stringify(ledger)}`);
     let evidence;
+    let noRecovery = "it is outside the worktree root";
     if (process.platform === "win32") {
       try {
         clearResidualEvidence(c, e.path);
@@ -28551,39 +28682,29 @@ function cleanup(args = {}, opts = {}) {
       try {
         evidence = prepareResidual(c, repo, e);
       } catch (error62) {
-        removal.notes.push(`residual recovery evidence unavailable: ${error62.message}`);
+        noRecovery = error62.message;
       }
     }
-    const nm = path7.join(e.path, "node_modules");
-    try {
-      if (fs7.lstatSync(nm).isSymbolicLink()) {
-        fs7.unlinkSync(nm);
-        removal.notes.push("removed the node_modules link (target untouched)");
-      }
-    } catch {
-    }
-    const gone = removeLinks(e.path, { env: c.env });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) });
     if (!gone.ok) {
-      removal.notes.push(`kept: could not remove every link without following it (${gone.problems.join("; ")})`);
+      removal.notes.push(gone.stopped ? `kept: ${gone.stopped}` : `kept: could not remove every link without following it (${gone.problems.join("; ")})`);
       continue;
     }
     if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
-    const rm = git(repo.base, ["worktree", "remove", e.path], c.env);
-    let deregistered = rm.code === 0;
-    let recoverable = false;
+    const rm = git(repo.base, [...LONG_NAMES, "worktree", "remove", e.path], c.env);
+    let deregistered = askGit(repo.base, e.path, c.env) === null;
     const residual = fs7.existsSync(e.path);
     if (evidence) {
       try {
         deregistered = recordRemovalOutcome(c, repo, evidence);
-        recoverable = deregistered && residual;
+        noRecovery = "";
       } catch (error62) {
-        removal.notes.push(`could not confirm residual recovery evidence: ${error62.message}`);
+        noRecovery = error62.message;
       }
     }
-    if (rm.code !== 0) removal.notes.push(`git worktree remove failed: ${tail(rm.stderr, 3)}`);
-    if (residual) {
-      removal.notes.push(recoverable ? "Git deregistered the worktree but files remain. Preview with wt cleanup --recover <path>." : "The directory remains. Supported recovery requires persisted identity and verified Git deregistration.");
-    }
+    const failed = rm.code === 0 ? "" : `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}. `;
+    if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
+    else if (failed) removal.notes.push(`${failed}The worktree is kept.`);
     if (!deregistered || residual) {
       continue;
     }
@@ -28613,8 +28734,8 @@ function isTestFile(rel) {
 }
 function evidencePaths(home, repo, branch, head) {
   const slug = (branch ?? `detached-${(head ?? "unknown").slice(0, 8)}`).replace(/[\\/:*?"<>|\s]+/g, "-");
-  const dir = path8.join(stateDirOf(home), "verify", repo);
-  return { md: path8.join(dir, `${slug}.md`), json: path8.join(dir, `${slug}.json`) };
+  const dir = path9.join(stateDirOf(home), "verify", repo);
+  return { md: path9.join(dir, `${slug}.md`), json: path9.join(dir, `${slug}.json`) };
 }
 function fingerprint(wt, env) {
   const h = crypto.createHash("sha256");
@@ -28624,7 +28745,7 @@ function fingerprint(wt, env) {
   h.update("\0");
   h.update(git(wt, ["-c", "core.quotepath=off", "diff", "HEAD", "--no-color", "--no-ext-diff", "--binary"], env).stdout);
   for (const rel of untracked(wt, env)) {
-    const abs = path8.join(wt, rel);
+    const abs = path9.join(wt, rel);
     h.update(`\0${rel}\0`);
     try {
       const st = fs8.statSync(abs);
@@ -28739,8 +28860,8 @@ function changedFiles(wt, mergeBase, env) {
   for (const rel of others) {
     let added = 0;
     try {
-      const st = fs9.statSync(path9.join(wt, rel));
-      if (st.isFile() && st.size < 2 * 1024 * 1024) added = fs9.readFileSync(path9.join(wt, rel), "utf8").split(/\r?\n/).filter((l, i, a) => i < a.length - 1 || l !== "").length;
+      const st = fs9.statSync(path10.join(wt, rel));
+      if (st.isFile() && st.size < 2 * 1024 * 1024) added = fs9.readFileSync(path10.join(wt, rel), "utf8").split(/\r?\n/).filter((l, i, a) => i < a.length - 1 || l !== "").length;
     } catch {
     }
     files.push({ path: rel.replace(/\\/g, "/"), status: "A", added, deleted: 0 });
@@ -28749,8 +28870,8 @@ function changedFiles(wt, mergeBase, env) {
 }
 function reviewTier(args = {}, opts = {}) {
   const c = context(opts);
-  const top = gitOut(path9.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
-  const abs = path9.resolve(top ?? args.path ?? process.cwd());
+  const top = gitOut(path10.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
+  const abs = path10.resolve(top ?? args.path ?? process.cwd());
   const repo = repoForPath(c, abs);
   const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
   const mergeBase = mergeBaseOf(abs, repo.baseRef, c.env);
@@ -28765,7 +28886,7 @@ function reviewTier(args = {}, opts = {}) {
 // src/contract.ts
 function readTasks(home) {
   try {
-    const store = openTaskStore({ contentDir: path10.join(home, "content"), stateDir: stateDirOf(home) });
+    const store = openTaskStore({ contentDir: path11.join(home, "content"), stateDir: stateDirOf(home) });
     return store.list().filter((t) => inProjectScope(t.project)).map((t) => ({ id: t.id, worktree: t.worktree, branch: t.branch, repo: t.repo }));
   } catch {
     return [];
@@ -28803,7 +28924,7 @@ function landQuestionOpen(contexts, url2) {
 }
 function scanRows(opts = {}) {
   const env = opts.env ?? process.env;
-  const home = path10.resolve((opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME ?? "").trim());
+  const home = path11.resolve((opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME ?? "").trim());
   const now = opts.now?.() ?? /* @__PURE__ */ new Date();
   const profiles = loadProfiles(home);
   const stateDir = stateDirOf(home);
@@ -28862,12 +28983,12 @@ function scanRows(opts = {}) {
     return {
       ...e,
       task: recorded,
-      managed: e.kind === "wt" && e.created !== null,
+      managed: e.kind === "wt" && e.notMadeHere === null,
       missing,
       verify: sidecar ? { level: sidecar.level, at: sidecar.at, ok: sidecar.ok } : null,
       proofStale,
-      // `wt cleanup` acts on worktrees under the root; an external one is never offered for removal here.
-      cleanup: e.kind === "wt" ? { eligible: reasons.length === 0, reasons } : { eligible: false, reasons: ["external: not made by dodd wt under the worktree root"] },
+      // `wt cleanup` acts on worktrees under the root; one outside it is never offered for removal here.
+      cleanup: { eligible: e.kind === "wt" && !reasons.length, reasons: e.kind === "wt" || reasons.length ? reasons : ["outside the worktree root: only cleanup --all removes it"] },
       tier,
       tierReasons,
       reviewDecision: open2 && repo && !opts.noPr && !prError && e.pr ? prReviewDecision(repo, e.pr.number, env2) : void 0,
@@ -28877,51 +28998,6 @@ function scanRows(opts = {}) {
     };
   });
   return { rows: rows2, skipped, ...prError ? { prError } : {} };
-}
-
-// src/provider.ts
-import path11 from "node:path";
-var PAGE_HREF = "/packs/worktree-monitoring/worktrees";
-var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
-var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
-var MAX_SCAN_BYTES = 5 * 1024 * 1024;
-var label = (r) => r.branch ?? path11.basename(r.path);
-var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
-function needsOf(r, staleNote = "") {
-  const out = [];
-  {
-    const name = `${r.repo} ${label(r)}`;
-    const open2 = r.pr?.state === "OPEN";
-    if (open2 && r.tier === "T4" && r.reviewDecision !== "APPROVED" && !r.reviewAsked) {
-      out.push({
-        key: keyOf(`t4:${r.repo}:${label(r)}`),
-        severity: "attention",
-        title: `${name}: T4 PR waiting for your review`,
-        reason: `PR #${r.pr.number} is T4${r.tierReasons[0] ? ` (${r.tierReasons[0]})` : ""}; ${r.reviewDecision === void 0 ? "its review decision is unknown (gh could not say)" : "it has no approving review"}.${staleNote}`,
-        href: r.pr.url,
-        external: true
-      });
-    }
-    if (open2 && r.verify && r.proofStale === true) {
-      out.push({
-        key: keyOf(`stale:${r.repo}:${label(r)}`),
-        severity: "attention",
-        title: `${name}: proof stale on an open PR`,
-        reason: `It changed since its ${r.verify.level} verify. Run dodd wt verify in it before landing.${staleNote}`,
-        href: PAGE_HREF
-      });
-    }
-    if (r.missing) {
-      out.push({
-        key: keyOf(`missing:${r.repo}:${label(r)}`),
-        severity: "attention",
-        title: `${name}: missing on disk`,
-        reason: `Git still registers it, but the folder is gone. Run dodd wt cleanup to see what to do.${staleNote}`,
-        href: PAGE_HREF
-      });
-    }
-  }
-  return out;
 }
 
 // src/mcp.ts
