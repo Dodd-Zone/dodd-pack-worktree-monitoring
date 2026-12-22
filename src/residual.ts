@@ -203,7 +203,7 @@ export function leftoverNote(c: Ctx, target: string, noRecovery: string): string
     for (const entry of entries) {
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(file);
-      else if (!files++) first = path.relative(target, file).replace(/\\/g, "/");
+      else if (!files++) first = path.relative(target, file).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ");
     }
   };
   walk(target);
@@ -211,9 +211,11 @@ export function leftoverNote(c: Ctx, target: string, noRecovery: string): string
   const windows = process.platform === "win32";
   const home = c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
   const why = windows ? noRecovery || (supportedVolume(target) ? "" : "it needs an NTFS volume with a drive letter") : "it is for Windows";
+  // cmd gets the path in double quotes of its own: without them it ends a path without a space at an "&".
+  const rd = `cmd /c 'rd /s /q "\\\\?\\${target.replace(/'/g, "''")}"'`;
   const next = !why
     ? `then run: dodd wt cleanup --recover ${quotePath(target)} --yes${home}`
-    : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: cmd /c rd /s /q "\\\\?\\${target}"` : `: rm -rf -- ${quotePath(target)}`}`;
+    : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${quotePath(target)}`}`;
   return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it, ${next}`;
 }
 

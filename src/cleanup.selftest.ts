@@ -220,6 +220,15 @@ try {
     const shell = (line: string) => spawnSync(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", line] : ["-c", line], { env: { ...env, WT_NODE: process.execPath, WT_CLI: fileURLToPath(new URL("../bin/wt.mjs", import.meta.url)) }, encoding: "utf8", windowsHide: true });
     const done = shell(command.startsWith("cleanup ") ? `& $env:WT_NODE $env:WT_CLI ${command}` : command);
     assert(!fs.existsSync(stuck), `${command}\n${done.stdout}${done.stderr}`);
+    // The by-hand command on its own, for a path cmd could cut off at the "&", beside a folder with the shorter name.
+    const [cut, odd] = ["it's", "it's&more"].map((name) => path.join(tmp, "odd", name));
+    put(path.join(cut, "keep.txt"), "another folder\n");
+    put(longFile(odd), "long\n");
+    const { leftoverNote } = await import("./residual.ts"); // here, so that the tests above also run against older code
+    const line = / (?:in PowerShell: |by hand .*: (?=rm ))(.*)$/.exec(leftoverNote({ home, env } as Parameters<typeof leftoverNote>[0], odd, "no evidence"))![1];
+    const gone = shell(line);
+    assert(!fs.existsSync(odd), `${line}\n${gone.stdout}${gone.stderr}`);
+    assert(fs.existsSync(path.join(cut, "keep.txt")), "the folder beside it stays");
   });
   process.stdout.write(`cleanup: ${count} checks passed\n`);
 } finally {

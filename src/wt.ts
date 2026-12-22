@@ -1121,9 +1121,9 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
         noRecovery = (error as Error).message;
       }
     }
-    const failed = `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}`;
-    if (residual && deregistered) removal.notes.push(`${failed}. ${leftoverNote(c, e.path, noRecovery)}`);
-    else if (rm.code !== 0) removal.notes.push(`${failed}. The worktree is kept.`);
+    const failed = rm.code === 0 ? "" : `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}. `;
+    if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
+    else if (failed) removal.notes.push(`${failed}The worktree is kept.`);
     // Keep the branch and normal remove record on failed or partial removal.
     if (!deregistered || residual) {
       continue;
