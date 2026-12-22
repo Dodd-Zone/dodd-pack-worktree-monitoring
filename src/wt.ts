@@ -9,7 +9,7 @@ import { writeFileAtomic } from "./core.ts";
 import { stateDirOf } from "./core.ts";
 import { activeHold } from "./core.ts";
 import { listPresence } from "./core.ts";
-import { findLinks, removeLinks } from "./links.ts";
+import { findLinks, holdsRepos, removeLinks } from "./links.ts";
 import { redactLocal } from "./core.ts";
 import { parseGhAccounts } from "./core.ts";
 import { readMachineRegistry } from "./core.ts";
@@ -59,11 +59,16 @@ export function resolveHome(opts: WtOptions = {}): string {
   return abs;
 }
 
+/** Set in a Git hook, for one: they would send every Git call here to that repository, whatever folder it names. */
+const GIT_PLACE = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"];
+
 export function context(opts: WtOptions): Ctx {
   const home = resolveHome(opts);
+  const env = { ...(opts.env ?? process.env) };
+  for (const name of GIT_PLACE) delete env[name];
   return {
     home,
-    env: opts.env ?? process.env,
+    env,
     profiles: scopeProfiles(loadProfiles(home)),
     log: opts.log ?? (() => {}),
     now: opts.now ?? (() => new Date()),
@@ -1019,10 +1024,15 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   return r;
 }
 
-/** Whether Git tracks a submodule here (it never removes such a worktree); null when it cannot say. */
-function hasSubmodule(dir: string, env: NodeJS.ProcessEnv): boolean | null {
-  const files = gitOut(dir, ["ls-files", "--stage"], env);
-  return files === null ? null : /^160000 /m.test(files);
+/** What the index says against a removal, or null: a submodule, or a file whose changes Git was told not to show. */
+function indexReason(dir: string, env: NodeJS.ProcessEnv): string | null {
+  const r = git(dir, ["ls-files", "--stage", "-v", "-z"], env);
+  if (r.code !== 0) return "git state unreadable";
+  const files = r.stdout.split("\0");
+  if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
+  // "S" is skip-worktree, a small letter assume-unchanged. Files a sparse checkout leaves out are not there.
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("\t") + 1)).filter((f) => fs.existsSync(path.join(dir, f)));
+  return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
 
 /** The last question to Git before cleanup touches a folder: why to keep it after all, or null. */
@@ -1053,8 +1063,8 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
   for (const e of entries) {
     const reasons = cleanupReasons(e, minAgeDays, c.now());
     // Asked in the dry run too, so that it never lists a worktree Git will refuse to remove.
-    const submodule = reasons.length ? false : hasSubmodule(e.path, c.env);
-    if (submodule !== false) reasons.push(submodule ? "has a submodule: Git does not remove such a worktree" : "git state unreadable");
+    const indexed = reasons.length ? null : indexReason(e.path, c.env);
+    if (indexed) reasons.push(indexed);
     if (reasons.length) {
       result.attention.push({ entry: e, reasons });
       continue;
@@ -1064,6 +1074,12 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     const found = findLinks(e.path, { env: c.env });
     if (found.error) {
       result.attention.push({ entry: e, reasons: [`could not scan for links: ${found.error}`] });
+      continue;
+    }
+    // Git asks nothing about an ignored folder, and deletes a locked or unsaved worktree in it with the rest.
+    const holds = holdsRepos(found.repos);
+    if (holds) {
+      result.attention.push({ entry: e, reasons: [holds] });
       continue;
     }
     const ledger: LedgerLine = {
@@ -1110,7 +1126,8 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
       continue;
     }
     if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
-    const rm = git(repo.base, [...LONG_NAMES, "worktree", "remove", e.path], c.env);
+    // Git looks for new files itself, also where the user's settings hide them.
+    const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], c.env);
     // Git takes the worktree off its list even when it could not delete every file.
     let deregistered = askGit(repo.base, e.path, c.env) === null;
     const residual = fs.existsSync(e.path);

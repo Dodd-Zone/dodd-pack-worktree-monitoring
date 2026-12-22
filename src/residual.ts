@@ -12,7 +12,7 @@ import { presenceDir, presenceState } from "./core.ts";
 import { z } from "zod";
 import { git, gitOut } from "./exec.ts";
 import { normPath, samePath, type RepoProfile } from "./profiles.ts";
-import { quotePath } from "./provider.ts";
+import { psQuote, quotePath, shQuote } from "./provider.ts";
 import type { Ctx, WtEntry } from "./wt.ts";
 
 const MAX_ENTRIES = 25_000;
@@ -211,11 +211,12 @@ export function leftoverNote(c: Ctx, target: string, noRecovery: string): string
   const windows = process.platform === "win32";
   const home = c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
   const why = windows ? noRecovery || (supportedVolume(target) ? "" : "it needs an NTFS volume with a drive letter") : "it is for Windows";
-  // cmd gets the path in double quotes of its own: without them it ends a path without a space at an "&".
-  const rd = `cmd /c 'rd /s /q "\\\\?\\${target.replace(/'/g, "''")}"'`;
+  // Only cmd's rd takes long names without following a link. It gets the path from a variable, which it opens last
+  // (/v:on), so nothing in the path means anything to it: no %NAME%, no "&".
+  const rd = `$env:WT_LEFT = ${psQuote(path.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
   const next = !why
     ? `then run: dodd wt cleanup --recover ${quotePath(target)} --yes${home}`
-    : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${quotePath(target)}`}`;
+    : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
   return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it, ${next}`;
 }
 

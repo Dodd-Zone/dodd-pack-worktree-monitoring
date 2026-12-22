@@ -205,6 +205,54 @@ try {
     drop(dir);
   });
 
+  await test("a worktree with another worktree or repository in an ignored folder is kept, also one that comes after the check", () => {
+    const [outer, late] = ["nest-outer", "nest-late"].map(make);
+    const inner = byHand(path.join(outer, "cache", "agent"));
+    sh(base, "worktree", "lock", inner);
+    put(path.join(inner, "work.txt"), "work\n");
+    const dry = run({ all: true });
+    assert.equal(reasons(dry, outer), "another repository or worktree lies inside: cache/agent");
+    const r = run({ yes: true }, (line) => { if (line.includes("nest-late")) sh(late, "init", path.join(late, "cache", "clone")); });
+    assert.equal(reasons(r, outer), reasons(dry, outer));
+    assert(fs.existsSync(path.join(inner, "work.txt")));
+    assert(removal(r, late)!.notes.includes("kept: another repository or worktree lies inside: cache/clone"), removal(r, late)!.notes.join("; "));
+    assert(fs.existsSync(path.join(late, "cache", "clone", ".git")));
+    drop(inner, outer, late);
+  });
+
+  await test("a new file that comes after the check keeps its worktree when Git's settings hide untracked files", () => {
+    const dir = make("late-new-file");
+    sh(base, "config", "status.showUntrackedFiles", "no");
+    try {
+      const r = run({ yes: true }, (line) => { if (line.startsWith("ledger:")) put(path.join(dir, "work.txt"), "work\n"); });
+      assert.equal(removal(r, dir)?.removed, false);
+      assert(fs.existsSync(path.join(dir, "work.txt")), removal(r, dir)!.notes.join("; "));
+    } finally { sh(base, "config", "--unset", "status.showUntrackedFiles"); }
+    drop(dir);
+  });
+
+  await test("a changed file that Git was told not to show keeps its worktree", () => {
+    for (const flag of ["--skip-worktree", "--assume-unchanged"]) {
+      const dir = make(`hidden${flag}`);
+      sh(dir, "update-index", flag, "README.md");
+      put(path.join(dir, "README.md"), "changed\n");
+      assert.equal(sh(dir, "status", "--porcelain"), "", "Git itself says nothing");
+      assert.equal(reasons(run({ yes: true }), dir), "Git does not show changes in 1 file (skip-worktree or assume-unchanged): README.md");
+      assert.equal(fs.readFileSync(path.join(dir, "README.md"), "utf8"), "changed\n");
+      drop(dir);
+    }
+  });
+
+  await test("a repository named in the environment does not answer for the worktree", () => {
+    const dir = make("env-git-dir");
+    sh(dir, "checkout", "--detach");
+    sh(dir, "commit", "--allow-empty", "-m", "only here");
+    const r = cleanup({ minAgeDays: 0, yes: true }, { env: { ...env, GIT_DIR: path.join(base, ".git") } });
+    assert.match(reasons(r, dir), /unpushed \(1 commit\)/);
+    assert(fs.existsSync(dir));
+    drop(dir);
+  });
+
   await test("a removal that cannot finish says what stayed and the next command, goes on, and that command works", async () => {
     const [stuck, next] = ["a-stuck", "b-next"].map(make);
     const file = path.join(stuck, "cache", "in use", "data.txt");
@@ -233,15 +281,18 @@ try {
     const shell = (line: string) => spawnSync(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", line] : ["-c", line], { env: { ...env, WT_NODE: process.execPath, WT_CLI: fileURLToPath(new URL("../bin/wt.mjs", import.meta.url)) }, encoding: "utf8", windowsHide: true });
     const done = shell(command.startsWith("cleanup ") ? `& $env:WT_NODE $env:WT_CLI ${command}` : command);
     assert(!fs.existsSync(stuck), `${command}\n${done.stdout}${done.stderr}`);
-    // The by-hand command on its own, for a path cmd could cut off at the "&", beside a folder with the shorter name.
-    const [cut, odd] = ["it's", "it's&more"].map((name) => path.join(tmp, "odd", name));
+    // The by-hand command on its own, for names a shell could cut off or change, beside the folder it would then hit.
+    const cut = path.join(tmp, "odd", "it's");
     put(path.join(cut, "keep.txt"), "another folder\n");
-    put(longFile(odd), "long\n");
     const { leftoverNote } = await import("./residual.ts"); // here, so that the tests above also run against older code
-    const line = / (?:in PowerShell: |by hand .*: (?=rm ))(.*)$/.exec(leftoverNote({ home, env } as Parameters<typeof leftoverNote>[0], odd, "no evidence"))![1];
-    const gone = shell(line);
-    assert(!fs.existsSync(odd), `${line}\n${gone.stdout}${gone.stderr}`);
-    assert(fs.existsSync(path.join(cut, "keep.txt")), "the folder beside it stays");
+    for (const name of ["it's&more", "it's $HOME", ...(windows ? ["%OS%", "x\u2018y\u2019z", "O\u2019Brien", "a !OS! ^b"] : ["it's `id` \"b\"", "back\\slash"])]) {
+      const odd = path.join(tmp, "odd", name);
+      put(longFile(odd), "long\n");
+      const line = / (?:in PowerShell: |by hand .*: (?=rm ))(.*)$/.exec(leftoverNote({ home, env } as Parameters<typeof leftoverNote>[0], odd, "no evidence"))![1];
+      const gone = shell(line);
+      assert(!fs.existsSync(odd), `${line}\n${gone.stdout}${gone.stderr}`);
+      assert(fs.existsSync(path.join(cut, "keep.txt")), "the folder beside it stays");
+    }
   });
   process.stdout.write(`cleanup: ${count} checks passed\n`);
 } finally {

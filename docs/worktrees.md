@@ -507,7 +507,9 @@ A worktree is removed only when **all** of these hold:
 - it is not a base clone or a `protected` path;
 - it is not locked (`git worktree lock`);
 - Dodd made it: its path has a creation record from `wt create` for this repository;
-- it has no submodule, because Git does not remove such a worktree.
+- it has no submodule, because Git does not remove such a worktree;
+- no other worktree or repository lies inside it, also not in an ignored folder: Git would delete that one too, locked or not;
+- no file in it is marked `skip-worktree` or `assume-unchanged`, because Git does not show changes in such a file.
 
 `--all` also looks outside `wtRoot`, but it lifts none of these rules.
 
@@ -529,7 +531,8 @@ Removal never uses `--force`. For each worktree, in order:
 1. A **ledger line** is appended to `<workspace>/.dodd/wt-ledger.jsonl` and
    printed: `{time, repo, path, branch, head, remoteBranchExists, pr, reason, undo}`.
    `undo` is the `git worktree add` command that brings the head back.
-2. Git is asked again. If the worktree is locked by now, or its branch or commit changed, it is kept and
+2. Git is asked again. If the worktree is locked by now, its branch or commit changed, or another
+   repository or worktree has appeared inside it, it is kept and
    nothing in it is touched. Then every link in it, such as `node_modules`, is removed **as a link**, never
    followed, so what it points to is untouched (KI-031, Windows junctions).
 3. `git worktree remove <path>`, on Windows with `core.longpaths` on for this one command, so paths over
@@ -735,7 +738,7 @@ worktree fail.
 ## Tests
 
 `src/cleanup.selftest.ts` covers what cleanup keeps (a lock, also one set after the check; no creation
-record of its own; unreadable records; a submodule), that the dry run and the real run list the same, paths
+record of its own; unreadable records; a submodule; another worktree or repository inside; new or changed files that Git was told not to show), that the dry run and the real run list the same, paths
 far over 260 characters, and a removal that a file in use stops: it runs the command the message gives.
 
 `src/residual.selftest.ts` drives the CLI against a real Git worktree with
