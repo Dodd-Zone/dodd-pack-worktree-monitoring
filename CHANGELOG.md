@@ -4,6 +4,17 @@ Worktrees pack (`Dodd-Zone/dodd-pack-worktree-monitoring`). Each release has its
 
 ## Unreleased
 
+## 0.4.5 (2026-12-22)
+
+- **Security:** Sign-in details stay out of worktree output — `dodd wt` masks the user info of remote URLs and known token shapes in what it prints, saves as evidence, returns over MCP and puts into a PR body, and prints the add-folder commands with each path quoted as one argument.
+- **Security:** Keys in worktree output are masked whole in more cases — `dodd wt` masks a named key as one value, and a shortened private key up to where it was cut, in the same places. The limits in `docs/worktrees.md` still apply.
+- **Security:** A manual CI run tests only a released core: core-ref must be a vX.Y.Z tag.
+- **Security:** Pin CI actions to reviewed commits so moving a version tag cannot change what runs.
+
+### Upgrade notes
+
+None.
+
 ## 0.4.4 (2026-12-19)
 
 - **Changed:** Support Dodd 0.64.x — host.core is >=0.60.0 <0.65.0. The minimum core version is unchanged.
