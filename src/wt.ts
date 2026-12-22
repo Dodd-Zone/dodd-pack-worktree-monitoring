@@ -544,7 +544,8 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     if (!entry.created) entry.created = new Date(createdMs).toISOString();
   }
   if (!exists || kind === "unknown" || entry.prunable) return entry;
-  const status = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain"], c.env);
+  // Asked for by name: with status.showUntrackedFiles=no in the user's settings, new files would not count.
+  const status = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
   entry.dirty = status === null ? null : status.split(/\r?\n/).filter(Boolean).length;
   const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
   entry.unpushed = unpushed === null ? null : Number(unpushed);

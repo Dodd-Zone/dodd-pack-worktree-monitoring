@@ -193,6 +193,18 @@ try {
     drop(unsaved);
   });
 
+  await test("a new file keeps its worktree when Git's settings hide untracked files", () => {
+    const dir = make("hidden-new-file");
+    put(path.join(dir, "work.txt"), "work\n");
+    sh(base, "config", "status.showUntrackedFiles", "no");
+    try {
+      assert.equal(sh(dir, "status", "--porcelain").trim(), "", "Git itself says nothing");
+      assert.equal(reasons(run({ yes: true, all: true }), dir), "uncommitted (1)");
+      assert(fs.existsSync(path.join(dir, "work.txt")));
+    } finally { sh(base, "config", "--unset", "status.showUntrackedFiles"); }
+    drop(dir);
+  });
+
   await test("a removal that cannot finish says what stayed and the next command, goes on, and that command works", async () => {
     const [stuck, next] = ["a-stuck", "b-next"].map(make);
     const file = path.join(stuck, "cache", "in use", "data.txt");

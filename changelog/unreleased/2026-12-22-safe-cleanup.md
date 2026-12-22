@@ -9,6 +9,7 @@ summary: "Cleanup removes only what it should, and all of it — `dodd wt cleanu
 - A worktree without a creation record from `dodd wt create` for its repository and path is listed and never removed, also with `--all`. When the records cannot be read, nothing is removed.
 - `dodd wt create` writes that record before the setup command, so a setup that is cut off no longer leaves a worktree without one.
 - On Windows, paths over 260 characters are removed too. Uncommitted files with such a path now count as uncommitted; Git left them out before.
+- New files count as uncommitted also when your Git settings hide untracked files (`status.showUntrackedFiles=no`).
 - When files stay behind, one line says what stayed and gives the next command.
 - The dry run no longer lists a worktree with a submodule, which Git refuses to remove.
 - The Worktrees page shows a worktree that Dodd did not make as External, and the weekly report lists locked and external worktrees under "Information only".
