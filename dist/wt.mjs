@@ -28547,9 +28547,9 @@ function quotePath(p) {
 }
 
 // src/residual.ts
-var MAX_ENTRIES = 25e3;
+var MAX_ENTRIES = 1e5;
 var MAX_DEPTH = 64;
-var entrySchema = external_exports.object({ name: external_exports.string(), directory: external_exports.boolean(), identity: external_exports.string() });
+var entrySchema = external_exports.object({ name: external_exports.string(), directory: external_exports.boolean(), identity: external_exports.string(), file: external_exports.string().optional() });
 var evidenceSchema = external_exports.object({
   version: external_exports.literal(1),
   attempt: external_exports.string().uuid(),
@@ -28614,28 +28614,30 @@ function registrations(c, repo) {
 function isRegistered(c, repo, target) {
   return registrations(c, repo).some((dir) => samePath(dir, target) || stat(dir) !== null && samePath(fs8.realpathSync.native(dir), target));
 }
-function identity(info) {
+function identity(info, shared) {
   if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("filesystem identity is unavailable");
   const id = [info.dev, info.ino, info.birthtimeNs];
-  if (!info.isDirectory()) id.push(info.size, info.mtimeNs, info.ctimeNs);
-  return id.join(":");
+  if (!info.isDirectory()) id.push(info.size, info.mtimeNs);
+  return [...id, ...info.isDirectory() ? [] : [shared ? "*" : info.ctimeNs]].join(":");
 }
-function inventory(target, beforeGit = false) {
+function inventory(target, { links, previous: previous2 }) {
+  const skip = new Set(links);
   const entries = [];
   const seen = /* @__PURE__ */ new Set();
   function visit2(file2, depth) {
     if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error("directory exceeds recovery inventory limits");
     const info = stat(file2);
-    if (beforeGit && depth === 1 && path8.basename(file2) === "node_modules" && info?.isSymbolicLink()) return;
+    const name = path8.relative(target, file2);
+    if (links && (info?.isSymbolicLink() || skip.has(name.replace(/\\/g, "/")))) return;
     if (!info || !info.isDirectory() && !info.isFile() || !samePath(fs8.realpathSync.native(file2), file2)) {
       throw new Error("directory contains a link, redirection, or unsupported entry");
     }
-    if (info.isFile() && info.nlink !== 1n) throw new Error("directory contains a hard-linked file");
-    const name = path8.relative(target, file2);
+    const shared = info.isFile() && (previous2 ? previous2.get(name)?.identity.endsWith(":*") === true : info.nlink > 1n || !(info.mode & 0o200n));
+    if (info.isFile() && info.nlink !== 1n && !shared) throw new Error("directory contains a hard-linked file");
     const key = normPath(file2);
     if (seen.has(key)) throw new Error("ambiguous filenames in recovery inventory");
     seen.add(key);
-    entries.push({ name, directory: info.isDirectory(), identity: identity(info) });
+    entries.push({ name, directory: info.isDirectory(), identity: identity(info, shared) });
     if (info.isDirectory()) {
       const dir = fs8.opendirSync(file2);
       try {
@@ -28650,7 +28652,33 @@ function inventory(target, beforeGit = false) {
   visit2(target, 0);
   return entries;
 }
-function prepareResidual(c, repo, e) {
+function helper() {
+  const { SystemRoot, TEMP, TMP } = process.env;
+  if (!SystemRoot || !path8.isAbsolute(SystemRoot)) throw new Error("Windows backend unavailable");
+  const system = path8.join(SystemRoot, "System32");
+  return {
+    host: path8.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
+    options: { cwd: system, windowsHide: true, timeout: 3e5, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } }
+  };
+}
+var refusal = (text) => /^[a-zA-Z0-9 (),-]{1,100}$/.test(text.trim()) ? text.trim() : "safe Windows deletion backend unavailable or interrupted";
+var ntfs = /* @__PURE__ */ new Set();
+function addFileIds(root, target, entries) {
+  const volume = stat(target).dev;
+  if (ntfs.has(volume)) return;
+  const { host, args, options } = helper();
+  const r = spawnSync3(host, args, { ...options, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, input: JSON.stringify({ root, target, identify: true, entries }) + "\n" });
+  const [system, ...ids] = String(r.stdout ?? "").trim().split(/\r?\n/);
+  if (r.status !== 0 || system !== "NTFS" && (system !== "ReFS" || ids.length !== entries.length || !ids.every((id) => /^[0-9a-f]{32}$/.test(id)))) {
+    throw new Error(refusal(String(r.stderr ?? "")));
+  }
+  if (system === "NTFS") ntfs.add(volume);
+  else entries.forEach((entry, i) => {
+    entry.file = ids[i];
+  });
+}
+function prepareResidual(c, repo, e, links) {
   const root = scope2(c, e.path);
   const target = canonicalDirectory(e.path);
   const common = gitDirectory(c, repo.base, "--git-common-dir");
@@ -28666,10 +28694,11 @@ function prepareResidual(c, repo, e) {
     root,
     repo: repo.name,
     common,
-    commonIdentity: identity(fs8.lstatSync(common, { bigint: true })),
+    commonIdentity: identity(fs8.lstatSync(common, { bigint: true }), false),
     admin,
-    entries: inventory(target, true)
+    entries: inventory(target, { links })
   };
+  addFileIds(root, target, evidence.entries);
   writeFileAtomic(evidenceFile(c, target), JSON.stringify(evidence));
   return evidence;
 }
@@ -28681,19 +28710,16 @@ function recordRemovalOutcome(c, repo, evidence) {
   const file2 = evidenceFile(c, evidence.target);
   if (readEvidence(c, evidence.target)?.attempt !== evidence.attempt) throw new Error("cleanup evidence changed during Git removal");
   if (stat(evidence.target)) {
+    for (const entry of evidence.entries) {
+      if (!entry.file || entry.directory || entry.identity.endsWith(":*")) continue;
+      const info = stat(path8.join(evidence.target, entry.name));
+      if (info?.isFile() && identity(info, true) === entry.identity.replace(/[^:]+$/, "*")) entry.identity = identity(info, false);
+    }
     writeFileAtomic(file2, JSON.stringify({ ...evidence, state: "deregistered" }));
   } else {
     fs8.unlinkSync(file2);
   }
   return true;
-}
-function supportedVolume(target) {
-  const drive = path8.parse(target).root;
-  const { SystemRoot } = process.env;
-  if (!SystemRoot || !/^[a-z]:\\$/i.test(drive) || fs8.statSync(target).dev !== fs8.statSync(drive).dev) return false;
-  const host = path8.join(SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const r = spawnSync3(host, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `[IO.DriveInfo]::new('${drive[0]}').DriveFormat`], { encoding: "utf8", windowsHide: true });
-  return r.stdout?.trim() === "NTFS";
 }
 function leftoverNote(c, target, noRecovery) {
   let files = 0;
@@ -28714,7 +28740,7 @@ function leftoverNote(c, target, noRecovery) {
   const stayed = files ? `${files} file${files === 1 ? "" : "s"} stayed in ${target}, the first is ${first}` : `empty folders stayed in ${target}`;
   const windows = process.platform === "win32";
   const home = c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
-  const why = windows ? noRecovery || (supportedVolume(target) ? "" : "it needs an NTFS volume with a drive letter") : "it is for Windows";
+  const why = windows ? noRecovery : "it is for Windows";
   const rd = `cmd /c 'rd /s /q "\\\\?\\${target.replace(/'/g, "''")}"'`;
   const next = !why ? `then run: dodd wt cleanup --recover ${quotePath(target)} --yes${home}` : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${quotePath(target)}`}`;
   return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it, ${next}`;
@@ -28723,12 +28749,12 @@ function readEvidence(c, target) {
   const file2 = evidenceFile(c, target);
   const info = stat(file2);
   if (!info) return null;
-  if (!info.isFile() || info.size > 16000000n) throw new Error("unsupported recovery evidence file");
+  if (!info.isFile() || info.size > 64000000n) throw new Error("unsupported recovery evidence file");
   return evidenceSchema.parse(JSON.parse(fs8.readFileSync(file2, "utf8")));
 }
 function assertDeregistered(c, evidence, repo) {
   const common = gitDirectory(c, repo.base, "--git-common-dir");
-  if (!samePath(common, evidence.common) || !samePath(path8.dirname(evidence.admin), path8.join(common, "worktrees")) || identity(fs8.lstatSync(common, { bigint: true })) !== evidence.commonIdentity) {
+  if (!samePath(common, evidence.common) || !samePath(path8.dirname(evidence.admin), path8.join(common, "worktrees")) || identity(fs8.lstatSync(common, { bigint: true }), false) !== evidence.commonIdentity) {
     throw new Error("recorded repository identity does not match the current profile");
   }
   if (isRegistered(c, repo, evidence.target) || stat(evidence.admin)) {
@@ -28753,27 +28779,19 @@ function assertIdle(c, target) {
 function verifiedInventory(target, evidence) {
   const previous2 = new Map(evidence.entries.map((entry) => [entry.name, entry]));
   if (previous2.size !== evidence.entries.length) throw new Error("ambiguous recovery inventory");
-  const entries = inventory(target);
+  const entries = inventory(target, { previous: previous2 });
   for (const entry of entries) {
     const before = previous2.get(entry.name);
     if (!before || entry.directory !== before.directory || entry.identity !== before.identity) {
       throw new Error("directory or entry is new, changed, or has a different filesystem identity");
     }
+    entry.file = before.file;
   }
   return entries;
 }
 async function removePinned(root, target, entries, confirm) {
-  const { SystemRoot, TEMP, TMP } = process.env;
-  if (!SystemRoot || !path8.isAbsolute(SystemRoot)) throw new Error("Windows backend unavailable");
-  const system = path8.join(SystemRoot, "System32");
-  const host = path8.join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
-  const helper = fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url));
-  const child = spawn(host, ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", helper], {
-    cwd: system,
-    windowsHide: true,
-    timeout: 12e4,
-    env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system }
-  });
+  const { host, args, options } = helper();
+  const child = spawn(host, args, { ...options, stdio: "pipe" });
   const closed = new Promise((resolve) => child.once("close", resolve));
   child.on("error", () => {
   });
@@ -28800,7 +28818,7 @@ async function removePinned(root, target, entries, confirm) {
       }
     }
     if (await closed !== 0 || !removed) {
-      throw new Error(/^[a-zA-Z0-9 (),]{1,100}$/.test(reason.trim()) ? reason.trim() : "safe Windows deletion backend unavailable or interrupted");
+      throw new Error(refusal(reason));
     }
   } finally {
     lines.close();
@@ -28823,9 +28841,9 @@ async function recoverResidual(c, requested, yes) {
     if (!repo || !samePath(evidence.target, target) || !samePath(evidence.root, root)) throw new Error("recorded recovery scope does not match");
     assertDeregistered(c, evidence, repo);
     assertIdle(c, target);
-    const entries = verifiedInventory(target, evidence);
+    const entries = verifiedInventory(evidence.target, evidence);
     if (!yes) return result("ready", "verified residual inventory and Git deregistration (Windows file sharing checked on apply)");
-    await removePinned(root, target, entries, () => {
+    await removePinned(root, evidence.target, entries, () => {
       assertDeregistered(c, evidence, repo);
       assertIdle(c, target);
       if (JSON.stringify(readEvidence(c, target)) !== JSON.stringify(evidence)) throw new Error("cleanup evidence changed during recovery");
@@ -28934,8 +28952,8 @@ function transportIdentity(dir, repo, env) {
   const url2 = gitOut(dir, ["remote", "get-url", "--push", repo.remoteName], env) ?? "";
   const transport = /^https:\/\//i.test(url2) ? "https" : /^(?:ssh:\/\/|git@)/i.test(url2) ? "ssh" : "unknown";
   if (transport === "https") {
-    const helper = gitOut(dir, ["config", "--get-urlmatch", "credential.helper", url2], env) ?? "";
-    if (/gh(?:\.exe)?"?\s+auth\s+git-credential/.test(helper)) {
+    const helper2 = gitOut(dir, ["config", "--get-urlmatch", "credential.helper", url2], env) ?? "";
+    if (/gh(?:\.exe)?"?\s+auth\s+git-credential/.test(helper2)) {
       const user = gh(["api", "user", "--hostname", "github.com", "--jq", ".login"], { ...env, GH_HOST: "github.com" }, dir);
       const login = user?.code === 0 ? user.stdout.trim() : "";
       if (/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return { transport, verified: login, text: `Git push over HTTPS uses the GitHub CLI credential helper as @${login}` };
@@ -29614,7 +29632,7 @@ function cleanup(args = {}, opts = {}) {
     }
     if (process.platform === "win32" && e.kind === "wt") {
       try {
-        evidence = prepareResidual(c, repo, e);
+        evidence = prepareResidual(c, repo, e, found.links);
       } catch (error62) {
         noRecovery = error62.message;
       }
