@@ -73,6 +73,39 @@ await test("every token shape is masked in every place", () => {
   assert.equal(maskText(once), once);
 });
 
+await test("a key of a named shape is masked whole, whatever it holds", () => {
+  const starts = [["github", "_pat_"], ["gl", "pat-"], ["xo", "xb-"], ["sk", "-ant-"], ["sk", "-proj-"]].map((parts) => parts.join(""));
+  const whole = (shape: RegExp, key: string) => key.match(shape)?.[0] === key;
+  for (const named of NAMED_SHAPES) {
+    const held = new Set<RegExp | undefined>();
+    for (const start of starts) for (const inner of TOKENS) for (const before of ["", "kR7_", "kR7_vQ2_".repeat(6)]) for (const after of ["", "_x9", "_x9Lm4".repeat(8)]) {
+      const key = start + before + inner + after;
+      if (!whole(named, key)) continue; // too short, or with a character such a key cannot have
+      held.add(SHAPES.find((shape) => whole(shape, inner)));
+      for (const [left, right] of PLACES) assert.equal(maskText(left + key + right), left + MASK + right, JSON.stringify([start, before, inner.slice(0, 7), after]));
+    }
+    // With another key right after it, longer than what fits: neither keeps a part.
+    for (const key of starts.map((start) => start + "kR7_vQ2_".repeat(6)).filter((k) => whole(named, k)))
+      for (const next of TOKENS) if ([DOTTED, ...SHAPES].some((shape) => whole(shape, next))) assert.equal(maskText(`a ${key}${next} b`), `a ${MASK} b`);
+    assert(held.size > 6, `only ${held.size} shapes fit into ${named}`);
+  }
+});
+
+await test("a sign-in header is masked whole before, around and after every shape", () => {
+  const words = ["gl", "pat-", "rotation-helper-"].join("");
+  const value = "abcd1234efgh567x";
+  for (const key of [...TOKENS.slice(0, -1), ...TOKENS.slice(0, -1).map((token) => words + token), `${words}${CLASSIC}-tail`]) {
+    const seen = JSON.stringify(key.slice(0, 30));
+    for (const label of ["Authorization: Bearer ", '{"authorization":"Basic ', "authorization: [ 'Bearer "]) {
+      for (const [before, after] of [["", ""], ["abcd", ""], [value, ""], ["", "/abcd"], ["abcd/", "/abcd"]]) assert.equal(maskText(`${label}${before}${key}${after}" next`), `${label}${MASK}" next`, seen);
+      for (const between of [" ", "\n", "-", "_", ""]) {
+        const text = maskText(`${key}${between}${label}${value}" next`);
+        assert(!text.includes(value) && text.endsWith(`${label.slice(label.search(/basic|bearer/i))}${MASK}" next`), `${seen}: ${text}`);
+      }
+    }
+  }
+});
+
 await test("private key blocks are masked to their end, and the output after them stays", () => {
   const [begin, end] = [(kind: string) => ["-----BEGIN ", kind, "-----"].join(""), (kind: string) => ["-----END ", kind, "-----"].join("")];
   const lines = ["MIIEfa+e".repeat(8), "9/fakeKey".repeat(7) + "0", "QmFzZTY0ZmFrZQ=="];
@@ -101,6 +134,20 @@ await test("private key blocks are masked to their end, and the output after the
   assert.equal(maskText(`grep: ${begin("PRIVATE KEY")}\n${SHA} refs/heads/main\ndist/index.mjs`), `grep: ${MASK}\n${SHA} refs/heads/main\ndist/index.mjs`);
 });
 
+await test("a private key with no END line is masked up to the dots or the bracket after it", () => {
+  const begin = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
+  const [long, short] = ["MIIEfa+e".repeat(8), "9fakeKey7Q"];
+  for (const after of ["...", "…", "..", ")", "]", "}", ">", ")]}", "</key>", " |", "|", ".", "... (12 more lines)", "...[cut]", "[...]", ") failed", "] exit 1", "}, next", ") {"])
+    for (const key of [[long], [short], [long, long], [long, short]])
+      for (const newline of ["\n", "", " ", "\\n", "\n> "]) {
+        const block = begin + newline + key.join(newline) + after;
+        for (const next of ["", "\nBuild finished in 3s", "\n}\n"]) assert.equal(maskText(`a (${block}${next}`), `a (${MASK}${after}${next}`, JSON.stringify([key.length, newline, after]));
+      }
+  assert.equal(maskText(`${begin}\n${long}...${short}\ndone`), `${MASK}\ndone`);
+  for (const line of ["[WebServer] listening", "[WebServer]", "(FooBar) ok", "\u001b[32m[WebServer]\u001b[0m up", "<FooBar>", "done...", "... 3 more", "Node.js 24", "FooBar.test.ts passed", "src/app/FooBar2.test.tsx:12:5", "at run (src/app/FooBar2.ts:1:2)", "main...origin/main", "} catch (e) {", ") failed", `(${SHA})`, "FooBar() called", "}, refreshMs);", "GitHub](#releases) page"])
+    assert.equal(maskText(`${begin}\n${long}\n${line}`), `${MASK}\n${line}`);
+});
+
 await test("ordinary output stays as it is", () => {
   for (const line of [
     "Author: Some One <someone@example.com>", `HEAD is now at ${SHA} Fix the list`, `1734840000:${SHA}`, `sha512-${"Zm9v".repeat(20)}==`,
@@ -108,7 +155,7 @@ await test("ordinary output stays as it is", () => {
     "Tests: 12 passed, 12 total", "ok 3: ghs_token_is_masked_in_the_output_of_a_command", "PASS src/highs_2026_daily_values.test.ts", "pk_test_constraints passed",
     " * [new branch] feat/task-admin-page-redesign-of-the-list -> origin/feat/x", `task-${SHA}`, "Basic usage works", "authorization: token validation passed",
     "http://localhost:5173/@fs/srv/app/index.ts", "http://[::1]:3000/@vite/client", "https://unpkg.com/@scope/pkg@1.2.3/index.js", "https://example.com/a?mail=someone@example.com",
-    "Switched to branch 'feat/sk-admin-dashboard-frontend-v2'", " * feat/sk-proj-settings-page-for-the-new-billing-team-2026 -> origin", "task-or-subtask-list-in-the-sidebar-of-the-dashboard", "acme/glpat-rotation-helper-scripts-v2",
+    "Switched to branch 'feat/sk-admin-dashboard-frontend-v2'", " * feat/sk-proj-settings-page-for-the-new-billing-team-2026 -> origin", "task-or-subtask-list-in-the-sidebar-of-the-dashboard", "acme/glpat-rotation-helper-scripts-v2", "acme/glpat-ghs_1_rotation-helper-scripts",
     "github_pat_rotation_helper_tool_v2", ["acme/xo", "xb-token-rotation-tool"].join(""), "src/ghs_1_token.test.ts", "docker://node:26@sha256:" + "0a".repeat(32), "http://localhost:${PORT}/@vite/client",
     "['http://localhost:3000','a@example.com']", '{"url":"http:\\/\\/localhost:5173\\/@fs\\/app"}', "https://localhost:8443/@scope/pkg@1.2.3/index.js", "?next=ssh%3A%2F%2Fgit%40github.com%2Fowner%2Fapp",
     "git@github.com:owner/app.git", "ssh://git@github.com/owner/app.git", "git+ssh://git@github.com/owner/app.git#v1", "https://github.com/owner/app/pull/12", "npm i @scope/pkg@^1.0.0",
@@ -156,7 +203,7 @@ function growth(run: (text: string) => unknown, make: (length: number) => string
 }
 
 await test("the cost grows with the length of the text, not faster", () => {
-  const units = ["github.com:", "://", "://a:b", "://a:b/", "a@", "://[", ":1", "eyJ", "-eyJ", "eyJa.", "ghs_1_", "ghs_1", "sk-ant-", "xoxb-", "123456789:A", "-----BEGIN" + " PRIVATE KEY-----", "-----BEGIN" + " PRIVATE KEY-----\nMIIEfa+e\n", "authorization: ", " ", "\\", "a", "-", "'http://", "%3A%2F%2F", "%3A%2F%2Fa%40", "\u001b[32m", "[1", "glpat-a-", "sk-ant-a_", "MIIEfa+e", "1\n", "\\n"];
+  const units = ["github.com:", "://", "://a:b", "://a:b/", "a@", "://[", ":1", "eyJ", "-eyJ", "eyJa.", "ghs_1_", "ghs_1", "sk-ant-", "xoxb-", "123456789:A", "-----BEGIN" + " PRIVATE KEY-----", "-----BEGIN" + " PRIVATE KEY-----\nMIIEfa+e\n", "authorization: ", " ", "\\", "a", "-", "'http://", "%3A%2F%2F", "%3A%2F%2Fa%40", "\u001b[32m", "[1", "glpat-a-", "sk-ant-a_", "MIIEfa+e", "1\n", "\\n", "MIIEfa+e)", "MIIEfa+e...", "9a/Bc...", "[9a/Bc]", "(", "glpat-eyJ", "sk-ant-npm_", "github_pat_AIza"];
   for (const unit of units) {
     const make = (length: number) => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
     // Also as the text after a BEGIN line with no END line, and in a quoted URL.
