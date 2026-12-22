@@ -1,7 +1,7 @@
 // Recovery is a separate, explicit cleanup of one Windows directory. Git's
 // removal attempt is the only source of evidence that can authorize it.
 import { createHash, randomUUID } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type SpawnOptions } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -15,9 +15,11 @@ import { normPath, samePath, type RepoProfile } from "./profiles.ts";
 import { quotePath } from "./provider.ts";
 import type { Ctx, WtEntry } from "./wt.ts";
 
-const MAX_ENTRIES = 25_000;
+// A worktree with its packages installed has tens of thousands of entries. ResidualTree.cs has the same limit.
+const MAX_ENTRIES = 100_000;
 const MAX_DEPTH = 64;
-const entrySchema = z.object({ name: z.string(), directory: z.boolean(), identity: z.string() });
+/** `file`: the 128-bit file ID, on ReFS only. */
+const entrySchema = z.object({ name: z.string(), directory: z.boolean(), identity: z.string(), file: z.string().optional() });
 const evidenceSchema = z.object({
   version: z.literal(1),
   attempt: z.string().uuid(),
@@ -102,32 +104,37 @@ function isRegistered(c: Ctx, repo: RepoProfile, target: string): boolean {
     (stat(dir) !== null && samePath(fs.realpathSync.native(dir), target)));
 }
 
-function identity(info: fs.BigIntStats): string {
+/** `shared`: a file with several names, or read-only. Its change time and link count change without anyone editing it. */
+function identity(info: fs.BigIntStats, shared: boolean): string {
   if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("filesystem identity is unavailable");
   const id = [info.dev, info.ino, info.birthtimeNs];
   // Git changes directory timestamps while removing children.
-  if (!info.isDirectory()) id.push(info.size, info.mtimeNs, info.ctimeNs);
-  return id.join(":");
+  if (!info.isDirectory()) id.push(info.size, info.mtimeNs);
+  return [...id, ...(info.isDirectory() ? [] : [shared ? "*" : info.ctimeNs])].join(":");
 }
 
-function inventory(target: string, beforeGit = false): Entry[] {
+/**
+ * Every entry under `target`. Before Git's removal (`links` is the link scan) a link is left out: cleanup
+ * unlinks it, and it must be absent during recovery. Later (`previous`) any link is refused.
+ */
+function inventory(target: string, { links, previous }: { links?: string[]; previous?: Map<string, Entry> }): Entry[] {
+  const skip = new Set(links);
   const entries: Entry[] = [];
   const seen = new Set<string>();
   function visit(file: string, depth: number): void {
     if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error("directory exceeds recovery inventory limits");
     const info = stat(file);
-    // Normal cleanup separately unlinks this one link. It must be absent
-    // during recovery; it is never followed or authorized by the inventory.
-    if (beforeGit && depth === 1 && path.basename(file) === "node_modules" && info?.isSymbolicLink()) return;
+    const name = path.relative(target, file);
+    if (links && (info?.isSymbolicLink() || skip.has(name.replace(/\\/g, "/")))) return;
     if (!info || (!info.isDirectory() && !info.isFile()) || !samePath(fs.realpathSync.native(file), file)) {
       throw new Error("directory contains a link, redirection, or unsupported entry");
     }
-    if (info.isFile() && info.nlink !== 1n) throw new Error("directory contains a hard-linked file");
-    const name = path.relative(target, file);
+    const shared = info.isFile() && (previous ? previous.get(name)?.identity.endsWith(":*") === true : info.nlink > 1n || !(info.mode & 0o200n));
+    if (info.isFile() && info.nlink !== 1n && !shared) throw new Error("directory contains a hard-linked file");
     const key = normPath(file);
     if (seen.has(key)) throw new Error("ambiguous filenames in recovery inventory");
     seen.add(key);
-    entries.push({ name, directory: info.isDirectory(), identity: identity(info) });
+    entries.push({ name, directory: info.isDirectory(), identity: identity(info, shared) });
     if (info.isDirectory()) {
       const dir = fs.opendirSync(file);
       try {
@@ -143,7 +150,39 @@ function inventory(target: string, beforeGit = false): Entry[] {
   return entries;
 }
 
-export function prepareResidual(c: Ctx, repo: RepoProfile, e: WtEntry): Evidence {
+/** The Windows helper: its executable, arguments and a bare environment. */
+function helper(): { host: string; args: string[]; options: SpawnOptions } {
+  const { SystemRoot, TEMP, TMP } = process.env;
+  if (!SystemRoot || !path.isAbsolute(SystemRoot)) throw new Error("Windows backend unavailable");
+  const system = path.join(SystemRoot, "System32");
+  return {
+    host: path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
+    options: { cwd: system, windowsHide: true, timeout: 300_000, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } },
+  };
+}
+
+/** The helper's own refusal, when it is one of its short messages. */
+const refusal = (text: string): string => (/^[a-zA-Z0-9 (),-]{1,100}$/.test(text.trim()) ? text.trim() : "safe Windows deletion backend unavailable or interrupted");
+
+/** Volumes known to be NTFS: there the 64-bit file ID in each identity is enough. */
+const ntfs = new Set<bigint>();
+
+/** Adds the 128-bit file ID to every entry on ReFS, and refuses a volume the recovery cannot work on. */
+function addFileIds(root: string, target: string, entries: Entry[]): void {
+  const volume = stat(target)!.dev;
+  if (ntfs.has(volume)) return;
+  const { host, args, options } = helper();
+  const r = spawnSync(host, args, { ...options, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, input: JSON.stringify({ root, target, identify: true, entries }) + "\n" });
+  const [system, ...ids] = String(r.stdout ?? "").trim().split(/\r?\n/);
+  if (r.status !== 0 || (system !== "NTFS" && (system !== "ReFS" || ids.length !== entries.length || !ids.every((id) => /^[0-9a-f]{32}$/.test(id))))) {
+    throw new Error(refusal(String(r.stderr ?? "")));
+  }
+  if (system === "NTFS") ntfs.add(volume);
+  else entries.forEach((entry, i) => { entry.file = ids[i]; });
+}
+
+export function prepareResidual(c: Ctx, repo: RepoProfile, e: WtEntry, links: string[]): Evidence {
   const root = scope(c, e.path);
   const target = canonicalDirectory(e.path);
   const common = gitDirectory(c, repo.base, "--git-common-dir");
@@ -157,9 +196,10 @@ export function prepareResidual(c: Ctx, repo: RepoProfile, e: WtEntry): Evidence
   }
   const evidence: Evidence = {
     version: 1, attempt: randomUUID(), state: "prepared", target, root, repo: repo.name,
-    common, commonIdentity: identity(fs.lstatSync(common, { bigint: true })), admin,
-    entries: inventory(target, true),
+    common, commonIdentity: identity(fs.lstatSync(common, { bigint: true }), false), admin,
+    entries: inventory(target, { links }),
   };
+  addFileIds(root, target, evidence.entries);
   writeFileAtomic(evidenceFile(c, target), JSON.stringify(evidence));
   return evidence;
 }
@@ -178,16 +218,6 @@ export function recordRemovalOutcome(c: Ctx, repo: RepoProfile, evidence: Eviden
     fs.unlinkSync(file);
   }
   return true;
-}
-
-/** Whether removePinned accepts the volume: local NTFS with a drive letter, not a volume mounted as a folder. */
-function supportedVolume(target: string): boolean {
-  const drive = path.parse(target).root;
-  const { SystemRoot } = process.env;
-  if (!SystemRoot || !/^[a-z]:\\$/i.test(drive) || fs.statSync(target).dev !== fs.statSync(drive).dev) return false;
-  const host = path.join(SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const r = spawnSync(host, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `[IO.DriveInfo]::new('${drive[0]}').DriveFormat`], { encoding: "utf8", windowsHide: true });
-  return r.stdout?.trim() === "NTFS";
 }
 
 /**
@@ -210,7 +240,7 @@ export function leftoverNote(c: Ctx, target: string, noRecovery: string): string
   const stayed = files ? `${files} file${files === 1 ? "" : "s"} stayed in ${target}, the first is ${first}` : `empty folders stayed in ${target}`;
   const windows = process.platform === "win32";
   const home = c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
-  const why = windows ? noRecovery || (supportedVolume(target) ? "" : "it needs an NTFS volume with a drive letter") : "it is for Windows";
+  const why = windows ? noRecovery : "it is for Windows";
   // cmd gets the path in double quotes of its own: without them it ends a path without a space at an "&".
   const rd = `cmd /c 'rd /s /q "\\\\?\\${target.replace(/'/g, "''")}"'`;
   const next = !why
@@ -223,14 +253,14 @@ function readEvidence(c: Ctx, target: string): Evidence | null {
   const file = evidenceFile(c, target);
   const info = stat(file);
   if (!info) return null;
-  if (!info.isFile() || info.size > 16_000_000n) throw new Error("unsupported recovery evidence file");
+  if (!info.isFile() || info.size > 64_000_000n) throw new Error("unsupported recovery evidence file");
   return evidenceSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
 }
 
 function assertDeregistered(c: Ctx, evidence: Evidence, repo: RepoProfile): void {
   const common = gitDirectory(c, repo.base, "--git-common-dir");
   if (!samePath(common, evidence.common) || !samePath(path.dirname(evidence.admin), path.join(common, "worktrees")) ||
-      identity(fs.lstatSync(common, { bigint: true })) !== evidence.commonIdentity) {
+      identity(fs.lstatSync(common, { bigint: true }), false) !== evidence.commonIdentity) {
     throw new Error("recorded repository identity does not match the current profile");
   }
   if (isRegistered(c, repo, evidence.target) || stat(evidence.admin)) {
@@ -258,26 +288,20 @@ function assertIdle(c: Ctx, target: string): void {
 function verifiedInventory(target: string, evidence: Evidence): Entry[] {
   const previous = new Map(evidence.entries.map((entry) => [entry.name, entry]));
   if (previous.size !== evidence.entries.length) throw new Error("ambiguous recovery inventory");
-  const entries = inventory(target);
+  const entries = inventory(target, { previous });
   for (const entry of entries) {
     const before = previous.get(entry.name);
     if (!before || entry.directory !== before.directory || entry.identity !== before.identity) {
       throw new Error("directory or entry is new, changed, or has a different filesystem identity");
     }
+    entry.file = before.file;
   }
   return entries;
 }
 
 async function removePinned(root: string, target: string, entries: Entry[], confirm: () => void): Promise<void> {
-  const { SystemRoot, TEMP, TMP } = process.env;
-  if (!SystemRoot || !path.isAbsolute(SystemRoot)) throw new Error("Windows backend unavailable");
-  const system = path.join(SystemRoot, "System32");
-  const host = path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
-  const helper = fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url));
-  const child = spawn(host, ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", helper], {
-    cwd: system, windowsHide: true, timeout: 120_000,
-    env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system },
-  });
+  const { host, args, options } = helper();
+  const child = spawn(host, args, { ...options, stdio: "pipe" });
   const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
   child.on("error", () => {}); // A failed spawn also closes, without the acknowledgements.
   child.stdin.on("error", () => {}); // The verifier can refuse before it reads stdin.
@@ -300,7 +324,7 @@ async function removePinned(root: string, target: string, entries: Entry[], conf
       }
     }
     if (await closed !== 0 || !removed) {
-      throw new Error(/^[a-zA-Z0-9 (),]{1,100}$/.test(reason.trim()) ? reason.trim() : "safe Windows deletion backend unavailable or interrupted");
+      throw new Error(refusal(reason));
     }
   } finally {
     lines.close();
@@ -324,9 +348,9 @@ export async function recoverResidual(c: Ctx, requested: string, yes: boolean): 
     if (!repo || !samePath(evidence.target, target) || !samePath(evidence.root, root)) throw new Error("recorded recovery scope does not match");
     assertDeregistered(c, evidence, repo);
     assertIdle(c, target);
-    const entries = verifiedInventory(target, evidence);
+    const entries = verifiedInventory(evidence.target, evidence);
     if (!yes) return result("ready", "verified residual inventory and Git deregistration (Windows file sharing checked on apply)");
-    await removePinned(root, target, entries, () => {
+    await removePinned(root, evidence.target, entries, () => {
       assertDeregistered(c, evidence, repo);
       assertIdle(c, target);
       if (JSON.stringify(readEvidence(c, target)) !== JSON.stringify(evidence)) throw new Error("cleanup evidence changed during recovery");

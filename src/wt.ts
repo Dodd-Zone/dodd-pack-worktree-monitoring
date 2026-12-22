@@ -1096,7 +1096,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     }
     if (process.platform === "win32" && e.kind === "wt") {
       try {
-        evidence = prepareResidual(c, repo, e);
+        evidence = prepareResidual(c, repo, e, found.links);
       } catch (error) {
         noRecovery = (error as Error).message;
       }

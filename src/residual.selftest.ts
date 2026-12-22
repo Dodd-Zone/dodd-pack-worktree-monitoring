@@ -88,9 +88,16 @@ async function handleBoundaryFixture() {
     if (s.isFile()) id.push(s.size, s.mtimeNs, s.ctimeNs);
     return { name, directory: s.isDirectory(), identity: id.join(":") };
   }
-  const manifest = () => JSON.stringify({ root: ancestor, target: dir, entries: ["", name].map(entry) });
   const helper = fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url));
   const args = ["-NoProfile", "-NonInteractive", "-File", helper];
+  let refs = false;
+  function manifest(change = (id: string) => id) {
+    const body = { root: ancestor, target: dir, entries: ["", name].map(entry) };
+    const p = spawnSync("powershell.exe", args, { input: JSON.stringify({ ...body, identify: true }) + "\n", encoding: "utf8", windowsHide: true, timeout: 30_000 });
+    const [system, ...ids] = p.stdout.trim().split(/\r?\n/);
+    refs = system === "ReFS";
+    return JSON.stringify({ ...body, entries: body.entries.map((e, i) => refs ? { ...e, file: change(ids[i]) } : e) });
+  }
   const stale = manifest();
   fs.renameSync(source, file);
   function refused(input: string, reason: RegExp) {
@@ -116,8 +123,16 @@ async function handleBoundaryFixture() {
   }
   const link = path.join(tmp, "second-link");
   fs.linkSync(file, link);
-  refused(manifest(), /link count/);
+  const linked = JSON.stringify({ root: ancestor, target: dir, entries: ["", name].map(entry) });
+  refused(linked, /link count|128-bit file ID/);
   fs.unlinkSync(link);
+  // ReFS promises only the 128-bit file ID to be unique, so there a wrong or missing one refuses.
+  const wrong = manifest((id) => id.replace(/.$/, (c) => (c === "0" ? "1" : "0")));
+  if (refs) {
+    refused(wrong, /different file ID/);
+    refused(manifest(() => ""), /missing 128-bit file ID/);
+    console.log("ok: on ReFS a file with another 128-bit ID survives");
+  }
 
   put(source, "next version");
   async function applyPinned(writer: () => void, status: number) {
@@ -255,6 +270,56 @@ try {
     assert.equal(recover(0, target, "--yes").status, "absent");
     assert.equal(git(base, "branch", "--list", "feat/fixture"), "feat/fixture");
     console.log("ok: recovery removes the verified directory after unlock and repeating it is harmless");
+
+    // What an installed worktree holds: files hard linked to a store outside it, one file under two names,
+    // read-only files, a link to a folder, and paths over 260 characters.
+    put(path.join(base, ".git", "info", "exclude"), "deps\n");
+    const full = path.join(root, "app", "full");
+    const deps = path.join(full, "deps");
+    const store = path.join(tmp, "store");
+    const deep = path.join(deps, ..."abcdefgh".split("").map((c) => c.repeat(40)), "deep.txt");
+    async function leaveBehind() {
+      wt(0, "create", "app", "full", "--no-fetch");
+      for (const name of ["shared.txt", "read-only.txt"]) {
+        put(path.join(store, name), "store\n");
+        fs.mkdirSync(deps, { recursive: true });
+        fs.linkSync(path.join(store, name), path.join(deps, name));
+      }
+      fs.linkSync(path.join(store, "shared.txt"), path.join(deps, "again.txt"));
+      fs.chmodSync(path.join(store, "read-only.txt"), 0o444);
+      put(path.join(deps, "own.txt"), "own\n");
+      fs.chmodSync(path.join(deps, "own.txt"), 0o444);
+      put(deep, "deep\n");
+      fs.symlinkSync(outside, path.join(deps, "folder"), "junction");
+      // Git deletes in name order and goes on after a failure: hold one file of each kind.
+      const release = await holdFixture(["shared.txt", "again.txt", "read-only.txt", "own.txt"].map((name) => path.join(deps, name)).concat("\\\\?\\" + deep));
+      const removal = wt(1, "cleanup", "--yes", "--min-age", "0").removable[0];
+      await release();
+      assert.match(removal.notes.at(-1), /but 5 files stayed in .* cleanup --recover /, JSON.stringify(removal.notes));
+      assert(!fs.existsSync(path.join(deps, "folder")));
+    }
+    const kept = () => {
+      for (const name of ["shared.txt", "read-only.txt"]) assert.equal(fs.readFileSync(path.join(store, name), "utf8"), "store\n");
+      assert.equal(fs.readFileSync(path.join(outside, "sentinel.txt"), "utf8"), "sentinel");
+    };
+    await leaveBehind();
+    const shared = path.join(deps, "shared.txt");
+    fs.renameSync(shared, shared + ".old");
+    fs.copyFileSync(path.join(store, "shared.txt"), shared);
+    fs.unlinkSync(shared + ".old");
+    assert.match(recover(1, full, "--yes").message, /different filesystem identity/, "another file with the same content");
+    fs.unlinkSync(shared);
+    fs.linkSync(path.join(store, "shared.txt"), shared);
+    fs.linkSync(path.join(store, "shared.txt"), path.join(deps, "third.txt"));
+    assert.match(recover(1, full, "--yes").message, /new, changed/, "a name that was not there before Git's removal");
+    fs.unlinkSync(path.join(deps, "third.txt"));
+    fs.symlinkSync(outside, path.join(deps, "folder"), "junction");
+    assert.match(recover(1, full, "--yes").message, /link, redirection/, "the link is back");
+    fs.unlinkSync(path.join(deps, "folder"));
+    assert.equal(recover(0, full, "--yes").status, "removed");
+    assert(!fs.existsSync(full));
+    kept();
+    console.log("ok: hard links, read-only files and long paths are recovered; the other names, and a linked folder, keep their content");
   }
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

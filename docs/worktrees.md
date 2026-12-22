@@ -558,20 +558,32 @@ outcome. An older undo ledger line or a worktree creation record alone cannot
 authorize recovery.
 
 Every remaining entry must match its saved filesystem identity. A replaced
-directory, new or changed entry, link, hard link, or unsupported filesystem
-identity makes recovery refuse. The inventory is capped at 25,000 entries and
+directory, new or changed entry, link, or unsupported filesystem
+identity makes recovery refuse. The links cleanup saw before Git's removal are not
+in the inventory, because cleanup removes them itself; one that is there during recovery
+makes it refuse. The inventory is capped at 100,000 entries and
 64 levels, and records metadata without reading file contents.
 
-Apply requires a local fixed NTFS volume, a canonical drive-letter path and
-Windows PowerShell with permission to load the bundled C# source. The helper
+A file with several names (a package store hard links its files into `node_modules`) and a
+read-only file can be recovered. Only the name in the worktree goes: the other names keep
+the content. For these files the change time and the number of names are not compared,
+because deleting another name changes both. File ID, creation time, size and write time are.
+
+Apply requires a local fixed NTFS or ReFS volume, which can be mounted as a folder, a
+canonical path that starts with a drive letter, and
+Windows PowerShell with permission to load the bundled C# source. ReFS promises only its
+128-bit file ID to be unique, so there cleanup saves that ID of every entry before Git's
+removal, and recovery reads it again through the handle that deletes the entry. The helper
 walks from the volume GUID root, opening each ancestor with read sharing only.
 It requests exclusive handles to the residual directory and every surviving
 entry. Through those handles it checks the normalized path, attributes, link
-count for files, volume serial, file ID and recorded timestamps and sizes.
+count for files with one name, volume serial, file ID and recorded timestamps and sizes.
+A file with several names inside the worktree can have one exclusive handle only: it is held
+under its last name, then opened and checked again for each earlier one.
 It enumerates the pinned directories to verify their contents. With the handles
 held, the CLI rechecks Git deregistration, session presence and the persisted
 evidence before it authorizes removal.
-Unsupported filesystems, read-only entries, conflicting opens and unavailable
+Unsupported filesystems, read-only folders, conflicting opens and unavailable
 native calls cause refusal. A successful preview does not acquire these handles.
 
 Removal works from children to parents. Each disposition uses the handle that
