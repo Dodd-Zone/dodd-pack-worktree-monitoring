@@ -4,6 +4,15 @@ Worktrees pack (`Dodd-Zone/dodd-pack-worktree-monitoring`). Each release has its
 
 ## Unreleased
 
+## 0.4.6 (2026-12-22)
+
+- **Changed:** Support Dodd 0.65.x — host.core is >=0.60.0 <0.66.0. The minimum core version is unchanged.
+- **Changed:** The README has a new banner with the green and platinum logo, and a version of it for phones.
+
+### Upgrade notes
+
+None.
+
 ## 0.4.5 (2026-12-22)
 
 - **Security:** Sign-in details stay out of worktree output — `dodd wt` masks the user info of remote URLs and known token shapes in what it prints, saves as evidence, returns over MCP and puts into a PR body, and prints the add-folder commands with each path quoted as one argument.
