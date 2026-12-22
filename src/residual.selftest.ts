@@ -301,6 +301,7 @@ try {
     }
     const kept = () => {
       for (const name of ["shared.txt", "read-only.txt"]) assert.equal(fs.readFileSync(path.join(store, name), "utf8"), "store\n");
+      assert(!(fs.statSync(path.join(store, "read-only.txt")).mode & 0o200), "the other name stays read-only");
       assert.equal(fs.readFileSync(path.join(outside, "sentinel.txt"), "utf8"), "sentinel");
     };
     await leaveBehind();
