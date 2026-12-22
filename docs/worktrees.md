@@ -214,6 +214,33 @@ So an agent reads the repo's `CLAUDE.md` and `AGENTS.md` itself after adding
 the folder, and runs the repo's checks itself, since its hooks do not run. The
 text lives in `services/wt/src/add-folder.ts`.
 
+A path that needs quotes is printed as one argument: by the Windows argument rule
+on Windows (double quotes), in single quotes elsewhere. Other paths are printed as they are.
+
+## What is masked
+
+`***` replaces two kinds of values (`src/mask.ts`):
+
+- the user info of a URL: `https://***@host/owner/name`. The rest of the URL stays, and so
+  does the login `git` (`git@github.com:owner/name`, `ssh://git@host/...`);
+- known token shapes: GitHub (classic, fine-grained and app tokens), GitLab, Slack, AWS, Google,
+  npm, Stripe, Telegram and model provider keys, JSON web tokens, the value of a Basic or Bearer
+  `Authorization` header, and private key blocks (PGP ones too) up to their END line. A block with
+  no END line is masked up to the last line that looks like part of the key.
+
+A repository or branch name that only starts like a token (`sk-admin-dashboard-frontend`) stays,
+because its parts are words.
+
+This covers the profile remotes wt prints, profile errors that quote the file, the output of the
+commands it runs (setup, verify, git and gh), the evidence files, the `--json` and MCP results that quote them, and the title and
+body of the PR `wt land` opens, your `--body-file` text included. Output is masked before it is
+cut to its last lines.
+
+Not recognized: a password that stands alone, with no URL and no known shape, and one with a raw
+`<`, `>`, `"`, backtick or space in a URL that is not in single quotes (Git's own messages quote it).
+A command line written in a profile is shown as written outside the PR body: keep such values in
+the environment.
+
 ## Verify
 
 ```

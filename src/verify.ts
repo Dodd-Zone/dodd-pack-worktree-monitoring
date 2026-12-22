@@ -19,6 +19,7 @@ import { writeFileAtomic } from "./core.ts";
 import { stateDirOf } from "./core.ts";
 import { git, gitOut, runShell, tail } from "./exec.ts";
 import { globToRegExp, matchesAny } from "./glob.ts";
+import { maskText } from "./mask.ts";
 import type { RepoProfile } from "./profiles.ts";
 import { readPin, type CheckPinInfo } from "./pin.ts";
 import { context, repoForPath, type VerifyEvidence, type WtOptions } from "./wt.ts";
@@ -278,7 +279,7 @@ export function gamingCheck(wt: string, baseRef: string, env: NodeJS.ProcessEnv,
   for (const [f, lines] of added) {
     for (const marker of SKIP_MARKERS) {
       const hit = lines.find((l) => marker.re.test(l));
-      if (hit) all.push({ kind: "skip-marker", file: f, detail: `added ${marker.label}: ${hit.trim().slice(0, 120)}` });
+      if (hit) all.push({ kind: "skip-marker", file: f, detail: `added ${marker.label}: ${maskText(hit).trim().slice(0, 120)}` });
     }
   }
 
@@ -319,7 +320,7 @@ export function gamingCheck(wt: string, baseRef: string, env: NodeJS.ProcessEnv,
   if (head && head !== mergeBase) {
     const msg = gitOut(wt, ["log", "-1", "--format=%B"], env) ?? "";
     const m = ALLOW_RE.exec(msg);
-    if (m) allowed = m[1].trim();
+    if (m) allowed = maskText(m[1]).trim();
   }
   return { mergeBase, findings, ...(info.length ? { info } : {}), allowed, ok: findings.length === 0 || allowed !== null };
 }
