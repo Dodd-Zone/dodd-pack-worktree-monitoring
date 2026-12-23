@@ -57,8 +57,30 @@ __export(provider_exports, {
   whenText: () => whenText
 });
 module.exports = __toCommonJS(provider_exports);
+var import_node_fs2 = __toESM(require("node:fs"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
+
+// src/fsstate.ts
 var import_node_fs = __toESM(require("node:fs"), 1);
 var import_node_path = __toESM(require("node:path"), 1);
+function pathState(target) {
+  for (let p = target; ; p = import_node_path.default.dirname(p)) {
+    let stat;
+    try {
+      stat = import_node_fs.default.statSync(p);
+    } catch (e) {
+      const code = e?.code;
+      if (code === "EACCES" || code === "EPERM") return "denied";
+      if (code !== "ENOENT" && code !== "ENOTDIR") return "blocked";
+      if (import_node_path.default.dirname(p) === p) return "missing";
+      continue;
+    }
+    if (p === target) return stat.isDirectory() ? "dir" : "file";
+    return stat.isDirectory() ? "missing" : "blocked";
+  }
+}
+
+// src/provider.ts
 var SOURCE = "worktrees";
 var PAGE_HREF = "/packs/worktree-monitoring/worktrees";
 var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
@@ -87,7 +109,7 @@ function stampOf(iso) {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 var whenText = (iso, now) => Number.isFinite(Date.parse(iso)) ? `${agoText(iso, now)} (${stampOf(iso)})` : agoText(iso, now);
-var label = (r) => r.branch ?? import_node_path.default.basename(r.path);
+var label = (r) => r.branch ?? import_node_path2.default.basename(r.path);
 var PATH_COLUMN_CHARS = 20;
 function shortPath(p, max = PATH_COLUMN_CHARS) {
   const slashed = p.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -97,7 +119,8 @@ function shortPath(p, max = PATH_COLUMN_CHARS) {
   while (parts.length && `\u2026/${parts[parts.length - 1]}/${tail}`.length <= max) tail = `${parts.pop()}/${tail}`;
   return tail.length + 2 > max ? `${tail.slice(0, max - 1)}\u2026` : `\u2026/${tail}`;
 }
-var nothingToLand = (r) => r.pr?.state !== "OPEN" && (r.pr?.state === "MERGED" || r.mergedIntoBase === true) && r.dirty === 0 && r.unpushed === 0;
+var nothingToLand = (r) => r.pr?.state !== "OPEN" && (mergedByPr(r) || r.mergedIntoBase === true) && r.dirty === 0 && r.unpushed === 0;
+var mergedByPr = (r) => r.pr?.state === "MERGED" && r.prHasHead !== false && r.prHasHead !== null;
 var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
 function stateCells(r, now = Date.now()) {
   const c = [r.managed ? chip("Managed", { icon: "folder" }) : chip("External", { icon: "link", quiet: true })];
@@ -300,38 +323,61 @@ function factOf(r) {
     changed: r.dirty ?? null,
     unpushed: r.unpushed ?? null,
     merged: nothingToLand(r),
-    removable: r.cleanup.eligible === true,
+    removable: r.cleanup.eligible === true && r.dirty === 0 && r.unpushed === 0,
     missing: r.missing === true,
     task: r.linkedTask ?? null,
     session: r.session ?? null,
     changedAt: null
   };
 }
+var prNotKnown = (r) => !!r.branch && r.missing !== true && r.mergedIntoBase !== true && (r.pr === void 0 || (r.pr?.state === "MERGED" || r.pr?.state === "CLOSED") && typeof r.prHasHead !== "boolean");
 function gapsOf(scan) {
   const out = [];
   if (scan.error) out.push(scan.rows.length ? "The last scan failed; these rows are from an earlier one." : "The last scan failed.");
   if (scan.prError) out.push("Pull request states could not be read.");
-  const denied = Array.isArray(scan.skipped) ? scan.skipped.filter((s) => s?.reason === "EACCES" || s?.reason === "EPERM").length : 0;
+  const skipped = Array.isArray(scan.skipped) ? scan.skipped : [];
+  const count = (...reasons) => skipped.filter((s) => reasons.includes(s?.reason)).length;
+  const many = (n, one, more) => (n === 1 ? one : more).replace("#", String(n));
+  const denied = count("EACCES", "EPERM");
   if (denied) out.push(`Not allowed to read worktree folders: ${denied}.`);
+  const unreadFolders = count("worktree folder unreadable");
+  if (unreadFolders) out.push(many(unreadFolders, "# worktree folder couldn't be read.", "# worktree folders couldn't be read."));
+  const gone = count("base clone not found");
+  if (gone) out.push(many(gone, "# repository wasn't found, so its worktrees may be missing.", "# repositories weren't found, so their worktrees may be missing."));
+  const shut = count("base clone not allowed");
+  if (shut) out.push(many(shut, "Not allowed to read # repository, so its worktrees may be missing.", "Not allowed to read # repositories, so their worktrees may be missing."));
+  const broken = count("base clone unreadable");
+  if (broken) out.push(many(broken, "# repository couldn't be read, so its worktrees may be missing.", "# repositories couldn't be read, so their worktrees may be missing."));
+  if (count("records denied")) out.push("Not allowed to read the worktree records, so sessions and tasks may be missing.");
+  if (count("records unreadable", "records damaged")) out.push("The worktree records can't be read in full, so sessions and tasks may be missing.");
+  const unknown = scan.rows.filter(prNotKnown).length;
+  if (unknown) out.push(many(unknown, "The pull request of # worktree isn't known.", "The pull request of # worktrees isn't known."));
   return out;
 }
 function resultOf(scan, now = Date.now(), unread = []) {
-  const worktreeFacts = { unread: scan ? [...unread, ...gapsOf(scan)] : unread };
+  const at = scan ? Date.parse(scan.at) : NaN;
+  const worktreeFacts = { unread: scan ? [...unread, ...gapsOf(scan), ...Number.isNaN(at) ? ["The time of the scan can't be read."] : []] : unread };
   if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now.", worktreeFacts };
   const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...r.created ? { age_iso: r.created } : {}, worktree: factOf(r) }));
-  const stale = now - Date.parse(scan.at) > STALE_AFTER_MS;
-  return { rows, cached: true, fetchedAt: scan.at, stale, ...scan.error && !scan.rows.length ? { error: scan.error } : {}, table: tableOf(scan, now), worktreeFacts };
+  const stale = Number.isNaN(at) || now - at > STALE_AFTER_MS;
+  return { rows, cached: true, ...Number.isNaN(at) ? {} : { fetchedAt: scan.at }, stale, ...scan.error && !scan.rows.length ? { error: scan.error } : {}, table: tableOf(scan, now), worktreeFacts };
 }
 function readScanFile(file) {
   const failed = (reason) => ({ scan: null, unread: [reason] });
   let text;
   try {
-    if (import_node_fs.default.statSync(file).size > MAX_SCAN_BYTES) return failed("The scan file is too large to read.");
-    text = import_node_fs.default.readFileSync(file, "utf8");
+    if (import_node_fs2.default.statSync(file).size > MAX_SCAN_BYTES) return failed("The scan file is too large to read.");
+    text = import_node_fs2.default.readFileSync(file, "utf8");
   } catch (e) {
     const code = e?.code;
-    if (code === "ENOENT" || code === "ENOTDIR") return { scan: null, unread: [] };
-    return failed(code === "EACCES" || code === "EPERM" ? "Not allowed to read the scan file." : "The scan file could not be opened.");
+    const denied = "Not allowed to read the scan file.";
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      const state = pathState(file);
+      if (state === "missing") return { scan: null, unread: [] };
+      if (state === "blocked") return failed("A file stands where the scan's folder should be.");
+      if (state === "denied") return failed(denied);
+    }
+    return failed(code === "EACCES" || code === "EPERM" ? denied : "The scan file could not be opened.");
   }
   try {
     const scan = JSON.parse(text);
@@ -346,7 +392,7 @@ function readScanFile(file) {
 var readScan = (file) => readScanFile(file).scan;
 var version = 1;
 function createDashboardProvider(context) {
-  const file = import_node_path.default.join(import_node_path.default.dirname(context.cacheDir), "packs", "worktree-monitoring", "scan.json");
+  const file = import_node_path2.default.join(import_node_path2.default.dirname(context.cacheDir), "packs", "worktree-monitoring", "scan.json");
   const result = () => {
     const read = readScanFile(file);
     return resultOf(read.scan, Date.now(), read.unread);

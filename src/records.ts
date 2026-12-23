@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { stateDirOf } from "./core.ts";
+import { pathState } from "./fsstate.ts";
 import { normPath } from "./profiles.ts";
 
 export interface WorktreeRecord {
@@ -54,20 +55,30 @@ export function appendLedger(home: string, line: LedgerLine): void {
   appendLine(ledgerFile(home), line);
 }
 
+/** Why the records could not be read, or not all of them. No file yet is not a gap. */
+export type RecordsGap = "denied" | "unreadable" | "damaged";
+
 /** The merged record per worktree path (later lines override earlier fields). */
-export function readRecords(home: string): Map<string, WorktreeRecord> {
+export function readRecords(home: string, onGap?: (gap: RecordsGap) => void): Map<string, WorktreeRecord> {
   const out = new Map<string, WorktreeRecord>();
   let text = "";
   try {
     text = fs.readFileSync(recordsFile(home), "utf8");
-  } catch {
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code === "EACCES" || code === "EPERM") onGap?.("denied");
+    else if (pathState(recordsFile(home)) !== "missing") onGap?.("unreadable");
     return out;
   }
+  let damaged = false;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
       const rec = JSON.parse(line) as WorktreeRecord;
-      if (!rec || typeof rec.path !== "string") continue;
+      if (!rec || typeof rec.path !== "string") {
+        damaged = true;
+        continue;
+      }
       const key = normPath(rec.path);
       if (rec.event === "create") {
         out.set(key, rec);
@@ -78,9 +89,10 @@ export function readRecords(home: string): Map<string, WorktreeRecord> {
       for (const [k, v] of Object.entries(rec)) if (v !== undefined && v !== null) (merged as unknown as Record<string, unknown>)[k] = v;
       out.set(key, merged);
     } catch {
-      // a torn or foreign line: skip it
+      damaged = true; // a torn or foreign line: skip it
     }
   }
+  if (damaged) onGap?.("damaged");
   return out;
 }
 

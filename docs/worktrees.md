@@ -502,13 +502,18 @@ A worktree is removed only when **all** of these hold:
 
 - it is clean (`git status --porcelain` empty);
 - it has no unpushed commits (every commit is on some remote ref);
-- its branch is merged into `baseRef`, or its PR is merged or closed (squash merges count through the PR);
+- its branch is merged into `baseRef`, or its PR is merged or closed (squash merges count through the PR)
+  **and holds HEAD**: HEAD is the PR's last commit or came before it. Work committed after the merge, pushed
+  or not, keeps the worktree (`new commits after PR #n was merged`). When the PR's last commit is not in the
+  clone, `gh pr view` is asked for the PR's commits; when that can't be told either, the worktree is kept
+  (`can't tell whether PR #n holds the last commit`);
 - it is at least `cleanupMinAgeDays` old (default 3; `--min-age` overrides), so a fresh, empty worktree is never swept away;
 - it is not a base clone or a `protected` path.
 
 Everything else is listed under **Needs attention** with the reason:
 uncommitted, unpushed, pushed but not merged (PR open; `, stale Nd` after 7
-days with no activity on the PR), not merged with no PR,
+days with no activity on the PR), not merged with no PR, a merged or closed PR
+that does not hold HEAD (or may not),
 PR state unknown (gh unavailable), younger than the minimum age, registered but
 missing on disk (`git worktree prune`), or a folder under `wtRoot` that is not a
 registered worktree.
@@ -583,9 +588,9 @@ writes `content/ops-runs/worktree-health/YYYY-MM/YYYY-MM-DD-worktree-health.md`:
   `undo` command from its would-be ledger line;
 - **Needs attention**: every kept worktree that needs a person, listed once
   under its most serious reason (uncommitted, unpushed, an open PR with no
-  activity for `STALE_PR_DAYS` (7) days, not merged with no PR, PR state
-  unknown, missing on disk, not registered, other), with all its reasons on the
-  line;
+  activity for `STALE_PR_DAYS` (7) days, not merged with no PR, a merged or
+  closed PR that may not hold the last commit, PR state unknown, missing on
+  disk, not registered, other), with all its reasons on the line;
 - **Information only**: the kept worktrees with nothing to do yet: an open PR
   with activity in the last 7 days (or no `updatedAt`), and the ones that are
   only younger than the minimum age. This is the attention report's open-PR
@@ -637,7 +642,7 @@ an **action** (something to do) or information:
 | unpushed (n) | commits on no remote ref | yes |
 | folder missing / not a registered worktree | prunable entry, or a folder under `wtRoot` git does not know | yes |
 | not pushed / pushed, no PR | commits ahead of `baseRef`, not merged, `gh` finds no PR | yes |
-| merged: cleanup can remove it | PR merged or closed, or merged into `baseRef` with the branch on the remote | yes, when clean and pushed |
+| merged: cleanup can remove it | PR merged or closed and holding HEAD, or merged into `baseRef` with the branch on the remote | yes, when clean and pushed |
 | no commits yet | HEAD has nothing beyond `baseRef`, no remote branch, no PR | only when older than `cleanupMinAgeDays` |
 | PR open, stale Nd | an open PR with no activity for `STALE_PR_DAYS` (7) days or more: gh's `updatedAt` (commits, comments, reviews, edits) | yes |
 | pushed, PR open, not merged | an open PR with activity in the last 7 days, or no `updatedAt` (an older scan) | no |
@@ -702,13 +707,17 @@ worktree fail.
 
 Besides its table, the dashboard provider puts `worktree` on each row of its source:
 `repo`, `project`, `branch`, `path`, `changed` (uncommitted files), `unpushed`, `merged`
-(nothing is left to land: merged or already in the base, with nothing uncommitted or
-unpushed, also a new worktree without a commit), `removable` (the cleanup policy would
-remove it), `missing`, `task`, `session` (the one that made it) and `changedAt` (null: the
+(nothing is left to land: a merged PR that holds HEAD, or HEAD already in the base, with
+nothing uncommitted or unpushed, also a new worktree without a commit), `removable` (the
+cleanup policy would remove it, and `changed` and `unpushed` are 0), `missing` (only when
+the folder is not there), `task`, `session` (the one that made it) and `changedAt` (null: the
 scan does not record the last commit). `worktreeFacts.unread` on the result says what could
-not be read, without paths: a damaged, too large or not allowed scan file, rows left out, a
-failed scan, unknown PR states, folders the scan may not read. A core that does not know
-these fields ignores them. Nothing else in the answer changes.
+not be read, without paths: a damaged, too large or not allowed scan file, or a file where its
+folder should be; rows left out; an unreadable time of the scan; a failed scan; repositories
+and worktree folders that were not found or could not be read; worktree records that could not
+be read; and how many worktrees have a pull request that isn't known (`gh` failing or not
+installed, or a scan made before the pack recorded which commit a PR holds). A core that does
+not know these fields ignores them. Nothing else in the answer changes.
 
 ## State files
 

@@ -17,6 +17,7 @@ import { gh, ghDisabled, ghTokenFor, git, gitOut, runShell, tail } from "./exec.
 import { maskText, safeRemote } from "./mask.ts";
 import { findRepo, loadProfiles, normPath, ownerRepo, ProfileError, samePath, type Profiles, type RepoProfile } from "./profiles.ts";
 import { projectScope, scopeProfiles } from "./scope.ts";
+import { pathState } from "./fsstate.ts";
 import { appendLedger, appendRecord, callerSession, readRecords, type LedgerLine, type WorktreeRecord } from "./records.ts";
 import { askDecision, listDecisions } from "./core.ts";
 import { findProject, loadTaskSettings, openTaskStore } from "./core.ts";
@@ -355,6 +356,8 @@ export interface PrInfo {
   state: string;
   url: string;
   isDraft?: boolean;
+  /** The last commit of the PR's branch, as GitHub has it. */
+  headRefOid?: string;
   /** gh's updatedAt: the PR's last activity (commit, comment, review, edit). Missing in scans made before this field. */
   updatedAt?: string;
 }
@@ -392,6 +395,9 @@ export interface WtEntry {
   mergedIntoBase: boolean | null;
   /** null: no PR; undefined: unknown (gh unavailable or no branch). */
   pr: PrInfo | null | undefined;
+  /** Only for a merged or closed PR: whether it holds HEAD (true), HEAD has work it does not (false),
+   *  or that can't be told (null). Missing in scans made before this field. */
+  prHasHead?: boolean | null;
   task: string | null;
   session: string | null;
   harness: string | null;
@@ -408,9 +414,10 @@ interface PorcelainEntry {
   prunable: boolean;
 }
 
-function worktreeList(base: string, env: NodeJS.ProcessEnv): PorcelainEntry[] {
+/** The clone's worktrees, or null when git cannot list them. */
+function worktreeList(base: string, env: NodeJS.ProcessEnv): PorcelainEntry[] | null {
   const out = gitOut(base, ["worktree", "list", "--porcelain"], env);
-  if (out === null) return [];
+  if (out === null) return null;
   const entries: PorcelainEntry[] = [];
   let cur: PorcelainEntry | null = null;
   for (const line of out.split(/\r?\n/)) {
@@ -454,6 +461,7 @@ export function prAssigneeFor(c: Ctx, repo: RepoProfile): string {
 class PrLookup {
   private available: boolean | null = null;
   private cache = new Map<string, PrInfo | null | undefined>();
+  private commits = new Map<string, string[] | null>();
   constructor(private env: NodeJS.ProcessEnv) {}
   get(repo: RepoProfile, branch: string | null): PrInfo | null | undefined {
     if (!branch) return undefined;
@@ -463,7 +471,7 @@ class PrLookup {
     if (this.cache.has(key)) return this.cache.get(key);
     let result: PrInfo | null | undefined = undefined;
     if (this.available !== false) {
-      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt", "--limit", "5"], repoGhEnv(repo, this.env));
+      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt,headRefOid", "--limit", "5"], repoGhEnv(repo, this.env));
       if (r === null) this.available = false;
       else if (r.code === 0) {
         this.available = true;
@@ -479,10 +487,54 @@ class PrLookup {
     this.cache.set(key, result);
     return result;
   }
+
+  /** Whether a merged or closed PR holds `head`: it is the PR's last commit or came before it; null when that can't be told. */
+  holds(repo: RepoProfile, pr: PrInfo, head: string | null): boolean | null {
+    const last = pr.headRefOid;
+    if (!head || !last || !/^[0-9a-f]{40,64}$/i.test(last)) return null;
+    if (last === head) return true;
+    if (gitOut(repo.base, ["cat-file", "-e", `${last}^{commit}`], this.env) !== null) {
+      const code = git(repo.base, ["merge-base", "--is-ancestor", head, last], this.env).code;
+      return code === 0 ? true : code === 1 ? false : null;
+    }
+    // Somebody moved the branch on GitHub, and that commit is not here: ask for the PR's commits.
+    const commits = this.commitsOf(repo, pr.number);
+    if (!commits) return null;
+    if (commits.includes(head)) return true;
+    // A full page may not be all of them.
+    return commits.length < 100 ? false : null;
+  }
+
+  private commitsOf(repo: RepoProfile, number: number): string[] | null {
+    const slug = ownerRepo(repo.remote);
+    if (!slug) return null;
+    const key = `${slug}#${number}`;
+    const cached = this.commits.get(key);
+    if (cached !== undefined) return cached;
+    let result: string[] | null = null;
+    try {
+      const r = gh(["pr", "view", String(number), "--repo", slug, "--json", "commits"], repoGhEnv(repo, this.env));
+      const rows = r && r.code === 0 ? (JSON.parse(r.stdout) as { commits?: { oid?: unknown }[] }).commits : undefined;
+      if (Array.isArray(rows)) result = rows.map((c) => String(c?.oid));
+    } catch {
+      result = null;
+    }
+    this.commits.set(key, result);
+    return result;
+  }
 }
 
 function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: string, kind: WtEntry["kind"], records: Map<string, WorktreeRecord>, prs: PrLookup): WtEntry {
-  const exists = fs.existsSync(wtPath);
+  // Only "not there" is missing. A folder that may not be read throws here, as any other read error does: the
+  // caller leaves the row out and names it, or stops the listing. A file in its place, or above it, is there.
+  let stat: fs.Stats | null = null;
+  try {
+    stat = fs.statSync(wtPath);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
+  }
+  const exists = stat !== null || pathState(wtPath) !== "missing";
   const rec = records.get(normPath(wtPath));
   const entry: WtEntry = {
     repo: repo.name,
@@ -490,7 +542,8 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     path: wtPath,
     kind,
     exists,
-    prunable: p?.prunable ?? false,
+    // git calls a file in the folder's place prunable too.
+    prunable: (p?.prunable ?? false) && (stat ? stat.isDirectory() : !exists),
     branch: p?.branch ?? null,
     head: p?.head ?? null,
     dirty: null,
@@ -506,7 +559,7 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     ageDays: null,
     isProtected: repo.protected.some((x) => samePath(x, wtPath)),
   };
-  const createdMs = rec?.created ? Date.parse(rec.created) : exists ? fs.statSync(wtPath).birthtimeMs || fs.statSync(wtPath).mtimeMs : NaN;
+  const createdMs = rec?.created ? Date.parse(rec.created) : stat ? stat.birthtimeMs || stat.mtimeMs : NaN;
   if (!Number.isNaN(createdMs)) {
     entry.ageDays = Math.max(0, (c.now().getTime() - createdMs) / 86_400_000);
     if (!entry.created) entry.created = new Date(createdMs).toISOString();
@@ -523,7 +576,10 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
   }
   if (gitOut(wtPath, ["rev-parse", "--verify", "--quiet", `${repo.baseRef}^{commit}`], c.env) !== null)
     entry.mergedIntoBase = git(wtPath, ["merge-base", "--is-ancestor", "HEAD", repo.baseRef], c.env).code === 0;
-  if (kind !== "base") entry.pr = prs.get(repo, entry.branch);
+  if (kind !== "base") {
+    entry.pr = prs.get(repo, entry.branch);
+    if (entry.pr && (entry.pr.state === "MERGED" || entry.pr.state === "CLOSED")) entry.prHasHead = prs.holds(repo, entry.pr, entry.head);
+  }
   return entry;
 }
 
@@ -543,7 +599,6 @@ export function list(args: ListArgs = {}, opts: WtOptions = {}): WtEntry[] {
 const volumeFolders = new Set(["system volume information", "$recycle.bin", "_devdrive-check"]);
 
 function listWith(c: Ctx, args: ListArgs): WtEntry[] {
-  const records = readRecords(c.home);
   const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
   const wtRoot = c.profiles.defaults.wtRoot;
   const out: WtEntry[] = [];
@@ -557,16 +612,26 @@ function listWith(c: Ctx, args: ListArgs): WtEntry[] {
     if (code !== "EPERM" && code !== "EACCES") throw error;
     skip(name, code);
   };
+  const records = readRecords(c.home, (gap) => skip("worktree records", `records ${gap}`));
   const add = (repo: RepoProfile, p: PorcelainEntry | null, dir: string, kind: WtEntry["kind"]) => {
     try {
-      out.push(describe(c, repo, p, dir, kind, records, prs));
+      const entry = describe(c, repo, p, dir, kind, records, prs);
+      out.push(entry);
+      // A worktree that is there but git can't read: the row stays, and the folder is named.
+      if (kind !== "unknown" && entry.exists && !entry.prunable && entry.dirty === null) skip(path.basename(dir), "worktree folder unreadable");
     } catch (error) {
       denied(path.basename(dir), error);
     }
   };
   for (const repo of c.profiles.repos) {
-    if (!isGitRepo(repo.base, c.env)) continue;
-    for (const p of worktreeList(repo.base, c.env)) {
+    // A clone that isn't listed is said: its worktrees would vanish without a word.
+    const clone = pathState(repo.base);
+    const listed = clone === "dir" && isGitRepo(repo.base, c.env) ? worktreeList(repo.base, c.env) : null;
+    if (!listed) {
+      skip(repo.name, `base clone ${clone === "missing" ? "not found" : clone === "denied" ? "not allowed" : "unreadable"}`);
+      continue;
+    }
+    for (const p of listed) {
       if (p.bare) continue;
       known.add(normPath(p.path));
       const kind: WtEntry["kind"] = samePath(p.path, repo.base) ? "base" : isUnder(p.path, wtRoot) ? "wt" : "other";
@@ -575,7 +640,7 @@ function listWith(c: Ctx, args: ListArgs): WtEntry[] {
     }
   }
   // Folders under <wtRoot>/<repo>/ that no profiled repo lists as a worktree.
-  if (fs.existsSync(wtRoot)) {
+  if (pathState(wtRoot) !== "missing") {
     for (const repoDir of fs.readdirSync(wtRoot, { withFileTypes: true })) {
       if (!repoDir.isDirectory()) continue;
       const repo = c.profiles.repos.find((r) => r.name.toLowerCase() === repoDir.name.toLowerCase());
@@ -626,7 +691,7 @@ export function status(wtPath: string, opts: WtOptions = {}): StatusResult {
   const c = context(opts);
   const abs = path.resolve(wtPath);
   const repo = repoForPath(c, abs);
-  const p = worktreeList(repo.base, c.env).find((x) => samePath(x.path, abs)) ?? null;
+  const p = (worktreeList(repo.base, c.env) ?? []).find((x) => samePath(x.path, abs)) ?? null;
   if (!p) throw new WtError(`${abs} is not registered as a worktree of ${repo.base}`);
   const kind: WtEntry["kind"] = samePath(abs, repo.base) ? "base" : isUnder(abs, c.profiles.defaults.wtRoot) ? "wt" : "other";
   const e = describe(c, repo, p, abs, kind, readRecords(c.home), new PrLookup(c.env));
@@ -971,8 +1036,12 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
   const prDone = e.pr && (e.pr.state === "MERGED" || e.pr.state === "CLOSED");
-  if (!e.mergedIntoBase && !prDone) {
-    if (e.pr && e.pr.state === "OPEN") {
+  // A finished PR vouches only for the commits it holds: work committed after it has not landed.
+  if (!e.mergedIntoBase && !(prDone && e.prHasHead === true)) {
+    if (e.pr && prDone) {
+      r.push(e.prHasHead === false ? `new commits after PR #${e.pr.number} was ${e.pr.state.toLowerCase()}` : `can't tell whether PR #${e.pr.number} holds the last commit`);
+    }
+    else if (e.pr && e.pr.state === "OPEN") {
       // Open blocks removal either way; the suffix marks one with no activity for STALE_PR_DAYS.
       const stale = prStaleDays(e.pr, now);
       r.push(`pushed, PR open (#${e.pr.number})${stale === null ? "" : `, stale ${stale}d`}`);
