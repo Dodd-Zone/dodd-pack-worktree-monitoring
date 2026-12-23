@@ -42,10 +42,12 @@ __export(provider_exports, {
   chipsOf: () => chipsOf,
   createDashboardProvider: () => createDashboardProvider,
   detailOf: () => detailOf,
+  factOf: () => factOf,
   needsOf: () => needsOf,
   prCells: () => prCells,
   quotePath: () => quotePath,
   readScan: () => readScan,
+  readScanFile: () => readScanFile,
   resultOf: () => resultOf,
   shortPath: () => shortPath,
   stampOf: () => stampOf,
@@ -289,27 +291,66 @@ function tableOf(scan, now = Date.now()) {
   };
 }
 var NO_SCAN = "No worktree scan yet. The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
-function resultOf(scan, now = Date.now()) {
-  if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now." };
-  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...r.created ? { age_iso: r.created } : {} }));
-  const stale = now - Date.parse(scan.at) > STALE_AFTER_MS;
-  return { rows, cached: true, fetchedAt: scan.at, stale, ...scan.error && !scan.rows.length ? { error: scan.error } : {}, table: tableOf(scan, now) };
+function factOf(r) {
+  return {
+    repo: r.repo,
+    project: r.project && r.project !== "?" ? r.project : null,
+    branch: r.branch ?? null,
+    path: r.path,
+    changed: r.dirty ?? null,
+    unpushed: r.unpushed ?? null,
+    merged: nothingToLand(r),
+    removable: r.cleanup.eligible === true,
+    missing: r.missing === true,
+    task: r.linkedTask ?? null,
+    session: r.session ?? null,
+    changedAt: null
+  };
 }
-function readScan(file) {
+function gapsOf(scan) {
+  const out = [];
+  if (scan.error) out.push(scan.rows.length ? "The last scan failed; these rows are from an earlier one." : "The last scan failed.");
+  if (scan.prError) out.push("Pull request states could not be read.");
+  const denied = Array.isArray(scan.skipped) ? scan.skipped.filter((s) => s?.reason === "EACCES" || s?.reason === "EPERM").length : 0;
+  if (denied) out.push(`Not allowed to read worktree folders: ${denied}.`);
+  return out;
+}
+function resultOf(scan, now = Date.now(), unread = []) {
+  const worktreeFacts = { unread: scan ? [...unread, ...gapsOf(scan)] : unread };
+  if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now.", worktreeFacts };
+  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...r.created ? { age_iso: r.created } : {}, worktree: factOf(r) }));
+  const stale = now - Date.parse(scan.at) > STALE_AFTER_MS;
+  return { rows, cached: true, fetchedAt: scan.at, stale, ...scan.error && !scan.rows.length ? { error: scan.error } : {}, table: tableOf(scan, now), worktreeFacts };
+}
+function readScanFile(file) {
+  const failed = (reason) => ({ scan: null, unread: [reason] });
+  let text;
   try {
-    if (import_node_fs.default.statSync(file).size > MAX_SCAN_BYTES) return null;
-    const scan = JSON.parse(import_node_fs.default.readFileSync(file, "utf8"));
-    if (scan?.version !== 1 || !Array.isArray(scan.rows) || typeof scan.at !== "string") return null;
+    if (import_node_fs.default.statSync(file).size > MAX_SCAN_BYTES) return failed("The scan file is too large to read.");
+    text = import_node_fs.default.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = e?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { scan: null, unread: [] };
+    return failed(code === "EACCES" || code === "EPERM" ? "Not allowed to read the scan file." : "The scan file could not be opened.");
+  }
+  try {
+    const scan = JSON.parse(text);
+    if (scan?.version !== 1 || !Array.isArray(scan.rows) || typeof scan.at !== "string") return failed("The scan file is damaged.");
     const rows = scan.rows.filter((r) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string" && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons));
-    return { ...scan, rows };
+    const left = scan.rows.length - rows.length;
+    return { scan: { ...scan, rows }, unread: left ? [`Damaged rows left out of the scan: ${left}.`] : [] };
   } catch {
-    return null;
+    return failed("The scan file is damaged.");
   }
 }
+var readScan = (file) => readScanFile(file).scan;
 var version = 1;
 function createDashboardProvider(context) {
   const file = import_node_path.default.join(import_node_path.default.dirname(context.cacheDir), "packs", "worktree-monitoring", "scan.json");
-  const result = () => resultOf(readScan(file));
+  const result = () => {
+    const read = readScanFile(file);
+    return resultOf(read.scan, Date.now(), read.unread);
+  };
   return {
     readSource: async (_id) => result(),
     cachedSource: (_id) => result(),
@@ -331,10 +372,12 @@ function createDashboardProvider(context) {
   chipsOf,
   createDashboardProvider,
   detailOf,
+  factOf,
   needsOf,
   prCells,
   quotePath,
   readScan,
+  readScanFile,
   resultOf,
   shortPath,
   stampOf,

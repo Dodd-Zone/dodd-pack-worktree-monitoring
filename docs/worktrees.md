@@ -698,6 +698,18 @@ Scans run git with `GIT_OPTIONAL_LOCKS=0`, so `git status` never takes
 `index.lock` and a scan cannot make another session's commit in the same
 worktree fail.
 
+## Facts for a project's page
+
+Besides its table, the dashboard provider puts `worktree` on each row of its source:
+`repo`, `project`, `branch`, `path`, `changed` (uncommitted files), `unpushed`, `merged`
+(nothing is left to land: merged or already in the base, with nothing uncommitted or
+unpushed, also a new worktree without a commit), `removable` (the cleanup policy would
+remove it), `missing`, `task`, `session` (the one that made it) and `changedAt` (null: the
+scan does not record the last commit). `worktreeFacts.unread` on the result says what could
+not be read, without paths: a damaged, too large or not allowed scan file, rows left out, a
+failed scan, unknown PR states, folders the scan may not read. A core that does not know
+these fields ignores them. Nothing else in the answer changes.
+
 ## State files
 
 | Path (in the workspace) | What |

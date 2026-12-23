@@ -22,8 +22,31 @@ export const DROP_AFTER_MS = 24 * 60 * 60 * 1000;
 /** A larger scan file is not read (about 10,000 worktrees). */
 export const MAX_SCAN_BYTES = 5 * 1024 * 1024;
 
-interface Row { key: string; type: string; source: string; srcLabel: string; title?: string; url?: string; age_iso?: string }
-interface Result { rows: Row[]; cached: boolean; fetchedAt?: string; stale?: boolean; error?: string; hint?: string; table?: DashboardTable }
+/** The facts of one worktree, for a page of the core. A core that does not know them ignores them. */
+export interface WorktreeFact {
+  repo: string;
+  /** The project key of the repo's profile; null for a folder no profile lists. */
+  project: string | null;
+  branch: string | null;
+  path: string;
+  /** Uncommitted files, and commits on no remote; null when unknown. */
+  changed: number | null;
+  unpushed: number | null;
+  /** Nothing is left to land. */
+  merged: boolean;
+  /** The cleanup policy would remove it. */
+  removable: boolean;
+  missing: boolean;
+  task: string | null;
+  session: string | null;
+  /** The last commit; null while the scan does not record it. */
+  changedAt: string | null;
+}
+/** Its presence on a source result says the rows carry `worktree` facts; `unread` names what the scan could not give. */
+export interface WorktreeFactsNote { unread: string[] }
+
+interface Row { key: string; type: string; source: string; srcLabel: string; title?: string; url?: string; age_iso?: string; worktree?: WorktreeFact }
+interface Result { rows: Row[]; cached: boolean; fetchedAt?: string; stale?: boolean; error?: string; hint?: string; table?: DashboardTable; worktreeFacts?: WorktreeFactsNote }
 type Severity = "critical" | "attention" | "notice";
 interface Attention { key: string; severity: Severity; title: string; reason: string; href: string; external?: boolean }
 
@@ -292,32 +315,76 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
  *  first scheduled scan can be up to 30 minutes away. */
 export const NO_SCAN = "No worktree scan yet. The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
 
-export function resultOf(scan: ScanFile | null, now = Date.now()): Result {
-  if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now." };
-  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...(r.created ? { age_iso: r.created } : {}) }));
+export function factOf(r: WtRow): WorktreeFact {
+  return {
+    repo: r.repo,
+    project: r.project && r.project !== "?" ? r.project : null,
+    branch: r.branch ?? null,
+    path: r.path,
+    changed: r.dirty ?? null,
+    unpushed: r.unpushed ?? null,
+    merged: nothingToLand(r),
+    removable: r.cleanup.eligible === true,
+    missing: r.missing === true,
+    task: r.linkedTask ?? null,
+    session: r.session ?? null,
+    changedAt: null,
+  };
+}
+
+/** What a scan that was read could not give. Fixed words: an error text or a folder name may hold a path. */
+function gapsOf(scan: ScanFile): string[] {
+  const out: string[] = [];
+  if (scan.error) out.push(scan.rows.length ? "The last scan failed; these rows are from an earlier one." : "The last scan failed.");
+  if (scan.prError) out.push("Pull request states could not be read.");
+  const denied = Array.isArray(scan.skipped) ? scan.skipped.filter((s) => s?.reason === "EACCES" || s?.reason === "EPERM").length : 0;
+  if (denied) out.push(`Not allowed to read worktree folders: ${denied}.`);
+  return out;
+}
+
+export function resultOf(scan: ScanFile | null, now = Date.now(), unread: string[] = []): Result {
+  const worktreeFacts = { unread: scan ? [...unread, ...gapsOf(scan)] : unread };
+  if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now.", worktreeFacts };
+  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...(r.created ? { age_iso: r.created } : {}), worktree: factOf(r) }));
   const stale = now - Date.parse(scan.at) > STALE_AFTER_MS;
-  return { rows, cached: true, fetchedAt: scan.at, stale, ...(scan.error && !scan.rows.length ? { error: scan.error } : {}), table: tableOf(scan, now) };
+  return { rows, cached: true, fetchedAt: scan.at, stale, ...(scan.error && !scan.rows.length ? { error: scan.error } : {}), table: tableOf(scan, now), worktreeFacts };
+}
+
+/** The scan file, and why it (or part of it) could not be read. A scan that is not there yet has no reason. */
+export function readScanFile(file: string): { scan: ScanFile | null; unread: string[] } {
+  const failed = (reason: string) => ({ scan: null, unread: [reason] });
+  let text: string;
+  try {
+    if (fs.statSync(file).size > MAX_SCAN_BYTES) return failed("The scan file is too large to read.");
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { scan: null, unread: [] };
+    return failed(code === "EACCES" || code === "EPERM" ? "Not allowed to read the scan file." : "The scan file could not be opened.");
+  }
+  try {
+    const scan = JSON.parse(text) as ScanFile;
+    if (scan?.version !== 1 || !Array.isArray(scan.rows) || typeof scan.at !== "string") return failed("The scan file is damaged.");
+    const rows = scan.rows.filter((r) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string"
+      && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons));
+    const left = scan.rows.length - rows.length;
+    return { scan: { ...scan, rows }, unread: left ? [`Damaged rows left out of the scan: ${left}.`] : [] };
+  } catch {
+    return failed("The scan file is damaged.");
+  }
 }
 
 /** The scan file, or null. A file over MAX_SCAN_BYTES is not read; rows without a path are left out. */
-export function readScan(file: string): ScanFile | null {
-  try {
-    if (fs.statSync(file).size > MAX_SCAN_BYTES) return null;
-    const scan = JSON.parse(fs.readFileSync(file, "utf8")) as ScanFile;
-    if (scan?.version !== 1 || !Array.isArray(scan.rows) || typeof scan.at !== "string") return null;
-    const rows = scan.rows.filter((r) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string"
-      && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons));
-    return { ...scan, rows };
-  } catch {
-    return null;
-  }
-}
+export const readScan = (file: string): ScanFile | null => readScanFile(file).scan;
 
 export const version = 1;
 
 export function createDashboardProvider(context: { workspace: string; cacheDir: string }) {
   const file = path.join(path.dirname(context.cacheDir), "packs", "worktree-monitoring", "scan.json");
-  const result = () => resultOf(readScan(file));
+  const result = () => {
+    const read = readScanFile(file);
+    return resultOf(read.scan, Date.now(), read.unread);
+  };
   return {
     readSource: async (_id: string) => result(),
     cachedSource: (_id: string) => result(),

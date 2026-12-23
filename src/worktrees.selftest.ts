@@ -16,7 +16,7 @@ import { stringify } from "yaml";
 import { askDecision, coreRoot, patchPresence, presenceState, readPresence, stateDirOf, touchPresence } from "./core.ts";
 import { landQuestionOpen, listRows, sessionWord, type WtRow } from "./contract.ts";
 import { runScan, scanFile } from "./scan.ts";
-import { attentionOf, chipsOf, createDashboardProvider, detailOf, MAX_SCAN_BYTES, needsOf, prCells, quotePath, readScan, shortPath, stampOf, stateCells, tableOf } from "./provider.ts";
+import { attentionOf, chipsOf, createDashboardProvider, detailOf, factOf, MAX_SCAN_BYTES, needsOf, prCells, quotePath, readScan, shortPath, stampOf, stateCells, tableOf } from "./provider.ts";
 import { verify } from "./verify.ts";
 import { create } from "./wt.ts";
 
@@ -374,6 +374,82 @@ try {
       assert.equal(JSON.parse(fs.readFileSync(scanFile(home), "utf8")).rows.length, 9);
     } finally {
       fs.writeFileSync(defaults, saved);
+    }
+  });
+  // ---- the facts for a page of the core (`worktree` on a row, `worktreeFacts` on the source)
+  const scanOnDisk = scanFile(home);
+  const source = () => createDashboardProvider({ workspace: home, cacheDir: path.join(stateDir, "cache") }).cachedSource("worktrees");
+  test("facts: managed, external, merged, missing, detached and an unknown PR; the rest of the answer is as before", () => {
+    const detached = make("detached");
+    sh(detached, ["checkout", "--detach"]);
+    const { scan: s } = runScan(opts);
+    const result = source();
+    const fact = (p: string) => {
+      const found = result.rows.find((r) => path.resolve(r.key) === path.resolve(p))?.worktree;
+      assert(found, `facts for ${p}`);
+      return found;
+    };
+    const of = (p: string) => { const f = fact(p); return [f.branch, f.changed, f.unpushed, f.merged, f.removable, f.missing]; };
+    assert.deepEqual(of(busy), ["feat/busy", 1, 1, false, false, false]);
+    assert.deepEqual(of(merged), ["feat/merged", 0, 0, true, true, false]);
+    assert.deepEqual(of(gone), ["feat/gone", null, null, false, false, true]);
+    assert.deepEqual(of(detached), [null, 0, 0, true, true, false], "detached: no branch; already in the base, so removable");
+    assert.equal(fact(external).removable, false, "an external one is never offered for removal");
+    assert.deepEqual([fact(busy).repo, fact(busy).project, fact(busy).task, fact(busy).session, fact(busy).changedAt], ["app", "AA", "T-0001", "sess-contract", null]);
+    assert.equal(fact(external).session, null);
+    assert.equal(path.resolve(fact(busy).path), path.resolve(busy));
+    const unknownPr = factOf({ ...row(t4), pr: undefined, mergedIntoBase: false });
+    assert.deepEqual([unknownPr.merged, unknownPr.removable], [false, false]);
+    assert.equal(factOf({ ...row(busy), project: "?" }).project, null);
+    // Only additions: without them the rows, and the table, are what they were.
+    for (const r of result.rows) {
+      const scanned = s.rows.find((x) => x.path === r.key)!;
+      const { worktree, ...before } = r;
+      assert.deepEqual(before, { key: r.key, type: "worktree", source: "worktrees", srcLabel: "Worktree scan", title: scanned.branch ?? path.basename(scanned.path), ...(scanned.created ? { age_iso: scanned.created } : {}) });
+    }
+    assert.deepEqual(Object.keys(result).sort(), ["cached", "fetchedAt", "rows", "stale", "table", "worktreeFacts"]);
+    assert.deepEqual(result.worktreeFacts, { unread: [] });
+    assert(dashboardTableSchema.safeParse(result.table).success);
+  });
+  test("facts: no scan is silent; a damaged, unreadable or partly read scan is named, without a path; then fine again", () => {
+    const good = fs.readFileSync(scanOnDisk, "utf8");
+    const unread = () => {
+      const r = source();
+      const text = JSON.stringify(r.worktreeFacts);
+      assert(!text.includes(tmp) && !/[\\/]/.test(text), `no path: ${text}`);
+      return [r.rows.length, r.worktreeFacts?.unread];
+    };
+    const total = source().rows.length;
+    fs.rmSync(scanOnDisk);
+    assert.deepEqual(unread(), [0, []], "missing");
+    fs.writeFileSync(scanOnDisk, "{ half");
+    assert.deepEqual(unread(), [0, ["The scan file is damaged."]]);
+    fs.writeFileSync(scanOnDisk, JSON.stringify({ version: 2 }));
+    assert.deepEqual(unread(), [0, ["The scan file is damaged."]]);
+    fs.rmSync(scanOnDisk);
+    fs.mkdirSync(scanOnDisk);
+    assert.deepEqual(unread(), [0, ["The scan file could not be opened."]], "a folder in its place");
+    fs.rmdirSync(scanOnDisk);
+    const parsedScan = JSON.parse(good);
+    fs.writeFileSync(scanOnDisk, JSON.stringify({ ...parsedScan, rows: [...parsedScan.rows, {}], error: `failed at ${tmp}`, errorAt: parsedScan.at, prError: `gh in ${tmp}`, skipped: [{ name: "x", reason: "EACCES" }, { name: "y", reason: "reserved volume folder" }] }));
+    assert.deepEqual(unread(), [total, ["Damaged rows left out of the scan: 1.", "The last scan failed; these rows are from an earlier one.", "Pull request states could not be read.", "Not allowed to read worktree folders: 1."]]);
+    fs.writeFileSync(scanOnDisk, good);
+    assert.deepEqual(unread(), [total, []], "fine again");
+  });
+  // EACCES on the file itself needs the core's fault helper (cores before 0.65 do not have it).
+  const faults = path.join(coreRoot, "ops", "scripts", "lib", "fault-preload.mjs");
+  if (!fs.existsSync(faults)) console.log("skip: not allowed to read the scan (this core has no fault-preload.mjs)");
+  else test("facts: a scan that may not be read is named", () => {
+    const probe = path.join(tmp, "probe.cjs");
+    fs.writeFileSync(probe, [
+      `const { createDashboardProvider } = require(${JSON.stringify(path.join(import.meta.dirname, "..", "dist", "provider.cjs"))});`,
+      `const r = createDashboardProvider({ workspace: ${JSON.stringify(home)}, cacheDir: ${JSON.stringify(path.join(stateDir, "cache"))} }).cachedSource("worktrees");`,
+      "console.log(JSON.stringify([r.rows.length, r.worktreeFacts.unread]));",
+    ].join("\n"));
+    for (const op of ["statSync", "readFileSync"]) {
+      const r = spawnSync(process.execPath, ["--import", pathToFileURL(faults).href, probe], { env: { ...env, DODD_FAULTS: JSON.stringify([{ op, match: "scan.json", code: "EACCES", times: 9 }]) }, encoding: "utf8", windowsHide: true });
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(JSON.parse(r.stdout), [0, ["Not allowed to read the scan file."]], op);
     }
   });
   console.log(`worktrees contract: ${passed} checks passed`);
