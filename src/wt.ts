@@ -750,7 +750,7 @@ function askForReview(c: Ctx, repoName: string, branch: string, url: string, t: 
     });
     return d.id;
   } catch (e) {
-    c.log(`could not raise the Needs-you question: ${(e as Error).message}`);
+    c.log(`could not raise the question for you: ${(e as Error).message}`);
     return undefined;
   }
 }
@@ -962,7 +962,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     const decision = askForReview(c, repo.name, branch, url, review!, rec);
     return {
       ...base, stage: "done", ok: true, pr: url, bodyFile, draft: true, decision,
-      message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (Needs you: ${decision})` : ""}.`,
+      message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (question for you: ${decision})` : ""}.`,
     };
   }
   return { ...base, stage: "done", ok: true, pr: url, bodyFile, draft, message: `PR opened: ${url}.${tierNote}` };

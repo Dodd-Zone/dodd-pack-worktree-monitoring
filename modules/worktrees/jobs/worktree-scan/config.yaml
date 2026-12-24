@@ -1,7 +1,7 @@
 name: worktree-scan
 description: >
   Every 30 minutes, the state of every worktree of the profiled repos for the
-  Worktrees page, the Today rows and the task chips: `wt list --all` plus the
+  Worktrees page, the brief rows and the task chips: `wt list --all` plus the
   latest verify evidence, whether that proof is stale, the cleanup policy's
   answer, an open PR's review tier and review decision, and the linked task and
   session. Writes .dodd/packs/worktree-monitoring/scan.json. Read-only: it never
@@ -19,7 +19,7 @@ display:
   name: "Worktree Scan"
   label: "WS"
   color: "#f59e0b"
-  summary: "Every 30 minutes: what the Worktrees page, Today and the task chips show about each worktree."
+  summary: "Every 30 minutes: what the Worktrees page, the brief and the task chips show about each worktree."
   category: "Maintenance"
   group: "Repos & releases"
 
