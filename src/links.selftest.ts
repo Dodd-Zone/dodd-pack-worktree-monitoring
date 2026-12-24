@@ -67,7 +67,7 @@ try {
   fs.mkdirSync(seed);
   sh(seed, ["init", "-b", "main"]);
   // Patterns without a trailing slash, so a link is ignored on every platform.
-  put(path.join(seed, ".gitignore"), "cache\nnode_modules\nbuild-out\nlate-cache\nvol-link\n");
+  put(path.join(seed, ".gitignore"), "cache\nnode_modules\nbuild\nlate-cache\nvol-link\n");
   put(path.join(seed, "README.md"), "app\n");
   // A symlink the repo commits (mode 120000), written straight into the index so it exists on every host.
   // Not on Windows: with core.symlinks=true (the CI runner) it would be a real committed symlink there, which cleanup refuses by design.
@@ -199,8 +199,8 @@ try {
   // ---- the data-loss case, through the real cleanup
   const wtPath = create({ repo: "app", slug: "linked" }, opts).path;
   link(precious, path.join(wtPath, "cache"));
-  link(other, path.join(wtPath, "build-out", "inner", "shared"));
-  put(path.join(wtPath, "build-out", "real.txt"), "ignored real file\n");
+  link(other, path.join(wtPath, "build", "inner", "shared"));
+  put(path.join(wtPath, "build", "real.txt"), "ignored real file\n");
   const volWt = create({ repo: "app", slug: "volumed" }, opts).path;
   const hasVolume = volumeJunction(volume, path.join(volWt, "vol-link"));
   const lone = create({ repo: "app", slug: "plain" }, opts).path;
@@ -211,7 +211,7 @@ try {
     assert.equal(r.dryRun, true);
     const row = r.removable.find((x) => path.resolve(x.entry.path) === path.resolve(wtPath));
     assert(row, JSON.stringify(r.attention.map((a) => [a.entry.path, a.reasons])));
-    assert(row.notes.some((n) => /will remove 2 links as links, never following them: build-out\/inner\/shared, cache/.test(n)), row.notes.join("; "));
+    assert(row.notes.some((n) => /will remove 2 links as links, never following them: build\/inner\/shared, cache/.test(n)), row.notes.join("; "));
     assert(fs.existsSync(wtPath));
     assert(isLink(path.join(wtPath, "cache")));
     survives();

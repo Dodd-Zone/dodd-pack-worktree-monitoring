@@ -9,7 +9,7 @@ import { writeFileAtomic } from "./core.ts";
 import { stateDirOf } from "./core.ts";
 import { activeHold } from "./core.ts";
 import { listPresence } from "./core.ts";
-import { findLinks, removeLinks } from "./links.ts";
+import { findLinks, holdsRepos, removeLinks } from "./links.ts";
 import { redactLocal } from "./core.ts";
 import { parseGhAccounts } from "./core.ts";
 import { readMachineRegistry } from "./core.ts";
@@ -24,7 +24,8 @@ import { reviewMarkdown, reviewTier, type ReviewTierResult, type Tier } from "./
 import { freshEvidence, verify as verifyLevel, type VerifyMode } from "./verify.ts";
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { notePresence } from "./presence.ts";
-import { clearResidualEvidence, leftoverNote, prepareResidual, recordRemovalOutcome, recoverResidual, type RecoveryResult } from "./residual.ts";
+import { clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, type RecoveryResult } from "./residual.ts";
+import { unsavedReason } from "./unsaved.ts";
 
 export class WtError extends Error {
   constructor(message: string) {
@@ -59,11 +60,16 @@ export function resolveHome(opts: WtOptions = {}): string {
   return abs;
 }
 
+/** Set in a Git hook, for one: they would send every Git call here to that repository, whatever folder it names. */
+const GIT_PLACE = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"];
+
 export function context(opts: WtOptions): Ctx {
   const home = resolveHome(opts);
+  const env = { ...(opts.env ?? process.env) };
+  for (const name of GIT_PLACE) delete env[name];
   return {
     home,
-    env: opts.env ?? process.env,
+    env,
     profiles: scopeProfiles(loadProfiles(home)),
     log: opts.log ?? (() => {}),
     now: opts.now ?? (() => new Date()),
@@ -74,7 +80,7 @@ export function context(opts: WtOptions): Ctx {
  * Git for Windows stops at 260 characters unless this is set: `status` then leaves out untracked files
  * with a longer path, and `worktree remove` stops halfway, after it took the worktree off its list.
  */
-const LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
+export const LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 const TASK_RE = /^T-\d{4,}$/;
@@ -364,6 +370,8 @@ export interface PrInfo {
   state: string;
   url: string;
   isDraft?: boolean;
+  /** The last commit of the PR's branch, as GitHub has it. */
+  headRefOid?: string;
   /** gh's updatedAt: the PR's last activity (commit, comment, review, edit). Missing in scans made before this field. */
   updatedAt?: string;
 }
@@ -401,6 +409,9 @@ export interface WtEntry {
   mergedIntoBase: boolean | null;
   /** null: no PR; undefined: unknown (gh unavailable or no branch). */
   pr: PrInfo | null | undefined;
+  /** Only for a merged or closed PR: whether it holds HEAD (true), HEAD has work it does not (false),
+   *  or that can't be told (null). Missing in scans made before this field. */
+  prHasHead?: boolean | null;
   task: string | null;
   session: string | null;
   harness: string | null;
@@ -483,6 +494,7 @@ export function prAssigneeFor(c: Ctx, repo: RepoProfile): string {
 class PrLookup {
   private available: boolean | null = null;
   private cache = new Map<string, PrInfo | null | undefined>();
+  private commits = new Map<string, string[] | null>();
   constructor(private env: NodeJS.ProcessEnv) {}
   get(repo: RepoProfile, branch: string | null): PrInfo | null | undefined {
     if (!branch) return undefined;
@@ -492,7 +504,7 @@ class PrLookup {
     if (this.cache.has(key)) return this.cache.get(key);
     let result: PrInfo | null | undefined = undefined;
     if (this.available !== false) {
-      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt", "--limit", "5"], repoGhEnv(repo, this.env));
+      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt,headRefOid", "--limit", "5"], repoGhEnv(repo, this.env));
       if (r === null) this.available = false;
       else if (r.code === 0) {
         this.available = true;
@@ -506,6 +518,41 @@ class PrLookup {
       }
     }
     this.cache.set(key, result);
+    return result;
+  }
+
+  /** Whether a merged or closed PR holds `head`: it is the PR's last commit or came before it; null when that can't be told. */
+  holds(repo: RepoProfile, pr: PrInfo, head: string | null): boolean | null {
+    const last = pr.headRefOid;
+    if (!head || !last || !/^[0-9a-f]{40,64}$/i.test(last)) return null;
+    if (last === head) return true;
+    if (gitOut(repo.base, ["cat-file", "-e", `${last}^{commit}`], this.env) !== null) {
+      const code = git(repo.base, ["merge-base", "--is-ancestor", head, last], this.env).code;
+      return code === 0 ? true : code === 1 ? false : null;
+    }
+    // Somebody moved the branch on GitHub, and that commit is not here: ask for the PR's commits.
+    const commits = this.commitsOf(repo, pr.number);
+    if (!commits) return null;
+    if (commits.includes(head)) return true;
+    // A full page may not be all of them.
+    return commits.length < 100 ? false : null;
+  }
+
+  private commitsOf(repo: RepoProfile, number: number): string[] | null {
+    const slug = ownerRepo(repo.remote);
+    if (!slug) return null;
+    const key = `${slug}#${number}`;
+    const cached = this.commits.get(key);
+    if (cached !== undefined) return cached;
+    let result: string[] | null = null;
+    try {
+      const r = gh(["pr", "view", String(number), "--repo", slug, "--json", "commits"], repoGhEnv(repo, this.env));
+      const rows = r && r.code === 0 ? (JSON.parse(r.stdout) as { commits?: { oid?: unknown }[] }).commits : undefined;
+      if (Array.isArray(rows)) result = rows.map((c) => String(c?.oid));
+    } catch {
+      result = null;
+    }
+    this.commits.set(key, result);
     return result;
   }
 }
@@ -544,7 +591,8 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     if (!entry.created) entry.created = new Date(createdMs).toISOString();
   }
   if (!exists || kind === "unknown" || entry.prunable) return entry;
-  const status = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain"], c.env);
+  // Asked for by name: with status.showUntrackedFiles=no in the user's settings, new files would not count.
+  const status = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
   entry.dirty = status === null ? null : status.split(/\r?\n/).filter(Boolean).length;
   const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
   entry.unpushed = unpushed === null ? null : Number(unpushed);
@@ -555,7 +603,10 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
   }
   if (gitOut(wtPath, ["rev-parse", "--verify", "--quiet", `${repo.baseRef}^{commit}`], c.env) !== null)
     entry.mergedIntoBase = git(wtPath, ["merge-base", "--is-ancestor", "HEAD", repo.baseRef], c.env).code === 0;
-  if (kind !== "base") entry.pr = prs.get(repo, entry.branch);
+  if (kind !== "base") {
+    entry.pr = prs.get(repo, entry.branch);
+    if (entry.pr && (entry.pr.state === "MERGED" || entry.pr.state === "CLOSED")) entry.prHasHead = prs.holds(repo, entry.pr, entry.head);
+  }
   return entry;
 }
 
@@ -744,7 +795,7 @@ function askForReview(c: Ctx, repoName: string, branch: string, url: string, t: 
     });
     return d.id;
   } catch (e) {
-    c.log(`could not raise the Needs-you question: ${(e as Error).message}`);
+    c.log(`could not raise the question for you: ${(e as Error).message}`);
     return undefined;
   }
 }
@@ -956,7 +1007,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     const decision = askForReview(c, repo.name, branch, url, review!, rec);
     return {
       ...base, stage: "done", ok: true, pr: url, bodyFile, draft: true, decision,
-      message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (Needs you: ${decision})` : ""}.`,
+      message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (question for you: ${decision})` : ""}.`,
     };
   }
   return { ...base, stage: "done", ok: true, pr: url, bodyFile, draft, message: `PR opened: ${url}.${tierNote}` };
@@ -999,14 +1050,19 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   if (e.isProtected) return ["protected checkout"];
   if (e.kind === "unknown") return ["not a registered worktree of any profiled repo"];
   if (e.locked !== null) r.push(e.locked ? `locked in Git: ${e.locked}` : "locked in Git, no reason given");
-  if (!e.exists || e.prunable) return [...r, `registered but its folder is missing (git worktree prune)`];
+  if (!e.exists) return [...r, `registered but its folder is missing (git worktree prune)`];
+  if (e.prunable) return [...r, "registered but its .git file is missing: a damaged folder, or a removal that was cut off"];
   if (e.notMadeHere !== null) r.push(`not made by dodd wt: ${e.notMadeHere}`);
   if (e.dirty === null || e.unpushed === null) r.push("git state unreadable");
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
   const prDone = e.pr && (e.pr.state === "MERGED" || e.pr.state === "CLOSED");
-  if (!e.mergedIntoBase && !prDone) {
-    if (e.pr && e.pr.state === "OPEN") {
+  // A finished PR vouches only for the commits it holds: work committed after it has not landed.
+  if (!e.mergedIntoBase && !(prDone && e.prHasHead === true)) {
+    if (e.pr && prDone) {
+      r.push(e.prHasHead === false ? `new commits after PR #${e.pr.number} was ${e.pr.state.toLowerCase()}` : `can't tell whether PR #${e.pr.number} holds the last commit`);
+    }
+    else if (e.pr && e.pr.state === "OPEN") {
       // Open blocks removal either way; the suffix marks one with no activity for STALE_PR_DAYS.
       const stale = prStaleDays(e.pr, now);
       r.push(`pushed, PR open (#${e.pr.number})${stale === null ? "" : `, stale ${stale}d`}`);
@@ -1018,10 +1074,27 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   return r;
 }
 
-/** Whether Git tracks a submodule here (it never removes such a worktree); null when it cannot say. */
-function hasSubmodule(dir: string, env: NodeJS.ProcessEnv): boolean | null {
-  const files = gitOut(dir, ["ls-files", "--stage"], env);
-  return files === null ? null : /^160000 /m.test(files);
+/** What the index says against a removal, or null: a submodule, or a file whose changes Git was told not to show. */
+function indexReason(dir: string, env: NodeJS.ProcessEnv): string | null {
+  const r = git(dir, ["ls-files", "--stage", "-v", "-z"], env);
+  if (r.code !== 0) return "git state unreadable";
+  const files = r.stdout.split("\0");
+  if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
+  // "S" is skip-worktree, a small letter assume-unchanged. Files a sparse checkout leaves out are not there.
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("\t") + 1)).filter((f) => fs.existsSync(path.join(dir, f)));
+  return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
+}
+
+/**
+ * Why to keep a worktree that `cleanupReasons` lets go, from a look into its folder, and the links in it. Git asks
+ * nothing about an ignored folder, and deletes a locked or unsaved worktree in it with the rest. Reads only.
+ */
+export function insideReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv): { reason: string | null; links: string[] } {
+  const indexed = indexReason(e.path, env);
+  if (indexed) return { reason: indexed, links: [] };
+  const found = findLinks(e.path, { env });
+  if (found.error) return { reason: `could not scan for links: ${found.error}`, links: [] };
+  return { reason: holdsRepos(found.repos) ?? unsavedReason(repo, e, found.links, LONG_NAMES, env), links: found.links };
 }
 
 /** The last question to Git before cleanup touches a folder: why to keep it after all, or null. */
@@ -1051,18 +1124,17 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
   const result: CleanupResult = { dryRun, minAgeDays, removable: [], attention: [] };
   for (const e of entries) {
     const reasons = cleanupReasons(e, minAgeDays, c.now());
-    // Asked in the dry run too, so that it never lists a worktree Git will refuse to remove.
-    const submodule = reasons.length ? false : hasSubmodule(e.path, c.env);
-    if (submodule !== false) reasons.push(submodule ? "has a submodule: Git does not remove such a worktree" : "git state unreadable");
     if (reasons.length) {
-      result.attention.push({ entry: e, reasons });
+      const cutOff = cutOffReason(c, e.path);
+      result.attention.push({ entry: e, reasons: cutOff ? [...reasons, cutOff] : reasons });
       continue;
     }
     const repo = findRepo(c.profiles, e.repo);
-    // Links (ignored and untracked included) are removed as links before Git removes the worktree: Git for Windows follows them.
-    const found = findLinks(e.path, { env: c.env });
-    if (found.error) {
-      result.attention.push({ entry: e, reasons: [`could not scan for links: ${found.error}`] });
+    // Asked in the dry run too, so that both list the same. Links (ignored and untracked included) are removed as links
+    // before Git removes the worktree: Git for Windows follows them.
+    const found = insideReason(e, repo, c.env);
+    if (found.reason) {
+      result.attention.push({ entry: e, reasons: [found.reason] });
       continue;
     }
     const ledger: LedgerLine = {
@@ -1102,14 +1174,26 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
       }
     }
     // Last step before Git removes the worktree: scan again, ask Git again, then remove every link as a link (also when
-    // the first scan found none). Nothing in the folder is touched before Git's answer.
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) });
+    // the first scan found none). Nothing in the folder is touched before Git's answer, and it is asked again after the last link.
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env).reason });
     if (!gone.ok) {
-      removal.notes.push(gone.stopped ? `kept: ${gone.stopped}` : `kept: could not remove every link without following it (${gone.problems.join("; ")})`);
+      if (evidence) clearResidualEvidence(c, e.path);
+      const without = gone.stopped && gone.removed.length ? ` (${gone.removed.length} link${gone.removed.length === 1 ? " is" : "s are"} already removed: ${gone.removed.slice(0, 5).join(", ")})` : "";
+      removal.notes.push(gone.stopped ? `kept: ${gone.stopped}${without}` : `kept: could not remove every link without following it (${gone.problems.join("; ")})`);
       continue;
     }
+    // From here a run that is cut off can leave half a folder that Git still lists: the evidence says so.
+    if (evidence) {
+      try {
+        markRemoving(c, evidence);
+      } catch (error) {
+        evidence = undefined;
+        noRecovery = (error as Error).message;
+      }
+    }
     if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
-    const rm = git(repo.base, [...LONG_NAMES, "worktree", "remove", e.path], c.env);
+    // Git looks for new files itself, also where the user's settings hide them.
+    const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], c.env);
     // Git takes the worktree off its list even when it could not delete every file.
     let deregistered = askGit(repo.base, e.path, c.env) === null;
     const residual = fs.existsSync(e.path);
@@ -1121,6 +1205,8 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
         noRecovery = (error as Error).message;
       }
     }
+    // Git refused and touched nothing: what was saved for a recovery must not outlive that.
+    if (evidence && !deregistered && fs.existsSync(path.join(e.path, ".git"))) clearResidualEvidence(c, e.path);
     const failed = rm.code === 0 ? "" : `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}. `;
     if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
     else if (failed) removal.notes.push(`${failed}The worktree is kept.`);

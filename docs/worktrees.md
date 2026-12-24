@@ -174,7 +174,7 @@ If listing the root fails, the scan keeps the previous rows and reports the erro
 | `wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>] [--no-fetch]` | `git fetch --prune`, then `git worktree add --no-track -b <prefix><slug> <wtRoot>/<repo>/<slug> <baseRef or --from>`; copy, setup; append a record; print the absolute path, the `git -C` form and how to add the folder to the session ("Add the folder to the session"). `--fix` uses the fix prefix. A failed fetch is a warning (the last fetched ref is used). When the calling session has a presence record, its `worktree` and `branch` are set ([tasks-and-mcp.md](tasks-and-mcp.md), "Who is working now"). |
 | `wt list [--all] [--no-pr] [--json]` | Worktrees under `wtRoot` of every profiled repo, plus folders under `wtRoot` git does not know. `--all` adds every other worktree of the profiled repos and their base clones. Each row: branch, dirty count, unpushed count (commits on no remote ref), upstream (or gone), merged into `baseRef`, PR state (`gh pr list --head`, skipped when gh is missing or with `--no-pr`), task, recorded session, age. |
 | `wt status <path> [--json]` | One worktree: the list row plus ahead/behind `baseRef`, the verify commands and the landing mode. |
-| `wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]` | For `landing: pr` only. Refuses uncommitted changes. Fetches and rebases onto `baseRef` (a conflict aborts the rebase, leaves the branch as it was and lists the files), then runs `verify.quick` in the worktree (stops on the first failure; nothing is pushed), requires the evidence level of the review tier (T3 full, T4 full or deep: "Deep verify"; `--run-missing` runs it, else it stops before pushing), pushes with `-u --force-with-lease`, and opens a PR (`gh pr create --assignee <prAssignee>`) whose body holds the verify evidence: each command, its exit code and its output tail. The body also holds the review tier; a T4 change is always opened as a draft and raises a Needs-you question ("Review tiers"). An already open PR is reused (a T4 one is turned back into a draft if it was marked ready). The record gets the PR URL. The body is kept in `.dodd/wt/pr-bodies/`. Once a PR is opened or updated, the calling session's presence record (if it has one) gets `worktree`, `branch` and the PR in `landed[]` (newest first, at most 5, one per PR URL), and one `session.landed` activity line is written; a refused or failed land writes neither. |
+| `wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]` | For `landing: pr` only. Refuses uncommitted changes. Fetches and rebases onto `baseRef` (a conflict aborts the rebase, leaves the branch as it was and lists the files), then runs `verify.quick` in the worktree (stops on the first failure; nothing is pushed), requires the evidence level of the review tier (T3 full, T4 full or deep: "Deep verify"; `--run-missing` runs it, else it stops before pushing), pushes with `-u --force-with-lease`, and opens a PR (`gh pr create --assignee <prAssignee>`) whose body holds the verify evidence: each command, its exit code and its output tail. The body also holds the review tier; a T4 change is always opened as a draft and raises a question for you ("Review tiers"). An already open PR is reused (a T4 one is turned back into a draft if it was marked ready). The record gets the PR URL. The body is kept in `.dodd/wt/pr-bodies/`. Once a PR is opened or updated, the calling session's presence record (if it has one) gets `worktree`, `branch` and the PR in `landed[]` (newest first, at most 5, one per PR URL), and one `session.landed` activity line is written; a refused or failed land writes neither. |
 | `wt verify [--quick \| --full \| --deep] [--if-changed] [--seed N] [--json] [path]` | Run the profile's verify commands in the worktree plus the test-gaming check; write the evidence block to `.dodd/verify/`. See "Verify" and "Deep verify". |
 | `wt review-tier [--harness <name>] [--json] [path]` | The review tier T0-T4 of the change and the reasons. See "Review tiers". |
 | `wt cleanup [--dry-run \| --yes] [--all] [--min-age <days>] [--json]` | A dry run unless `--yes`. See below. |
@@ -426,7 +426,7 @@ patterns are exported constants, starting values to tune from real PRs.
   and the other matches, above the verify evidence.
 - **T4:** the PR is always opened with `--draft`, the body and the printed
   message say that the `prAssignee` (or "a person", when it is `@me`) must
-  review it before it is marked ready or merged, and one Needs-you question is
+  review it before it is marked ready or merged, and one question for you is
   raised (`asked_by` the worktree's task, else its session, else `wt-land`;
   once per PR URL). When `land` runs again on an open T4 PR that someone marked
   ready, it turns it back into a draft (`gh pr ready --undo`); if that fails,
@@ -502,21 +502,32 @@ A worktree is removed only when **all** of these hold:
 
 - it is clean (`git status --porcelain` empty);
 - it has no unpushed commits (every commit is on some remote ref);
-- its branch is merged into `baseRef`, or its PR is merged or closed (squash merges count through the PR);
+- its branch is merged into `baseRef`, or its PR is merged or closed (squash merges count through the PR)
+  **and holds HEAD**: HEAD is the PR's last commit or came before it. Work committed after the merge, pushed
+  or not, keeps the worktree (`new commits after PR #n was merged`). When the PR's last commit is not in the
+  clone, `gh pr view` is asked for the PR's commits; when that can't be told either, the worktree is kept
+  (`can't tell whether PR #n holds the last commit`);
 - it is at least `cleanupMinAgeDays` old (default 3; `--min-age` overrides), so a fresh, empty worktree is never swept away;
 - it is not a base clone or a `protected` path;
 - it is not locked (`git worktree lock`);
 - Dodd made it: its path has a creation record from `wt create` for this repository;
-- it has no submodule, because Git does not remove such a worktree.
+- it has no submodule, because Git does not remove such a worktree;
+- no other worktree or repository lies inside it, also not in an ignored folder, and no bare repository: Git would delete that one too, locked or not;
+- it holds no **ignored files** that would be lost, because Git deletes them without asking. Three kinds don't count: whole folders that tools fill again (`node_modules`, `dist`, `build`, `out`, `target`, `coverage`, `.cache`, `.next`, `.turbo`, `.venv`, `__pycache__` and the like), files such as `*.tsbuildinfo`, and a file from the profile's `copy` list that still equals its original. Move or delete the named files, then run cleanup again;
+- no **stash** was made on its branch. Git keeps a stash when the worktree goes, but it says that work is not done;
+- no rebase, merge, cherry-pick, revert or bisect in it is unfinished;
+- no file in it is marked `skip-worktree` or `assume-unchanged`, because Git does not show changes in such a file.
 
 `--all` also looks outside `wtRoot`, but it lifts none of these rules.
 
 Everything else is listed under **Needs attention** with the reason:
 locked in Git (with Git's lock reason), not made by dodd wt, uncommitted, unpushed, pushed but not merged (PR open; `, stale Nd` after 7
-days with no activity on the PR), not merged with no PR,
+days with no activity on the PR), not merged with no PR, a merged or closed PR
+that does not hold HEAD (or may not),
 PR state unknown (gh unavailable), younger than the minimum age, registered but
 missing on disk (`git worktree prune`), or a folder under `wtRoot` that is not a
-registered worktree. The dry run asks the same questions as the real run, so both list the same worktrees.
+registered worktree. A folder that an earlier removal left half deleted also shows the command that finishes it
+(Windows, see below). The dry run asks the same questions as the real run, so both list the same worktrees.
 
 **Who made a worktree.** `wt create` writes the creation record as soon as Git has made the worktree,
 before the setup command. A worktree made with `git worktree add` or by another program has no record:
@@ -529,8 +540,10 @@ Removal never uses `--force`. For each worktree, in order:
 1. A **ledger line** is appended to `<workspace>/.dodd/wt-ledger.jsonl` and
    printed: `{time, repo, path, branch, head, remoteBranchExists, pr, reason, undo}`.
    `undo` is the `git worktree add` command that brings the head back.
-2. Git is asked again. If the worktree is locked by now, or its branch or commit changed, it is kept and
-   nothing in it is touched. Then every link in it, such as `node_modules`, is removed **as a link**, never
+2. Git and the folder are asked again. If the worktree is locked by now, its branch or commit changed, or another
+   repository, worktree or unsaved work has appeared inside it, it is kept and
+   nothing in it is touched. The same is asked once more after the last link is gone; then the note names the
+   links that are already removed. Every link in it, such as `node_modules`, is removed **as a link**, never
    followed, so what it points to is untouched (KI-031, Windows junctions).
 3. `git worktree remove <path>`, on Windows with `core.longpaths` on for this one command, so paths over
    260 characters are removed too. For eligible Windows paths, cleanup saves file identities
@@ -548,13 +561,17 @@ node <core>/ops/scripts/wt.mjs cleanup --home <workspace> --recover <absolute-pa
 node <core>/ops/scripts/wt.mjs cleanup --home <workspace> --recover <absolute-path> --yes
 ```
 
-Use this when Git deregistered a worktree but left files behind. Review the
+Use this when Git deregistered a worktree but left files behind, or when a cleanup was cut off (a closed
+terminal, a crash, the time limit of an MCP call) while Git deleted the files. Review the
 dry run before running with `--yes`. This CLI mode checks one path under the
 canonical configured `wtRoot`, verifies that the owning Git repository still
 matches the saved identity and that Git no longer registers the checkout,
 and checks recorded session presence and the current working directory.
-Recovery requires the pre-removal inventory and a recorded deregistration
-outcome. An older undo ledger line or a worktree creation record alone cannot
+Recovery requires the pre-removal inventory and either a recorded deregistration
+outcome or the mark that cleanup sets right before Git starts. Git deletes its own entry last, so after a cut-off
+run it can still list the worktree. Then recovery also requires that some of the inventory is gone, that the
+worktree is not locked, that its commit is still the same, and that nothing is staged or unfinished. It removes
+the folder and lets Git end its entry. An older undo ledger line or a worktree creation record alone cannot
 authorize recovery.
 
 Every remaining entry must match its saved filesystem identity. A replaced
@@ -747,7 +764,7 @@ worktree fail.
 ## Tests
 
 `src/cleanup.selftest.ts` covers what cleanup keeps (a lock, also one set after the check; no creation
-record of its own; unreadable records; a submodule), that the dry run and the real run list the same, paths
+record of its own; unreadable records; a submodule; another worktree or repository inside; new or changed files that Git was told not to show), that the dry run and the real run list the same, paths
 far over 260 characters, and a removal that a file in use stops: it runs the command the message gives.
 
 `src/residual.selftest.ts` drives the CLI against a real Git worktree with
@@ -766,7 +783,7 @@ conflict), cleanup dry run and real removal of merged clean worktrees, refusal
 of dirty and unpushed ones, the minimum age, the ledger, that the junction
 target survives, and the presence writes (create sets `worktree`/`branch`, land
 fills `landed[]` capped and deduped with one `session.landed` line, nothing
-without a session id or record). `src/review.selftest.ts` covers every tier, the boundary cases, `reviewTier` on a worktree, and `land` with T1 and T4 (draft, Needs-you question, back to draft). `src/verify.selftest.ts` (run by the same command) covers verify: the evidence and its 40-line tails, `--if-changed`, a failing command, each test-gaming finding (tracked and untracked files) and `verify-allow`. `node plugins/dodd/hooks/verify-hook.selftest.mjs` drives the Stop hook with fake payloads against real `wt` worktrees: the no-op paths, block, the retry cap and its reset, the gaming block, and the hook process itself. Deep verify: `verify.selftest.ts` covers the strict schema for the new keys, `--deep` order and level tags, `{seed}` / `{changed:<glob>}` and the skip on an empty expansion, `verify.seed: off`, level-aware `--if-changed` (an old sidecar too), `generated` findings as information, quarantine listing and the CLI flags; `review.selftest.ts` covers `land` refusing T3/T4 without fresh evidence, `--run-missing`, stale evidence after a commit, `requiredLevel` and `generated` in `classify`; the verify-hook selftest checks the hook never runs full or deep.
+without a session id or record). `src/review.selftest.ts` covers every tier, the boundary cases, `reviewTier` on a worktree, and `land` with T1 and T4 (draft, question for you, back to draft). `src/verify.selftest.ts` (run by the same command) covers verify: the evidence and its 40-line tails, `--if-changed`, a failing command, each test-gaming finding (tracked and untracked files) and `verify-allow`. `node plugins/dodd/hooks/verify-hook.selftest.mjs` drives the Stop hook with fake payloads against real `wt` worktrees: the no-op paths, block, the retry cap and its reset, the gaming block, and the hook process itself. Deep verify: `verify.selftest.ts` covers the strict schema for the new keys, `--deep` order and level tags, `{seed}` / `{changed:<glob>}` and the skip on an empty expansion, `verify.seed: off`, level-aware `--if-changed` (an old sidecar too), `generated` findings as information, quarantine listing and the CLI flags; `review.selftest.ts` covers `land` refusing T3/T4 without fresh evidence, `--run-missing`, stale evidence after a commit, `requiredLevel` and `generated` in `classify`; the verify-hook selftest checks the hook never runs full or deep.
 
 `pnpm --filter @dodd/mcp selftest` drives the `wt_*` tools and the brief's
 worktree sections through the MCP client against a throwaway workspace, bare

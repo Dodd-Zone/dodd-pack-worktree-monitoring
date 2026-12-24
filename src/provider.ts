@@ -28,12 +28,20 @@ type Severity = "critical" | "attention" | "notice";
 interface Attention { key: string; severity: Severity; title: string; reason: string; href: string; external?: boolean }
 
 const chip = (text: string, extra: Partial<DashboardCell> = {}): DashboardCell => ({ text, kind: "chip", ...extra });
+/** Literal in PowerShell: it takes the curly quotes for single quotes, and two of a kind stand for one. */
+export const psQuote = (s: string) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
+/** Literal in a POSIX shell. */
+export const shQuote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+
 /** A path for a command that works in PowerShell and Git Bash: forward slashes, quoted only when needed. */
 export function quotePath(p: string): string {
   const slashed = p.replace(/\\/g, "/");
   if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
-  // Single quotes are literal in both shells; a path with one in it gets double quotes instead.
-  return slashed.includes("'") ? `"${slashed}"` : `'${slashed}'`;
+  // Single quotes are literal in both shells; a path with one in it (PowerShell takes the curly ones too) gets double quotes.
+  if (!/['\u2018-\u201b]/.test(slashed)) return `'${slashed}'`;
+  if (!/[$`!"\u201c-\u201e]/.test(slashed)) return `"${slashed}"`;
+  // No quoting fits both: PowerShell's on Windows, where the other shell then finds no such path; the shell's elsewhere.
+  return process.platform === "win32" ? psQuote(slashed) : shQuote(slashed);
 }
 
 /** "5 min ago", "2 h ago", "3 d ago". */

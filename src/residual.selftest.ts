@@ -273,9 +273,9 @@ try {
 
     // What an installed worktree holds: files hard linked to a store outside it, one file under two names,
     // read-only files, a link to a folder, and paths over 260 characters.
-    put(path.join(base, ".git", "info", "exclude"), "deps\n");
+    put(path.join(base, ".git", "info", "exclude"), "node_modules\n");
     const full = path.join(root, "app", "full");
-    const deps = path.join(full, "deps");
+    const deps = path.join(full, "node_modules");
     const store = path.join(tmp, "store");
     const deep = path.join(deps, ..."abcdefgh".split("").map((c) => c.repeat(40)), "deep.txt");
     async function leaveBehind() {
@@ -325,6 +325,58 @@ try {
     assert.equal(recover(0, full, "--yes").status, "removed");
     assert(!fs.existsSync(full));
     kept();
+    // A run that is cut off while Git deletes: Git ends its own entry last, so it still lists the half worktree.
+    const { context, list } = await import("./wt.ts");
+    const { findRepo } = await import("./profiles.ts");
+    const { markRemoving, prepareResidual } = await import("./residual.ts");
+    async function cutOff(slug: string) {
+      const dir = path.join(root, "app", slug);
+      wt(0, "create", "app", slug, "--no-fetch");
+      const c = context({ home, env });
+      const entry = list({ noPr: true }, { home, env }).find((e) => path.resolve(e.path) === dir)!;
+      const evidence = prepareResidual(c, findRepo(c.profiles, "app"), entry, []);
+      const admin = git(dir, "rev-parse", "--absolute-git-dir");
+      return { dir, admin, begin: () => markRemoving(c, evidence) };
+    }
+    const early = await cutOff("early");
+    fs.rmSync(path.join(early.dir, "README.md"));
+    assert.match(recover(1, early.dir, "--yes").message, /no persisted/, "the removal had not started");
+    early.begin();
+    git(early.dir, "checkout", "--", "README.md");
+    assert.match(recover(1, early.dir, "--yes").message, /new, changed/, "a file that was written again");
+
+    const half = await cutOff("half");
+    half.begin();
+    assert.match(recover(1, half.dir, "--yes").message, /nothing is missing/);
+    // The .git file goes early: from then on Git itself cannot say anything about the folder.
+    fs.rmSync(path.join(half.dir, ".git"));
+    fs.rmSync(path.join(half.dir, "README.md"));
+    const row = wt(0, "cleanup", "--min-age", "0").attention.find((x: { entry: { path: string } }) => path.resolve(x.entry.path) === half.dir);
+    assert.match(row.reasons.join("; "), /its \.git file is missing.*an earlier removal was cut off; to finish it run: dodd wt cleanup --recover /);
+    const refusedNow = (why: RegExp) => { assert.match(recover(1, half.dir, "--yes").message, why); assert(fs.existsSync(path.join(half.dir, "run", "one.txt"))); };
+    git(base, "worktree", "lock", half.dir);
+    refusedNow(/locked/);
+    git(base, "worktree", "unlock", half.dir);
+    const own = ["--git-dir", half.admin, "--work-tree", half.dir];
+    run("git", [...own, "rm", "--cached", "-q", "run/two.txt"], 0);
+    refusedNow(/staged changes/);
+    run("git", [...own, "read-tree", "HEAD"], 0);
+    const before = git(base, "rev-parse", "feat/half");
+    run("git", [...own, "commit", "--allow-empty", "-q", "-m", "later"], 0);
+    refusedNow(/commit changed/);
+    git(base, "update-ref", "refs/heads/feat/half", before);
+    put(path.join(half.admin, "MERGE_HEAD"), before + "\n");
+    refusedNow(/a merge is not finished/);
+    fs.rmSync(path.join(half.admin, "MERGE_HEAD"));
+    put(path.join(half.dir, "run", "note.txt"), "work\n");
+    refusedNow(/new, changed/);
+    fs.rmSync(path.join(half.dir, "run", "note.txt"));
+    assert.equal(recover(0, half.dir).status, "ready");
+    assert.equal(recover(0, half.dir, "--yes").status, "removed");
+    assert(!fs.existsSync(half.dir) && !fs.existsSync(half.admin));
+    assert.doesNotMatch(git(base, "worktree", "list", "--porcelain"), /\/half(?:\n|$)/);
+    assert.equal(git(base, "rev-parse", "feat/half"), before, "the branch stays");
+    console.log("ok: a removal that was cut off is named and can be finished; a lock, a commit, staged or new work since then refuses");
     console.log("ok: hard links, read-only files and long paths are recovered; the other names, and a linked folder, keep their content");
   }
 } finally {

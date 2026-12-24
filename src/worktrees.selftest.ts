@@ -224,6 +224,8 @@ try {
     assert.equal(quotePath("C:\\Users\\me\\wt\\app\\one"), "C:/Users/me/wt/app/one");
     assert.equal(quotePath("C:\\My Work\\app"), "'C:/My Work/app'");
     assert.equal(quotePath("/tmp/it's here"), "\"/tmp/it's here\"");
+    assert.equal(quotePath("/tmp/O\u2019Brien"), "\"/tmp/O\u2019Brien\"");
+    assert.equal(quotePath("/tmp/it's $HOME"), process.platform === "win32" ? "'/tmp/it''s $HOME'" : "'/tmp/it'\\''s $HOME'");
     const d = detailOf(row(busy), scan.at, now);
     assert.deepEqual(d.commands?.map((c) => c.label), ["Status in a terminal", "Land it (opens or updates the PR)"]);
     assert.match(d.note ?? "", /Nothing runs from this page/);
