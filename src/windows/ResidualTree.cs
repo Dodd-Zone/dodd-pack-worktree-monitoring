@@ -145,7 +145,7 @@ public sealed class ResidualTree : IDisposable
 
     // Reads everything again through the handle, so it speaks of the object that handle will delete.
     // A shared entry had several names or was read-only: deleting another name of it, or Git clearing the
-    // attribute, changes its change time and link count, so those two are not compared.
+    // attribute, changes its change time and link count, so those two are not compared. A folder may be read-only.
     bool Verify(Entry entry)
     {
         HandleInfo f;

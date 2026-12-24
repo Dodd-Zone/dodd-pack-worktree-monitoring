@@ -500,7 +500,10 @@ activation (core 0.51) the working profile runs as before (0.3.0) and the eviden
 
 A worktree is removed only when **all** of these hold:
 
-- it is clean (`git status --porcelain` empty);
+- it is clean (`git status --porcelain` empty), and everything in it can be read. A folder without the rights to
+  list it or to look into it keeps the whole worktree (`can't be read: ...`);
+- Git's answers are about this folder: a worktree whose Git setting (`core.worktree`) points to another folder, whose
+  `.git` file belongs to another repository, or whose folder is itself a link is kept;
 - it has no unpushed commits (every commit is on some remote ref);
 - its branch is merged into `baseRef`, or its PR is merged or closed (squash merges count through the PR)
   **and holds HEAD**: HEAD is the PR's last commit or came before it. Work committed after the merge, pushed
@@ -512,9 +515,15 @@ A worktree is removed only when **all** of these hold:
 - it is not locked (`git worktree lock`);
 - Dodd made it: its path has a creation record from `wt create` for this repository;
 - it has no submodule, because Git does not remove such a worktree;
-- no other worktree or repository lies inside it, also not in an ignored folder, and no bare repository: Git would delete that one too, locked or not;
-- it holds no **ignored files** that would be lost, because Git deletes them without asking. Three kinds don't count: whole folders that tools fill again (`node_modules`, `dist`, `build`, `out`, `target`, `coverage`, `.cache`, `.next`, `.turbo`, `.venv`, `__pycache__` and the like), files such as `*.tsbuildinfo`, and a file from the profile's `copy` list that still equals its original. Move or delete the named files, then run cleanup again;
-- no **stash** was made on its branch. Git keeps a stash when the worktree goes, but it says that work is not done;
+- no other worktree or repository lies inside it, also not in an ignored folder, and no bare repository: Git would delete that one too, locked or not. A worktree that Git lists there counts also when its `.git` file is gone;
+- it holds no **ignored files** that would be lost, because Git deletes them without asking. Three kinds don't count: whole folders that tools fill again (`node_modules`, `dist`, `build`, `out`, `target`, `coverage`, `.cache`, `.next`, `.turbo`, `.venv`, `__pycache__` and the like), files such as `*.tsbuildinfo`, and a file from the profile's `copy` list that still equals its original. Move or delete the named files, then run cleanup again.
+  A folder counts as one that tools fill only when the ignore rule names it: `out/` does, but with `private` ignored
+  `private/out` is kept like any other work. Only `node_modules` and `__pycache__` count at any depth. The dry run
+  lists every ignored folder that would go;
+- no **stash** was made on its branch. Git keeps a stash when the worktree goes, but it says that work is not done. Stashes that can't be read keep it too;
+- every commit in the worktree's own log is known elsewhere too. A commit made without a branch, before going back to
+  the branch, is only in that log, and Git deletes the log with the worktree. Amended and rebased commits don't count;
+- on Windows, no folder in it has two names that differ only in upper and lower case, because Git sees one of them only;
 - no rebase, merge, cherry-pick, revert or bisect in it is unfinished;
 - no file in it is marked `skip-worktree` or `assume-unchanged`, because Git does not show changes in such a file.
 
@@ -530,7 +539,10 @@ registered worktree. A folder that an earlier removal left half deleted also sho
 (Windows, see below). The dry run asks the same questions as the real run, so both list the same worktrees.
 
 **Who made a worktree.** `wt create` writes the creation record as soon as Git has made the worktree,
-before the setup command. A worktree made with `git worktree add` or by another program has no record:
+before the setup command. It also writes a marker, a file named `dodd-wt`, into the worktree's own Git folder, and
+the record repeats its text. Git deletes that folder with the worktree, so a later one at the same path has no such
+marker. A worktree from before the marker counts when its folder is not newer than the record; on a disk that keeps
+no creation times that can't be told, and it is kept. A worktree made with `git worktree add` or by another program has no record:
 cleanup lists it and never removes it. The same goes for a record of another repository or path (a
 worktree moved with `git worktree move`), for a worktree made by hand where a recorded one used to be,
 and for every worktree when `.dodd/worktrees.jsonl` cannot be read. Remove those with `git worktree remove`.
@@ -544,7 +556,9 @@ Removal never uses `--force`. For each worktree, in order:
    repository, worktree or unsaved work has appeared inside it, it is kept and
    nothing in it is touched. The same is asked once more after the last link is gone; then the note names the
    links that are already removed. Every link in it, such as `node_modules`, is removed **as a link**, never
-   followed, so what it points to is untouched (KI-031, Windows junctions).
+   followed: what a link points to is never touched, the link itself goes with the worktree (KI-031, Windows
+   junctions). Ignored files are looked for once more right before Git starts. One saved in the moment after that
+   would be deleted with the folder.
 3. `git worktree remove <path>`, on Windows with `core.longpaths` on for this one command, so paths over
    260 characters are removed too. For eligible Windows paths, cleanup saves file identities
    and repository ownership before step 2 and records confirmed Git deregistration even if Git exited with an
@@ -552,7 +566,14 @@ Removal never uses `--force`. For each worktree, in order:
    line says how many, names the first one and gives the next command: the recovery below, or a command to
    delete the folder by hand where the recovery cannot work. The run goes on with the next worktree.
 4. `git branch -d <branch>` (the safe delete: it refuses a branch git does not
-   see as merged, and says so). This runs only after complete regular removal.
+   see as merged, and says so). This runs only after complete regular removal, and only when the branch's commits are
+   in `baseRef`, or its PR was merged and the remote still has the branch with the same last commit. Otherwise the
+   local branch **stays** and is named: always after a PR that was closed without a merge, and after a squash merge
+   whose branch is gone from the remote. Delete it yourself with `git branch -D <branch>` when you don't need it.
+
+Two cleanups at once: the second one leaves a worktree alone while the first works on it (Windows), and never deletes
+the file list the first one saved. A clone, a folder or records that could not be looked at are named: `skipped ...`
+in the text, `skipped` with `--json` and in the MCP answer.
 
 ### Recover a Windows residual
 
@@ -562,8 +583,9 @@ node <core>/ops/scripts/wt.mjs cleanup --home <workspace> --recover <absolute-pa
 ```
 
 Use this when Git deregistered a worktree but left files behind, or when a cleanup was cut off (a closed
-terminal, a crash, the time limit of an MCP call) while Git deleted the files. Review the
-dry run before running with `--yes`. This CLI mode checks one path under the
+terminal, a crash, the time limit of an MCP call) while Git deleted the files. The command that cleanup names has no
+`--yes`: it says which folder would be deleted, how many files are left in it, and that the branch stays. Read that,
+then run it again with `--yes`. This CLI mode checks one path under the
 canonical configured `wtRoot`, verifies that the owning Git repository still
 matches the saved identity and that Git no longer registers the checkout,
 and checks recorded session presence and the current working directory.
@@ -581,9 +603,9 @@ in the inventory, because cleanup removes them itself; one that is there during 
 makes it refuse. The inventory is capped at 100,000 entries and
 64 levels, and records metadata without reading file contents.
 
-A file with several names (a package store hard links its files into `node_modules`) and a
-read-only file can be recovered. Only the name in the worktree goes: the other names keep
-the content. For these files the change time and the number of names are not compared,
+A file with several names (a package store hard links its files into `node_modules`), a
+read-only file and a read-only folder can be recovered. Only the name in the worktree goes: the other names keep
+the content. For files with several names and read-only files the change time and the number of names are not compared,
 because deleting another name changes both. File ID, creation time, size and write time are.
 
 Apply requires a local fixed NTFS or ReFS volume, which can be mounted as a folder, a
@@ -600,14 +622,15 @@ under its last name, then opened and checked again for each earlier one.
 It enumerates the pinned directories to verify their contents. With the handles
 held, the CLI rechecks Git deregistration, session presence and the persisted
 evidence before it authorizes removal.
-Unsupported filesystems, read-only folders, conflicting opens and unavailable
+Unsupported filesystems, conflicting opens and unavailable
 native calls cause refusal. A successful preview does not acquire these handles.
 
 Removal works from children to parents. Each disposition uses the handle that
 identified the object. Windows requires each directory to be empty. A late
 arrival survives, and an interruption or refusal during removal can leave a
 partially removed tree. Run the preview again to inspect it. Once the directory
-is gone, repeating recovery reports it absent. The branch remains available.
+is gone, its saved file list is deleted, and repeating recovery reports it absent. `wt create` deletes an old list for
+its path too. The branch remains available.
 See Microsoft's [CreateFileW sharing rules](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
 [handle identity fields](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information)
 and [handle disposition](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info).

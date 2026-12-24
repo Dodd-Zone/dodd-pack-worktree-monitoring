@@ -252,15 +252,16 @@ try {
       return dir;
     }) as [string, string];
     const stat = fs.statSync;
-    fs.statSync = ((at: string, options: undefined) => {
+    const files = fs as { statSync: unknown };
+    files.statSync = (at: string, options: undefined) => {
       const info = stat(at, options);
       if (info && same(String(at), none)) info.birthtimeMs = 0;
       if (info && same(String(at), change)) info.birthtimeMs = info.ctimeMs;
       return info;
-    }) as typeof fs.statSync;
+    };
     try {
       for (const dir of [none, change]) kept(dir, "can't tell whether dodd wt made it: it has no marker, and this disk keeps no creation times", path.join(dir, "README.md"));
-    } finally { fs.statSync = stat; }
+    } finally { files.statSync = stat; }
     assert(removal(run(), none), "with creation times a worktree from before the marker still counts");
   });
 

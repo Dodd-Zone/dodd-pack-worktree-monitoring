@@ -295,7 +295,7 @@ try {
       put(path.join(deps, "own.txt"), "own\n");
       fs.chmodSync(path.join(deps, "own.txt"), 0o444);
       put(deep, "deep\n");
-      run("attrib", ["+r", path.dirname(path.dirname(path.dirname(path.dirname(deep))))], 0);
+      run("attrib", ["+r", deps, "/d"], 0);
       fs.symlinkSync(outside, path.join(deps, "folder"), "junction");
       // Git deletes in name order and stops at the first file it cannot delete, so all of these stay.
       const release = await holdFixture(["\\\\?\\" + deep]);
@@ -303,6 +303,7 @@ try {
       await release();
       assert.match(removal.notes.at(-1), /but \d+ files stayed in .*deep\.txt.* cleanup --recover /, JSON.stringify(removal.notes));
       assert(!fs.existsSync(path.join(deps, "folder")));
+      assert.match(run("attrib", [deps, "/d"], 0), /^\s*R\s/, "a read-only folder is among what stayed");
       for (const name of ["shared.txt", "again.txt", "read-only.txt", "own.txt"]) assert(fs.existsSync(path.join(deps, name)), name);
     }
     const kept = () => {
