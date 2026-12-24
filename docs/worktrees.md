@@ -505,7 +505,9 @@ A worktree is removed only when **all** of these hold:
 - Git's answers are about this folder: a worktree whose Git setting (`core.worktree`) points to another folder, whose
   `.git` file belongs to another repository, or whose folder is itself a link is kept;
 - it has no unpushed commits (every commit is on some remote ref);
-- its branch is merged into `baseRef`, or its PR is merged or closed (squash merges count through the PR)
+- its branch is merged into `baseRef`, or its PR is merged **into the base branch** or closed (squash merges count
+  through the PR; a PR of a stack that was merged into another branch keeps the worktree and its branch, until Git finds the
+  commits in `baseRef`, and so does one where GitHub does not say which branch got it)
   **and holds HEAD**: HEAD is the PR's last commit or came before it. Work committed after the merge, pushed
   or not, keeps the worktree (`new commits after PR #n was merged`). When the PR's last commit is not in the
   clone, `gh pr view` is asked for the PR's commits; when that can't be told either, the worktree is kept
@@ -518,11 +520,13 @@ A worktree is removed only when **all** of these hold:
 - no other worktree or repository lies inside it, also not in an ignored folder, and no bare repository: Git would delete that one too, locked or not. A worktree that Git lists there counts also when its `.git` file is gone;
 - it holds no **ignored files** that would be lost, because Git deletes them without asking. Three kinds don't count: whole folders that tools fill again (`node_modules`, `dist`, `build`, `out`, `target`, `coverage`, `.cache`, `.next`, `.turbo`, `.venv`, `__pycache__` and the like), files such as `*.tsbuildinfo`, and a file from the profile's `copy` list that still equals its original. Move or delete the named files, then run cleanup again.
   A folder counts as one that tools fill only when the ignore rule names it: `out/` does, but with `private` ignored
-  `private/out` is kept like any other work. Only `node_modules` and `__pycache__` count at any depth. The dry run
+  `private/out` is kept like any other work, and with `mine/*` ignored so is `mine/out`. Only `node_modules` and `__pycache__` count at any depth. The dry run
   lists every ignored folder that would go;
 - no **stash** was made on its branch. Git keeps a stash when the worktree goes, but it says that work is not done. Stashes that can't be read keep it too;
 - every commit in the worktree's own log is known elsewhere too. A commit made without a branch, before going back to
-  the branch, is only in that log, and Git deletes the log with the worktree. Amended and rebased commits don't count;
+  the branch, is only in that log, and Git deletes the log with the worktree. Amended and rebased commits don't count, and neither do
+  commits taken back with `git reset --hard`: they are in the log of the branch, and go with that log when the
+  branch is deleted;
 - on Windows, no folder in it has two names that differ only in upper and lower case, because Git sees one of them only;
 - no rebase, merge, cherry-pick, revert or bisect in it is unfinished;
 - no file in it is marked `skip-worktree` or `assume-unchanged`, because Git does not show changes in such a file.
@@ -567,7 +571,7 @@ Removal never uses `--force`. For each worktree, in order:
    delete the folder by hand where the recovery cannot work. The run goes on with the next worktree.
 4. `git branch -d <branch>` (the safe delete: it refuses a branch git does not
    see as merged, and says so). This runs only after complete regular removal, and only when the branch's commits are
-   in `baseRef`, or GitHub says that its PR was merged and the PR's last commit is exactly the tip of the local branch.
+   in `baseRef`, or GitHub says that its PR was merged into the base branch and the PR's last commit is exactly the tip of the local branch.
    That covers a squash merge: the branch is then deleted without `git branch -d`, only while it still has that tip,
    and its commit and the command that brings it back are named. Otherwise the local branch **stays** and is named: after
    a PR that was closed without a merge, with another last commit, or when GitHub gives no answer. Delete it yourself

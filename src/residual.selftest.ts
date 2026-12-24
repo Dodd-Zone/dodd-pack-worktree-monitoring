@@ -359,7 +359,7 @@ try {
     fs.rmSync(path.join(half.dir, ".git"));
     fs.rmSync(path.join(half.dir, "README.md"));
     const row = wt(0, "cleanup", "--min-age", "0").attention.find((x: { entry: { path: string } }) => path.resolve(x.entry.path) === half.dir);
-    assert.match(row.reasons.join("; "), /its \.git file is missing.*an earlier removal was cut off; to finish it run this to see what would go, then again with --yes: dodd wt cleanup --recover /);
+    assert.match(row.reasons.join("; "), /its \.git file is missing.*an earlier removal was cut off\. This command shows what would go\. Add --yes to delete it: dodd wt cleanup --recover /);
     const refusedNow = (why: RegExp) => { assert.match(recover(1, half.dir, "--yes").message, why); assert(fs.existsSync(path.join(half.dir, "run", "one.txt"))); };
     git(base, "worktree", "lock", half.dir);
     refusedNow(/locked/);

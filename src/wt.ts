@@ -388,6 +388,8 @@ export interface PrInfo {
   isDraft?: boolean;
   /** The last commit of the PR's branch, as GitHub has it. */
   headRefOid?: string;
+  /** The branch it goes into, or was merged into. */
+  baseRefName?: string;
   /** gh's updatedAt: the PR's last activity (commit, comment, review, edit). Missing in scans made before this field. */
   updatedAt?: string;
 }
@@ -430,6 +432,9 @@ export interface WtEntry {
   /** Only for a merged or closed PR: whether it holds HEAD (true), HEAD has work it does not (false),
    *  or that can't be told (null). Missing in scans made before this field. */
   prHasHead?: boolean | null;
+  /** Only for a merged PR: whether it was merged into the profile's base branch, or null when gh does not say. A PR of a
+   *  stack goes into another branch first. Missing in scans made before this field. */
+  prIntoBase?: boolean | null;
   task: string | null;
   session: string | null;
   harness: string | null;
@@ -523,7 +528,7 @@ class PrLookup {
     if (this.cache.has(key)) return this.cache.get(key);
     let result: PrInfo | null | undefined = undefined;
     if (this.available !== false) {
-      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt,headRefOid", "--limit", "5"], repoGhEnv(repo, this.env));
+      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt,headRefOid,baseRefName", "--limit", "5"], repoGhEnv(repo, this.env));
       if (r === null) this.available = false;
       else if (r.code === 0) {
         this.available = true;
@@ -636,6 +641,7 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
   if (kind !== "base") {
     entry.pr = prs.get(repo, entry.branch);
     if (entry.pr && (entry.pr.state === "MERGED" || entry.pr.state === "CLOSED")) entry.prHasHead = prs.holds(repo, entry.pr, entry.head);
+    if (entry.pr?.state === "MERGED") entry.prIntoBase = entry.pr.baseRefName ? entry.pr.baseRefName === repo.baseBranch : null;
   }
   return entry;
 }
@@ -1098,9 +1104,14 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
   const prDone = e.pr && (e.pr.state === "MERGED" || e.pr.state === "CLOSED");
-  // A finished PR vouches only for the commits it holds: work committed after it has not landed.
-  if (!e.mergedIntoBase && !(prDone && e.prHasHead === true)) {
-    if (e.pr && prDone) {
+  // A finished PR vouches only for the commits it holds: work committed after it has not landed. And a merged one only
+  // when the base branch got it: a PR of a stack is merged into the branch below it first.
+  const elsewhere = e.pr?.state === "MERGED" && e.prIntoBase !== true;
+  if (!e.mergedIntoBase && !(prDone && e.prHasHead === true && !elsewhere)) {
+    if (e.pr && prDone && e.prHasHead === true) {
+      r.push(e.prIntoBase === false ? `PR #${e.pr.number} was merged into ${e.pr.baseRefName}, not into the base branch` : `can't tell which branch PR #${e.pr.number} was merged into`);
+    }
+    else if (e.pr && prDone) {
       r.push(e.prHasHead === false ? `new commits after PR #${e.pr.number} was ${e.pr.state.toLowerCase()}` : `can't tell whether PR #${e.pr.number} holds the last commit`);
     }
     else if (e.pr && e.pr.state === "OPEN") {
@@ -1181,10 +1192,10 @@ function remoteHead(base: string, remote: string, branch: string | null, env: No
 }
 
 /**
- * Whether GitHub says that the branch's pull request was merged with exactly this commit as its last one. After a squash
+ * Whether GitHub says that the branch's pull request was merged into the base with exactly this commit as its last one. After a squash
  * merge that is the only proof: the base branch has the work, but not the commits.
  */
-const mergedAsIs = (e: WtEntry): boolean => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.pr.headRefOid === e.head;
+const mergedAsIs = (e: WtEntry): boolean => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.prIntoBase === true && e.pr.headRefOid === e.head;
 
 /**
  * Why the local branch outlives its worktree, or null when it may go too: its commits are in the base branch, or its
@@ -1325,9 +1336,10 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     // ("use --force") comes before the first file: what was saved must not outlive it.
     const halfway = evidence && !deregistered && residual && !/--force|remove -f/.test(rm.stderr) && someGone(evidence);
     if (evidence && !halfway && !deregistered && fs.existsSync(path.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
-    const failed = rm.code === 0 ? "" : `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}. `;
+    const said = tail(rm.stderr, 3).replace(/\s+/g, " ").trim();
+    const failed = rm.code === 0 ? "" : said ? `git worktree remove failed: ${said}. ` : "git worktree remove failed and gave no reason. ";
     if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
-    else if (halfway) removal.notes.push(`${failed}Git was stopped halfway, so files are missing from the worktree. ${cutOffReason(c, e.path) ?? ""}`.trim());
+    else if (halfway) removal.notes.push(`${failed}Git was stopped halfway, so files are missing from the worktree: ${cutOffReason(c, e.path) ?? "look at it before you delete it"}`);
     else if (failed) removal.notes.push(`${failed}The worktree is kept.`);
     // Keep the branch and normal remove record on failed or partial removal.
     if (!deregistered || residual) {

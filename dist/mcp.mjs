@@ -28131,12 +28131,15 @@ function ruleNames(pattern, name) {
 }
 function rebuiltByRule(dir, rels, longNames, env) {
   const out = /* @__PURE__ */ new Set();
+  const anyName = (rel) => path8.posix.join(path8.posix.dirname(rel), "dodd-wt-any-name/");
   const named = rels.filter((rel) => rebuiltFolder(path8.posix.basename(rel)));
   if (!named.length) return out;
-  const r = git(dir, [...longNames, "check-ignore", "-v", "-z", "--stdin"], env, named.join("\0") + "\0");
+  const r = git(dir, [...longNames, "check-ignore", "-v", "-z", "--stdin"], env, named.flatMap((rel) => [rel, anyName(rel)]).join("\0") + "\0");
   if (r.code !== 0) return out;
   const fields = r.stdout.split("\0");
-  for (let i = 0; i + 3 < fields.length; i += 4) if (ruleNames(fields[i + 2], path8.posix.basename(fields[i + 3]))) out.add(fields[i + 3]);
+  const rule = /* @__PURE__ */ new Map();
+  for (let i = 0; i + 3 < fields.length; i += 4) if (!fields[i + 2].startsWith("!")) rule.set(fields[i + 3], fields[i + 2]);
+  for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path8.posix.basename(rel))) out.add(rel);
   return out;
 }
 var rebuiltFile = (name) => /\.(tsbuildinfo|pyc)$/i.test(name) || /^(\.ds_store|thumbs\.db|desktop\.ini|\.eslintcache)$/i.test(name);
@@ -28423,13 +28426,13 @@ function markRemoving(c, evidence) {
 var someGone = (evidence) => evidence.entries.some((entry) => !stat(path9.join(evidence.target, entry.name)));
 var homeFlag = (c) => c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
 var recoverCommand = (c, target) => `dodd wt cleanup --recover ${quotePath(target)}${homeFlag(c)}`;
-var TWICE = "run this to see what would go, then again with --yes: ";
+var TWICE = "This command shows what would go. Add --yes to delete it: ";
 function cutOffReason(c, target) {
   if (process.platform !== "win32") return null;
   try {
     if (!stat(target)) return null;
     const state = readEvidence(c, target)?.state;
-    return state === "removing" || state === "deregistered" ? `an earlier removal was cut off; to finish it ${TWICE}${recoverCommand(c, target)}` : null;
+    return state === "removing" || state === "deregistered" ? `an earlier removal was cut off. ${TWICE}${recoverCommand(c, target)}` : null;
   } catch {
     return null;
   }
@@ -28490,8 +28493,8 @@ function leftoverNote(c, target, noRecovery) {
   const windows = process.platform === "win32";
   const why = windows ? noRecovery : "it is for Windows";
   const rd = `$env:WT_LEFT = ${psQuote(path9.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
-  const next = !why ? `then ${TWICE}${recoverCommand(c, target)}` : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
-  return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it, ${next}`;
+  const next = !why ? `. ${TWICE}${recoverCommand(c, target)}` : `, then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
+  return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it${next}`;
 }
 function readEvidence(c, target) {
   const file2 = evidenceFile(c, target);
@@ -28787,7 +28790,7 @@ var PrLookup = class {
     if (this.cache.has(key)) return this.cache.get(key);
     let result = void 0;
     if (this.available !== false) {
-      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt,headRefOid", "--limit", "5"], repoGhEnv(repo, this.env));
+      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt,headRefOid,baseRefName", "--limit", "5"], repoGhEnv(repo, this.env));
       if (r === null) this.available = false;
       else if (r.code === 0) {
         this.available = true;
@@ -28891,6 +28894,7 @@ function describe3(c, repo, p, wtPath, kind, records, prs) {
   if (kind !== "base") {
     entry.pr = prs.get(repo, entry.branch);
     if (entry.pr && (entry.pr.state === "MERGED" || entry.pr.state === "CLOSED")) entry.prHasHead = prs.holds(repo, entry.pr, entry.head);
+    if (entry.pr?.state === "MERGED") entry.prIntoBase = entry.pr.baseRefName ? entry.pr.baseRefName === repo.baseBranch : null;
   }
   return entry;
 }
@@ -28999,8 +29003,11 @@ function cleanupReasons(e, minAgeDays, now = /* @__PURE__ */ new Date()) {
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
   const prDone = e.pr && (e.pr.state === "MERGED" || e.pr.state === "CLOSED");
-  if (!e.mergedIntoBase && !(prDone && e.prHasHead === true)) {
-    if (e.pr && prDone) {
+  const elsewhere = e.pr?.state === "MERGED" && e.prIntoBase !== true;
+  if (!e.mergedIntoBase && !(prDone && e.prHasHead === true && !elsewhere)) {
+    if (e.pr && prDone && e.prHasHead === true) {
+      r.push(e.prIntoBase === false ? `PR #${e.pr.number} was merged into ${e.pr.baseRefName}, not into the base branch` : `can't tell which branch PR #${e.pr.number} was merged into`);
+    } else if (e.pr && prDone) {
       r.push(e.prHasHead === false ? `new commits after PR #${e.pr.number} was ${e.pr.state.toLowerCase()}` : `can't tell whether PR #${e.pr.number} holds the last commit`);
     } else if (e.pr && e.pr.state === "OPEN") {
       const stale = prStaleDays(e.pr, now);
@@ -29058,7 +29065,7 @@ function remoteHead(base, remote, branch, env) {
   if (r.code !== 0) return null;
   return r.stdout.split(/\r?\n/).map((line) => line.split("	")).find(([, name]) => name === ref)?.[0] ?? "";
 }
-var mergedAsIs = (e) => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.pr.headRefOid === e.head;
+var mergedAsIs = (e) => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.prIntoBase === true && e.pr.headRefOid === e.head;
 function branchStays(e, repo) {
   if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
@@ -29174,9 +29181,10 @@ function cleanup(args = {}, opts = {}) {
     }
     const halfway = evidence && !deregistered && residual && !/--force|remove -f/.test(rm.stderr) && someGone(evidence);
     if (evidence && !halfway && !deregistered && fs9.existsSync(path10.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
-    const failed = rm.code === 0 ? "" : `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}. `;
+    const said = tail(rm.stderr, 3).replace(/\s+/g, " ").trim();
+    const failed = rm.code === 0 ? "" : said ? `git worktree remove failed: ${said}. ` : "git worktree remove failed and gave no reason. ";
     if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
-    else if (halfway) removal.notes.push(`${failed}Git was stopped halfway, so files are missing from the worktree. ${cutOffReason(c, e.path) ?? ""}`.trim());
+    else if (halfway) removal.notes.push(`${failed}Git was stopped halfway, so files are missing from the worktree: ${cutOffReason(c, e.path) ?? "look at it before you delete it"}`);
     else if (failed) removal.notes.push(`${failed}The worktree is kept.`);
     if (!deregistered || residual) {
       continue;

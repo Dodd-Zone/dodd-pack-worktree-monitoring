@@ -235,7 +235,7 @@ export const someGone = (evidence: Evidence): boolean => evidence.entries.some((
 const homeFlag = (c: Ctx) => (c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`);
 const recoverCommand = (c: Ctx, target: string) => `dodd wt cleanup --recover ${quotePath(target)}${homeFlag(c)}`;
 /** Before the command: without --yes it only shows what would go. */
-const TWICE = "run this to see what would go, then again with --yes: ";
+const TWICE = "This command shows what would go. Add --yes to delete it: ";
 
 /** For a folder cleanup keeps: that an earlier removal left it half deleted, with the command that finishes it; else null. */
 export function cutOffReason(c: Ctx, target: string): string | null {
@@ -243,7 +243,7 @@ export function cutOffReason(c: Ctx, target: string): string | null {
   try {
     if (!stat(target)) return null;
     const state = readEvidence(c, target)?.state;
-    return state === "removing" || state === "deregistered" ? `an earlier removal was cut off; to finish it ${TWICE}${recoverCommand(c, target)}` : null;
+    return state === "removing" || state === "deregistered" ? `an earlier removal was cut off. ${TWICE}${recoverCommand(c, target)}` : null;
   } catch {
     return null; // evidence that cannot be read recovers nothing
   }
@@ -316,9 +316,9 @@ export function leftoverNote(c: Ctx, target: string, noRecovery: string): string
   // (/v:on), so nothing in the path means anything to it: no %NAME%, no "&".
   const rd = `$env:WT_LEFT = ${psQuote(path.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
   const next = !why
-    ? `then ${TWICE}${recoverCommand(c, target)}`
-    : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
-  return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it, ${next}`;
+    ? `. ${TWICE}${recoverCommand(c, target)}`
+    : `, then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
+  return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it${next}`;
 }
 
 function readEvidence(c: Ctx, target: string): Evidence | null {

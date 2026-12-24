@@ -89,7 +89,7 @@ try {
   sh(base, "push", "-u", "origin", "main");
 
   await test("an everyday folder name inside another ignored folder is not taken for a build folder, and its file is named", () => {
-    const cases: [string, string][] = [["out", "private/out/plan.md"], ["target", "private/target/plan.md"], ["deep", "private/x/Build/notes.txt"], ["venv", "private/.venv/a.md"], ["star", "mine/out/plan.md"]];
+    const cases: [string, string][] = [["out", "private/out/plan.md"], ["target", "private/target/plan.md"], ["deep", "private/x/Build/notes.txt"], ["venv", "private/.venv/a.md"], ["star", "mine/out/plan.md"], ["both", "mine/dist/plan.md"]];
     const dirs = cases.map(([slug, file]) => { const dir = make(`name-${slug}`); put(path.join(dir, file), "work\n"); return dir; });
     for (const args of [{}, { yes: true }]) {
       const r = run(args);
@@ -277,7 +277,7 @@ try {
     const more = work(behind, "more.txt");
     sh(behind, "reset", "--hard", "HEAD~1");
     const newer = work(ahead, "more.txt");
-    put(state, JSON.stringify(slugs.map((slug, i) => ({ number: i + 1, state: i ? "MERGED" : "CLOSED", url: `u${i}`, head: `feat/${slug}`, headRefOid: i === 2 ? more : heads[i] }))));
+    put(state, JSON.stringify(slugs.map((slug, i) => ({ number: i + 1, state: i ? "MERGED" : "CLOSED", url: `u${i}`, head: `feat/${slug}`, headRefOid: i === 2 ? more : heads[i], baseRefName: "main" }))));
     // Deleted on the remote; this clone has not heard of it, so its remote-tracking branches still hold the commits.
     for (const slug of slugs) sh(remote, "update-ref", "-d", `refs/heads/feat/${slug}`);
     const gh = { DODD_WT_GH: fake };
@@ -297,6 +297,43 @@ try {
     assert(back, notes(r, exact));
     sh(back[1]!, "branch", back[2]!, back[3]!);
     assert.equal(sh(base, "rev-parse", "feat/pr-same"), heads[1]);
+  });
+
+  await test("merged counts only into the base branch: into another one, or without an answer about it, worktree and branch stay; a stack goes once its lower branch is in the base", () => {
+    const state = path.join(tmp, "prs.json");
+    const fake = path.join(tmp, "fake-gh.mjs");
+    put(fake, `import fs from "node:fs"; const a = process.argv.slice(2); if (!a.join().includes("baseRefName")) process.exit(1); console.log(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8")).filter((p) => p.head === a[a.indexOf("--head") + 1])));`);
+    const gh = { DODD_WT_GH: fake };
+    const slugs = ["into-base", "into-other", "into-unknown", "upper"];
+    const dirs = slugs.map(make) as [string, string, string, string];
+    const heads = dirs.map((dir) => { put(path.join(dir, `${path.basename(dir)}.txt`), "work\n"); sh(dir, "add", "-A"); sh(dir, "commit", "-m", "work"); sh(dir, "push", "-u", "origin", "HEAD"); return sh(dir, "rev-parse", "HEAD"); });
+    const into = ["main", "feat/lower", undefined, "feat/lower"];
+    put(state, JSON.stringify(slugs.map((slug, i) => ({ number: i + 1, state: "MERGED", url: `u${i}`, head: `feat/${slug}`, headRefOid: heads[i], baseRefName: into[i] }))));
+    const [good, other, unknown, upper] = dirs;
+    const r = run({ yes: true }, undefined, gh);
+    assert.equal(removal(r, good)?.removed, true, notes(r, good));
+    assert.equal(sh(base, "branch", "--list", "feat/into-base"), "");
+    assert.equal(reasons(r, other), "PR #2 was merged into feat/lower, not into the base branch");
+    assert.equal(reasons(r, unknown), "can't tell which branch PR #3 was merged into");
+    assert.equal(reasons(r, upper), "PR #4 was merged into feat/lower, not into the base branch");
+    for (const [i, dir] of dirs.entries()) if (i) assert.equal(sh(dir, "rev-parse", `feat/${slugs[i]}`), heads[i]);
+    // The lower branch, with the upper one's commits in it, is merged into the base: Git itself then has them there.
+    // A squash of the lower branch leaves no such trace (into-other), so that one stays.
+    const before = sh(base, "rev-parse", "origin/main");
+    const lower = path.join(tmp, "elsewhere", "lower");
+    sh(base, "worktree", "add", "-b", "feat/lower", lower, "origin/main");
+    sh(lower, "merge", "--no-ff", "-m", "upper into lower", heads[3]!);
+    sh(lower, "checkout", "--detach", "origin/main");
+    sh(lower, "merge", "--squash", heads[1]!);
+    sh(lower, "commit", "-m", "squash of the other stack");
+    sh(lower, "merge", "--no-ff", "-m", "lower into main", "feat/lower");
+    sh(lower, "push", "origin", "HEAD:main");
+    try {
+      const later = run({ yes: true }, undefined, gh);
+      assert.equal(removal(later, upper)?.removed, true, reasons(later, upper));
+      assert.equal(reasons(later, other), "PR #2 was merged into feat/lower, not into the base branch");
+      assert.equal(sh(base, "rev-parse", "feat/into-other"), heads[1]);
+    } finally { sh(base, "push", "--force", "origin", `${before}:refs/heads/main`); }
   });
 
   await test("an ignored file saved after the last look at the links is still seen before Git starts", () => {
@@ -355,8 +392,8 @@ try {
       syncBuiltinESMExports();
       let r: CleanupResult;
       try { r = run({ yes: true }); } finally { child.spawnSync = spawnNow; syncBuiltinESMExports(); }
-      assert.match(notes(r, dir), /Git was stopped halfway, .* again with --yes: dodd wt cleanup --recover /);
-      assert.match(reasons(run(), dir), /^uncommitted \(1\); an earlier removal was cut off; .*--recover /);
+      assert.match(notes(r, dir), /^git worktree remove failed and gave no reason\. Git was stopped halfway, .* Add --yes to delete it: dodd wt cleanup --recover /);
+      assert.match(reasons(run(), dir), /^uncommitted \(1\); an earlier removal was cut off\. .*--recover /);
       const { recoverCleanup } = await import("./wt.ts");
       const done = await recoverCleanup(dir, true, { env });
       assert.equal(done.status, "removed", done.message);

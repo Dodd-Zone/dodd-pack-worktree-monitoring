@@ -64,26 +64,26 @@ test("the rule only gets stricter: no worktree is removable or merged that was n
   const prs = [undefined, null, ...["OPEN", "MERGED", "CLOSED"].map((state) => ({ number: 4, state, url: "u" }))];
   let cases = 0;
   let stricter = 0;
-  for (const pr of prs) for (const prHasHead of [true, false, null, undefined]) for (const mergedIntoBase of [true, false, null])
+  for (const pr of prs) for (const prHasHead of [true, false, null, undefined]) for (const prIntoBase of [true, false, null, undefined]) for (const mergedIntoBase of [true, false, null])
     for (const dirty of [0, 2, null]) for (const unpushed of [0, 1, null]) {
-      const e = entry({ pr, prHasHead, mergedIntoBase, dirty, unpushed });
+      const e = entry({ pr, prHasHead, prIntoBase, mergedIntoBase, dirty, unpushed });
       const done = pr?.state === "MERGED" || pr?.state === "CLOSED";
       // The two rules as they were before, word for word.
       const before = dirty === 0 && unpushed === 0 && (!!mergedIntoBase || done);
       const mergedBefore = pr?.state !== "OPEN" && (pr?.state === "MERGED" || mergedIntoBase === true) && dirty === 0 && unpushed === 0;
       const after = cleanupReasons(e, 3).length === 0;
       const fact = factOf(rowOf(e, after));
-      const label = JSON.stringify({ pr: pr && pr.state, prHasHead, mergedIntoBase, dirty, unpushed });
+      const label = JSON.stringify({ pr: pr && pr.state, prHasHead, prIntoBase, mergedIntoBase, dirty, unpushed });
       assert(!after || before, `removable only now: ${label}`);
       assert(!fact.removable || before, `fact removable only now: ${label}`);
       assert(!fact.merged || mergedBefore, `merged only now: ${label}`);
-      // Where no finished PR is asked to vouch for anything, or it holds HEAD, nothing changed.
-      if (!done || mergedIntoBase === true || prHasHead === true) assert.equal(after, before, label);
+      // Where no finished PR is asked to vouch for anything, or it holds HEAD and (merged) went into the base, nothing changed.
+      if (!done || mergedIntoBase === true || (prHasHead === true && (pr?.state !== "MERGED" || prIntoBase === true))) assert.equal(after, before, label);
       else assert.equal(after, false, label);
       cases++;
       if (before && !after) stricter++;
     }
-  assert.equal(cases, 540);
+  assert.equal(cases, 2160);
   assert(stricter > 0);
 });
 
@@ -122,7 +122,7 @@ try {
     'if (process.env.FAKE_GH_MODE === "fail") process.exit(1);',
     'if (process.env.FAKE_GH_MODE === "damaged") { console.log("<html>"); process.exit(0); }',
     'const prs = JSON.parse(fs.readFileSync(process.env.FAKE_GH_STATE, "utf8"));',
-    'if (a[0] === "pr" && a[1] === "list") { console.log(JSON.stringify(prs.filter((p) => p.head === val("--head")).map(({ number, state, url, headRefOid }) => ({ number, state, url, headRefOid })))); process.exit(0); }',
+    'if (a[0] === "pr" && a[1] === "list") { console.log(JSON.stringify(prs.filter((p) => p.head === val("--head")).map(({ number, state, url, headRefOid, baseRefName = "main" }) => ({ number, state, url, headRefOid, baseRefName })))); process.exit(0); }',
     'if (a[0] === "pr" && a[1] === "view" && val("--json") === "commits") { const p = prs.find((x) => String(x.number) === a[2]); if (!p?.commits) process.exit(1); console.log(JSON.stringify({ commits: p.commits.map((oid) => ({ oid })) })); process.exit(0); }',
     "process.exit(1);",
   ].join("\n"));

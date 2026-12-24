@@ -13,6 +13,7 @@ summary: "Cleanup keeps more kinds of unsaved work, and a removal that stopped h
 - Another worktree inside keeps the outer one also when its `.git` file is gone.
 - `wt create` marks each worktree in its own Git folder. One made by hand later at the same path is never taken for it.
 - `cleanup --json` and the MCP tool name what they had to skip.
+- A merged pull request counts only when it was merged into the base branch. After a merge into another branch, as in a stack, the worktree and its branch stay until the commits are in the base branch.
 - A stash made on the worktree's branch, and an unfinished rebase, merge, cherry-pick, revert or bisect, keep the worktree.
 - A bare repository in an ignored folder keeps the worktree, and so does a repository that appears while cleanup removes the links.
 - On Windows a cleanup that was cut off while Git deleted the files can be finished: `wt cleanup` names the half folder and the `--recover` command. It refuses when anything changed since.

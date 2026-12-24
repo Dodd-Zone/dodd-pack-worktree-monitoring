@@ -126,7 +126,7 @@ function shortPath(p, max = PATH_COLUMN_CHARS) {
   return tail.length + 2 > max ? `${tail.slice(0, max - 1)}\u2026` : `\u2026/${tail}`;
 }
 var nothingToLand = (r) => r.pr?.state !== "OPEN" && (mergedByPr(r) || r.mergedIntoBase === true) && r.dirty === 0 && r.unpushed === 0;
-var mergedByPr = (r) => r.pr?.state === "MERGED" && r.prHasHead !== false && r.prHasHead !== null;
+var mergedByPr = (r) => r.pr?.state === "MERGED" && r.prHasHead !== false && r.prHasHead !== null && r.prIntoBase !== false && r.prIntoBase !== null;
 var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
 function stateCells(r, now = Date.now()) {
   const c = [r.managed ? chip("Managed", { icon: "folder" }) : chip("External", { icon: "link", quiet: true })];
@@ -337,7 +337,7 @@ function factOf(r) {
     changedAt: null
   };
 }
-var prNotKnown = (r) => !!r.branch && r.missing !== true && r.mergedIntoBase !== true && (r.pr === void 0 || (r.pr?.state === "MERGED" || r.pr?.state === "CLOSED") && typeof r.prHasHead !== "boolean");
+var prNotKnown = (r) => !!r.branch && r.missing !== true && r.mergedIntoBase !== true && (r.pr === void 0 || (r.pr?.state === "MERGED" || r.pr?.state === "CLOSED") && typeof r.prHasHead !== "boolean" || r.pr?.state === "MERGED" && typeof r.prIntoBase !== "boolean");
 function gapsOf(scan) {
   const out = [];
   if (scan.error) out.push(scan.rows.length ? "The last scan failed; these rows are from an earlier one." : "The last scan failed.");

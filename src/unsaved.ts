@@ -24,15 +24,21 @@ function ruleNames(pattern: string, name: string): boolean {
   return last === name.toLowerCase() || (/^\.next-/i.test(name) && last.startsWith(".next"));
 }
 
-/** The folders of `rels` that tools can fill again, by the rule that ignores each one. */
+/**
+ * The folders of `rels` that tools can fill again, by the rule that ignores each one. Not one in a folder where any
+ * name is ignored (`mine/*` beside `out/`): what lies there is private, whatever it is called.
+ */
 function rebuiltByRule(dir: string, rels: string[], longNames: string[], env: NodeJS.ProcessEnv): Set<string> {
   const out = new Set<string>();
+  const anyName = (rel: string) => path.posix.join(path.posix.dirname(rel), "dodd-wt-any-name/");
   const named = rels.filter((rel) => rebuiltFolder(path.posix.basename(rel)));
   if (!named.length) return out;
-  const r = git(dir, [...longNames, "check-ignore", "-v", "-z", "--stdin"], env, named.join("\0") + "\0");
+  const r = git(dir, [...longNames, "check-ignore", "-v", "-z", "--stdin"], env, named.flatMap((rel) => [rel, anyName(rel)]).join("\0") + "\0");
   if (r.code !== 0) return out;
   const fields = r.stdout.split("\0"); // source, line, pattern, path
-  for (let i = 0; i + 3 < fields.length; i += 4) if (ruleNames(fields[i + 2]!, path.posix.basename(fields[i + 3]!))) out.add(fields[i + 3]!);
+  const rule = new Map<string, string>();
+  for (let i = 0; i + 3 < fields.length; i += 4) if (!fields[i + 2]!.startsWith("!")) rule.set(fields[i + 3]!, fields[i + 2]!);
+  for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path.posix.basename(rel))) out.add(rel);
   return out;
 }
 const rebuiltFile = (name: string) => /\.(tsbuildinfo|pyc)$/i.test(name) || /^(\.ds_store|thumbs\.db|desktop\.ini|\.eslintcache)$/i.test(name);

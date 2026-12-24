@@ -118,8 +118,9 @@ export function shortPath(p: string, max = PATH_COLUMN_CHARS): string {
  */
 const nothingToLand = (r: WtRow) =>
   r.pr?.state !== "OPEN" && (mergedByPr(r) || r.mergedIntoBase === true) && r.dirty === 0 && r.unpushed === 0;
-/** A merged PR speaks for the worktree only when it holds HEAD. An older scan has no answer and reads as before. */
-const mergedByPr = (r: WtRow) => r.pr?.state === "MERGED" && r.prHasHead !== false && r.prHasHead !== null;
+/** A merged PR speaks for the worktree only when it holds HEAD and the base branch got it. An older scan has no answer and reads as before. */
+const mergedByPr = (r: WtRow) => r.pr?.state === "MERGED" && r.prHasHead !== false && r.prHasHead !== null
+  && r.prIntoBase !== false && r.prIntoBase !== null;
 const keyOf = (s: string) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
 
 /**
@@ -344,11 +345,12 @@ export function factOf(r: WtRow): WorktreeFact {
 
 /**
  * A branch that is not in the base, and no word on its pull request: gh did not answer, or whether a finished
- * PR holds the last commit can't be told (an older scan never says). A missing folder is not looked up.
+ * PR holds the last commit, or which branch got it, can't be told (an older scan never says). A missing folder is not looked up.
  */
 const prNotKnown = (r: WtRow) =>
   !!r.branch && r.missing !== true && r.mergedIntoBase !== true
-  && (r.pr === undefined || ((r.pr?.state === "MERGED" || r.pr?.state === "CLOSED") && typeof r.prHasHead !== "boolean"));
+  && (r.pr === undefined || ((r.pr?.state === "MERGED" || r.pr?.state === "CLOSED") && typeof r.prHasHead !== "boolean")
+    || (r.pr?.state === "MERGED" && typeof r.prIntoBase !== "boolean"));
 
 /** What a scan that was read could not give. Fixed words: an error text or a folder name may hold a path. */
 function gapsOf(scan: ScanFile): string[] {
