@@ -38,7 +38,7 @@ dashboard with its branch, linked task, pull request, verify evidence and cleanu
 </td>
 <td width="33%" valign="top">
 <img src="docs/assets/icons/pulse.svg" width="40" alt=""><br>
-<b>Today rows and task chips</b><br>
+<b>Brief rows and task chips</b><br>
 <sub>A T4 PR waiting for review, stale proof on an open PR, or a missing worktree; the branch and PR state on tasks.</sub>
 </td>
 </tr>
@@ -107,7 +107,7 @@ The core must be in the supported range; the pack has no dependencies of its own
 
 ## How it plugs in
 
-<img src="docs/assets/pack-dark.png" width="100%" alt="Worktrees pack: dodd packs install worktree-monitoring --yes, the core's gate, then each contribution and where it shows: worktrees (page and provider) → the Worktrees register, Today rows and task chips; wt (command) → dodd wt; worktree-scan (job every 30 minutes) → scan.json; remote-heads (job every 10 minutes) → stage.moved notices; worktree-health (weekly job, off by default) → a cleanup dry-run report; wt_* MCP tools (granted) → agent sessions.">
+<img src="docs/assets/pack-dark.png" width="100%" alt="Worktrees pack: dodd packs install worktree-monitoring --yes, the core's gate, then each contribution and where it shows: worktrees (page and provider) → the Worktrees register, rows in the brief and task chips; wt (command) → dodd wt; worktree-scan (job every 30 minutes) → scan.json; remote-heads (job every 10 minutes) → stage.moved notices; worktree-health (weekly job, off by default) → a cleanup dry-run report; wt_* MCP tools (granted) → agent sessions.">
 
 `dodd.pack.yaml` declares every part the host runs:
 
@@ -116,9 +116,9 @@ The core must be in the supported range; the pack has no dependencies of its own
 | `dodd wt` | `command` `wt`, `dist/wt.mjs` | create, list, status, verify, land, cleanup and review-tier ([docs/worktrees.md](docs/worktrees.md)); plus `wt scan` and `wt hook-stop` |
 | Stop hook | through `wt hook-stop` | `verify --quick` on the session's changed worktrees when it stops; the core's Stop hook calls it |
 | Register page | `page` `worktrees` (source "Worktree scan") and `provider` | a register of every worktree: the branch with the end of its path and its linked task, the state words and the PR; an inspector with the whole path, session, age, the latest verify evidence, the cleanup answer and the commands to copy |
-| Today rows | the provider's `attention` | only a T4 PR waiting for review (when `wt land` has not already asked), proof stale on an open PR, or a worktree missing on disk |
-| Task chips | the provider's `taskChips` | the branch, PR state and most pressing state word of a task's worktree, on task detail and Work rows |
-| `worktree-scan` | `job`, every 30 minutes | writes `.dodd/packs/worktree-monitoring/scan.json`, which the page, Today and the chips read |
+| Brief rows | the provider's `attention` | only a T4 PR waiting for review (when `wt land` has not already asked), proof stale on an open PR, or a worktree missing on disk |
+| Task chips | the provider's `taskChips` | the branch, PR state and most pressing state word of a task's worktree, on the open task and, up to 0.65, on Work rows |
+| `worktree-scan` | `job`, every 30 minutes | writes `.dodd/packs/worktree-monitoring/scan.json`, which the page, the brief and the chips read |
 | `worktree-health` | `job`, weekly, off by default | a cleanup dry-run report |
 | `remote-heads` | `job`, every 10 minutes | a `stage.moved` notice when a profiled repo's stage head moves |
 
