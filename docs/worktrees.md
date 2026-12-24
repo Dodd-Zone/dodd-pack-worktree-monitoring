@@ -783,7 +783,7 @@ not know these fields ignores them. Nothing else in the answer changes.
 
 | Path (in the workspace) | What |
 |---|---|
-| `.dodd/worktrees.jsonl` | One line per `create`, `land` and `remove`: `{event, at, repo, path, branch, task, session, harness, created, pr}`. Append-only; the latest line for a path wins. `session` is `CLAUDE_CODE_SESSION_ID` (harness `claude`), else a Codex thread id (harness `codex`), else empty (harness from `DODD_WT_HARNESS`, default `manual`). |
+| `.dodd/worktrees.jsonl` | One line per `create`, `land` and `remove`: `{event, at, repo, path, branch, task, session, harness, created, pr, marker}`. Append-only; the latest line for a path wins. `session` is `CLAUDE_CODE_SESSION_ID` (harness `claude`), else a Codex thread id (harness `codex`), else empty (harness from `DODD_WT_HARNESS`, default `manual`). |
 | `.dodd/wt-ledger.jsonl` | One line per cleanup removal, written before it. |
 | `.dodd/wt/residual/` | Per-path Windows pre-removal metadata inventory and Git deregistration outcome used by `cleanup --recover`. |
 | `.dodd/wt/pr-bodies/` | PR bodies written by `wt land`. |
