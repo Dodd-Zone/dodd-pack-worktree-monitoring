@@ -382,11 +382,11 @@ try {
     assert(!note.includes("\n"), "one line");
     assert(fs.existsSync(file));
     assert(fs.readFileSync(ledgerFile(home), "utf8").includes("a-stuck"), "its undo line was written before the removal");
-    const command = / (?:run: dodd wt|in PowerShell:|by hand .*: (?=rm )) ?(.*)$/.exec(note)?.[1];
+    const command = / (?:again with --yes: dodd wt|in PowerShell:|by hand .*: (?=rm )) ?(.*)$/.exec(note)?.[1];
     assert(command, note);
     process.stdout.write(`   ${note.slice(note.indexOf("Close"))}\n`);
     const shell = (line: string) => spawnSync(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", line] : ["-c", line], { env: { ...env, WT_NODE: process.execPath, WT_CLI: fileURLToPath(new URL("../bin/wt.mjs", import.meta.url)) }, encoding: "utf8", windowsHide: true });
-    const done = shell(command.startsWith("cleanup ") ? `& $env:WT_NODE $env:WT_CLI ${command}` : command);
+    const done = shell(command.startsWith("cleanup ") ? `& $env:WT_NODE $env:WT_CLI ${command} --yes` : command);
     assert(!fs.existsSync(stuck), `${command}\n${done.stdout}${done.stderr}`);
     // The by-hand command on its own, for names a shell could cut off or change, beside the folder it would then hit.
     const cut = path.join(tmp, "odd", "it's");

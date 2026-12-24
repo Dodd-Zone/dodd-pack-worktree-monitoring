@@ -153,7 +153,7 @@ public sealed class ResidualTree : IDisposable
         Check(GetFileInformationByHandle(entry.Handle, out f), "read file ID");
         Check(GetFileInformationByHandleEx(entry.Handle, BasicInfoClass, out b, Marshal.SizeOf(typeof(BasicInfo))), "read times");
         bool readOnly = (b.Attributes & ReadOnly) != 0;
-        Require((b.Attributes & ReparsePoint) == 0 && (!readOnly || entry.Shared) &&
+        Require((b.Attributes & ReparsePoint) == 0 && (!readOnly || entry.Shared || entry.Directory) &&
             ((b.Attributes & DirectoryAttribute) != 0) == entry.Directory &&
             (entry.Directory || entry.Shared || f.Links == 1), "unsupported attributes or link count");
         var id = String.Format(CultureInfo.InvariantCulture, "{0}:{1}:{2}",

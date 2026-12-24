@@ -198,8 +198,11 @@ try {
       assert(removal.notes.some((line: string) => /Git no longer lists the worktree, but 2 files stayed in .*, the first is run\/one\.txt.* cleanup --recover /.test(line)), JSON.stringify(removal.notes));
       assert.doesNotMatch(git(base, "worktree", "list", "--porcelain"), /\/fixture(?:\n|$)/);
       assert.deepEqual(residualFiles.map((file) => fs.readFileSync(file, "utf8")), ["one\n", "two\n"]);
-      assert.equal(recover(0, target).status, "ready");
-      assert.match(recover(1, target, "--yes").message, /in use|cannot be moved/);
+      const ready = recover(0, target);
+      assert.equal(ready.status, "ready");
+      assert.equal(ready.message, "with --yes this deletes the folder and the 2 files left in it. Every file is as the cleanup left it. The branch feat/fixture stays.");
+      assert(!removal.notes.join().includes(" --yes --") && !/--recover .*--yes/.test(removal.notes.join()), "the command does not delete at once");
+      assert.match(recover(1, target, "--yes").message, /a program has the folder or a file in it open/);
       assert.deepEqual(residualFiles.map((file) => fs.readFileSync(file, "utf8")), ["one\n", "two\n"]);
       console.log("ok: Git deregistered a real worktree with two locked files, and recovery removed neither while locked");
     } finally {
@@ -207,7 +210,7 @@ try {
     }
     const leaveDirectory = await holdFixture([], path.dirname(residualFiles[0]));
     try {
-      assert.match(recover(1, target, "--yes").message, /in use|cannot be moved/);
+      assert.match(recover(1, target, "--yes").message, /a program has the folder or a file in it open/);
       assert.deepEqual(residualFiles.map((file) => fs.readFileSync(file, "utf8")), ["one\n", "two\n"]);
     } finally {
       await leaveDirectory();
@@ -218,21 +221,21 @@ try {
     put(path.join(outside, "sentinel.txt"), "sentinel");
     const ambiguous = path.join(root, "app", "ambiguous");
     fs.mkdirSync(ambiguous);
-    assert.match(recover(1, ambiguous, "--yes").message, /no persisted/);
+    assert.match(recover(1, ambiguous, "--yes").message, /no cleanup has started/);
     assert.match(recover(1, outside, "--yes").message, /outside/);
     const alias = path.join(root, "app", "alias");
     fs.symlinkSync(outside, alias, "junction");
-    assert.match(recover(1, alias, "--yes").message, /redirected/);
+    assert.match(recover(1, alias, "--yes").message, /is a link/);
     const newFile = path.join(target, "new.txt");
     put(newFile, "new");
-    assert.match(recover(1, target, "--yes").message, /new, changed/);
+    assert.match(recover(1, target, "--yes").message, /new or changed since the cleanup: /);
     assert.equal(fs.readFileSync(newFile, "utf8"), "new");
     fs.unlinkSync(newFile);
     const moved = path.join(root, "app", "moved-fixture");
     fs.renameSync(target, moved);
     fs.mkdirSync(target);
     try {
-      assert.match(recover(1, target, "--yes").message, /different filesystem identity/);
+      assert.match(recover(1, target, "--yes").message, /new or changed since the cleanup: the folder itself/);
       assert(fs.existsSync(target));
     } finally {
       fs.rmdirSync(target);
@@ -240,7 +243,7 @@ try {
     }
     const junction = path.join(target, "linked");
     fs.symlinkSync(outside, junction, "junction");
-    assert.match(recover(1, target, "--yes").message, /link, redirection/);
+    assert.match(recover(1, target, "--yes").message, /holds a link or a special file: /);
     fs.unlinkSync(junction);
     assert.equal(fs.readFileSync(path.join(outside, "sentinel.txt"), "utf8"), "sentinel");
 
@@ -258,7 +261,7 @@ try {
     put(backlink, path.join(target, ".git").replace(/\\/g, "/") + "\n");
     try {
       assert.match(git(base, "worktree", "list", "--porcelain"), /[\\/]fixture(?:\n|$)/);
-      assert.match(recover(1, target, "--yes").message, /still registered/);
+      assert.match(recover(1, target, "--yes").message, /still lists it/);
     } finally {
       put(backlink, originalBacklink);
     }
@@ -267,6 +270,8 @@ try {
 
     assert.equal(recover(0, target, "--yes").status, "removed");
     assert(!fs.existsSync(target));
+    const saved = path.join(home, ".dodd", "wt", "residual");
+    assert.deepEqual(fs.readdirSync(saved), [], "a finished recovery deletes the saved file list");
     assert.equal(recover(0, target, "--yes").status, "absent");
     assert.equal(git(base, "branch", "--list", "feat/fixture"), "feat/fixture");
     console.log("ok: recovery removes the verified directory after unlock and repeating it is harmless");
@@ -290,6 +295,7 @@ try {
       put(path.join(deps, "own.txt"), "own\n");
       fs.chmodSync(path.join(deps, "own.txt"), 0o444);
       put(deep, "deep\n");
+      run("attrib", ["+r", path.dirname(path.dirname(path.dirname(path.dirname(deep))))], 0);
       fs.symlinkSync(outside, path.join(deps, "folder"), "junction");
       // Git deletes in name order and stops at the first file it cannot delete, so all of these stay.
       const release = await holdFixture(["\\\\?\\" + deep]);
@@ -309,18 +315,18 @@ try {
     fs.renameSync(shared, shared + ".old");
     fs.copyFileSync(path.join(store, "shared.txt"), shared);
     fs.unlinkSync(shared + ".old");
-    assert.match(recover(1, full, "--yes").message, /different filesystem identity/, "another file with the same content");
+    assert.match(recover(1, full, "--yes").message, /new or changed since the cleanup: node_modules\/shared\.txt/, "another file with the same content");
     fs.unlinkSync(shared);
     fs.linkSync(path.join(store, "shared.txt"), shared);
     fs.linkSync(path.join(store, "shared.txt"), path.join(deps, "third.txt"));
-    assert.match(recover(1, full, "--yes").message, /hard-linked/, "a name that was not there before Git's removal");
+    assert.match(recover(1, full, "--yes").message, /got another name/, "a name that was not there before Git's removal");
     fs.unlinkSync(path.join(deps, "third.txt"));
     const readme = path.join(full, "README.md");
     fs.appendFileSync(readme, "more\n");
-    assert.match(recover(1, full, "--yes").message, /new, changed/, "an edit after Git's removal");
+    assert.match(recover(1, full, "--yes").message, /new or changed since the cleanup: /, "an edit after Git's removal");
     fs.unlinkSync(readme);
     fs.symlinkSync(outside, path.join(deps, "folder"), "junction");
-    assert.match(recover(1, full, "--yes").message, /link, redirection/, "the link is back");
+    assert.match(recover(1, full, "--yes").message, /holds a link or a special file: /, "the link is back");
     fs.unlinkSync(path.join(deps, "folder"));
     assert.equal(recover(0, full, "--yes").status, "removed");
     assert(!fs.existsSync(full));
@@ -340,10 +346,10 @@ try {
     }
     const early = await cutOff("early");
     fs.rmSync(path.join(early.dir, "README.md"));
-    assert.match(recover(1, early.dir, "--yes").message, /no persisted/, "the removal had not started");
+    assert.match(recover(1, early.dir, "--yes").message, /no cleanup has started/, "the removal had not started");
     early.begin();
     git(early.dir, "checkout", "--", "README.md");
-    assert.match(recover(1, early.dir, "--yes").message, /new, changed/, "a file that was written again");
+    assert.match(recover(1, early.dir, "--yes").message, /new or changed since the cleanup: /, "a file that was written again");
 
     const half = await cutOff("half");
     half.begin();
@@ -352,7 +358,7 @@ try {
     fs.rmSync(path.join(half.dir, ".git"));
     fs.rmSync(path.join(half.dir, "README.md"));
     const row = wt(0, "cleanup", "--min-age", "0").attention.find((x: { entry: { path: string } }) => path.resolve(x.entry.path) === half.dir);
-    assert.match(row.reasons.join("; "), /its \.git file is missing.*an earlier removal was cut off; to finish it run: dodd wt cleanup --recover /);
+    assert.match(row.reasons.join("; "), /its \.git file is missing.*an earlier removal was cut off; to finish it run this to see what would go, then again with --yes: dodd wt cleanup --recover /);
     const refusedNow = (why: RegExp) => { assert.match(recover(1, half.dir, "--yes").message, why); assert(fs.existsSync(path.join(half.dir, "run", "one.txt"))); };
     git(base, "worktree", "lock", half.dir);
     refusedNow(/locked/);
@@ -369,7 +375,7 @@ try {
     refusedNow(/a merge is not finished/);
     fs.rmSync(path.join(half.admin, "MERGE_HEAD"));
     put(path.join(half.dir, "run", "note.txt"), "work\n");
-    refusedNow(/new, changed/);
+    refusedNow(/new or changed since the cleanup: /);
     fs.rmSync(path.join(half.dir, "run", "note.txt"));
     assert.equal(recover(0, half.dir).status, "ready");
     assert.equal(recover(0, half.dir, "--yes").status, "removed");

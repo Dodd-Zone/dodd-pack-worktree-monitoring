@@ -49,7 +49,7 @@ export function reasonGroup(reason) {
   if (r.startsWith("registered but its folder is missing")) return "missing";
   if (r.startsWith("not a registered worktree")) return "unregistered";
   if (r.startsWith("locked in Git")) return "locked";
-  if (r.startsWith("not made by dodd wt")) return "external";
+  if (r.startsWith("not made by dodd wt") || r.startsWith("can't tell whether dodd wt")) return "external";
   if (r.startsWith("younger than")) return "young";
   return "other";
 }

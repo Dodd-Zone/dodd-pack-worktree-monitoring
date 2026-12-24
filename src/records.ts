@@ -3,6 +3,7 @@
 //   .dodd/wt-ledger.jsonl  one line per removal, written before the removal (rule L1)
 // One appendFileSync per line, so parallel sessions interleave whole lines.
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { stateDirOf } from "./core.ts";
@@ -19,6 +20,8 @@ export interface WorktreeRecord {
   session?: string | null;
   harness?: string | null;
   created?: string;
+  /** The text of the marker in the worktree's own Git folder; missing when `wt create` was older or could not write it. */
+  marker?: string;
   pr?: string | null;
 }
 
@@ -107,10 +110,25 @@ export function loadRecords(home: string, onGap?: (gap: RecordsGap) => void): Ma
   return out;
 }
 
+/** In the worktree's own Git folder, which Git deletes with it and makes new for the next one at the same path. */
+function markerFile(dir: string): string {
+  const pointer = /^gitdir: (.+?)\s*$/.exec(fs.readFileSync(path.join(dir, ".git"), "utf8"));
+  if (!pointer) throw new Error("not a linked worktree");
+  return path.join(path.resolve(dir, pointer[1]!), "dodd-wt");
+}
+
+/** Marks a new worktree as made by `wt create`; the text goes into its creation record. */
+export function writeMarker(dir: string): string {
+  const marker = randomUUID();
+  fs.writeFileSync(markerFile(dir), `${marker}\n`, { flag: "wx" });
+  return marker;
+}
+
 /**
- * Why a worktree does not count as made by `wt create`, or null when it does: its path has a
- * creation record for this repository, and the folder is not newer than that record (a worktree
- * made by hand where a recorded one used to be).
+ * Why a worktree does not count as made by `wt create`, or null when it does: its path has a creation
+ * record for this repository, and its marker is the one in that record. A worktree from before the
+ * marker counts when its folder is not newer than the record. So one made by hand where a recorded
+ * one used to be never counts, and one where that can't be told does not either.
  */
 export function notMadeHere(records: Map<string, WorktreeRecord> | null, repo: string, dir: string): string | null {
   if (!records) return "the creation records cannot be read";
@@ -120,10 +138,22 @@ export function notMadeHere(records: Map<string, WorktreeRecord> | null, repo: s
   const created = Date.parse(rec.created ?? "");
   if (Number.isNaN(created)) return "no creation record";
   const folder = fs.statSync(dir, { throwIfNoEntry: false });
-  // A file system without creation times reports the change time instead: that says nothing.
-  if (folder && folder.birthtimeMs !== folder.ctimeMs && folder.birthtimeMs - created > 60_000) return "the folder is newer than its creation record";
-  return null;
+  // A missing or half deleted worktree: cleanup keeps it for that reason, whoever made it.
+  if (!folder || pathState(path.join(dir, ".git")) === "missing") return null;
+  let marker: string | undefined;
+  try {
+    marker = fs.readFileSync(markerFile(dir), "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return `${CANT_TELL}its marker can't be read`;
+  }
+  if (marker !== undefined || rec.marker) return marker === rec.marker ? null : "another worktree was made at this path since its creation record";
+  // Without creation times a file system reports none, or the change time instead.
+  if (!(folder.birthtimeMs > 0) || folder.birthtimeMs === folder.ctimeMs) return `${CANT_TELL}it has no marker, and this disk keeps no creation times`;
+  return folder.birthtimeMs - created > 60_000 ? "the folder is newer than its creation record" : null;
 }
+
+/** How a reason starts when it can't be told who made a worktree. */
+export const CANT_TELL = "can't tell whether dodd wt made it: ";
 
 /** Session id and harness of the calling agent, best effort. */
 export function callerSession(env: NodeJS.ProcessEnv): { session: string | null; harness: string } {

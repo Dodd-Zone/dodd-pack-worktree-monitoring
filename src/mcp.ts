@@ -138,6 +138,7 @@ function wtCleanup(home: string, a: Args) {
     min_age_days: r.minAgeDays,
     removable: r.removable.map((x) => ({ path: x.entry.path, branch: x.entry.branch, reason: x.ledger.reason, undo: x.ledger.undo, removed: x.removed, notes: x.notes })),
     kept: r.attention.map((x) => ({ path: x.entry.path, branch: x.entry.branch, reasons: x.reasons })),
+    ...(r.skipped.length ? { skipped: r.skipped } : {}),
     ...(r.dryRun ? { confirm_token: token } : {}),
     ...(r.dryRun && r.removable.length ? { next: "Show this to the user. Call again with confirm: true and this confirm_token only after they agree." } : {}),
   };
