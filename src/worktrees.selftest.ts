@@ -67,7 +67,7 @@ try {
     "const prs = JSON.parse(fs.readFileSync(process.env.FAKE_GH_STATE, \"utf8\"));",
     "const a = process.argv.slice(2);",
     "const val = (n) => a[a.indexOf(n) + 1];",
-    'if (a[0] === "pr" && a[1] === "list") { console.log(JSON.stringify(prs.filter((p) => p.head === val("--head")).map(({ number, state, url }) => ({ number, state, url })))); process.exit(0); }',
+    'if (a[0] === "pr" && a[1] === "list") { console.log(JSON.stringify(prs.filter((p) => p.head === val("--head")).map(({ number, state, url, headRefOid }) => ({ number, state, url, headRefOid })))); process.exit(0); }',
     'if (a[0] === "pr" && a[1] === "view") { const p = prs.find((x) => String(x.number) === a[2]); console.log(p?.reviewDecision ?? ""); process.exit(p ? 0 : 1); }',
     "process.exit(1);",
   ].join("\n"));
@@ -113,7 +113,7 @@ try {
     { number: 1, state: "OPEN", url: "https://github.com/owner/app/pull/1", head: "feat/stale", reviewDecision: "REVIEW_REQUIRED" },
     { number: 2, state: "OPEN", url: "https://github.com/owner/app/pull/2", head: "feat/t4", reviewDecision: "REVIEW_REQUIRED" },
     { number: 3, state: "OPEN", url: "https://github.com/owner/app/pull/3", head: "feat/asked", reviewDecision: "" },
-    { number: 4, state: "MERGED", url: "https://github.com/owner/app/pull/4", head: "feat/merged" },
+    { number: 4, state: "MERGED", url: "https://github.com/owner/app/pull/4", head: "feat/merged", headRefOid: sh(merged, ["rev-parse", "HEAD"]) },
   ]));
   const stateDir = stateDirOf(home);
   // `wt land` raised its Needs-you question for PR 3: that stays the T4 source.
