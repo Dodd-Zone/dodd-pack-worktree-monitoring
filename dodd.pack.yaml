@@ -2,7 +2,7 @@ schema: dodd.pack/1
 id: worktree-monitoring
 version: 0.4.6
 label: Worktrees
-description: The `dodd wt` command (create, list, status, verify, land, cleanup), the Stop-hook verify, the Worktrees page with Today rows and task chips, the weekly worktree health report and the stage watcher.
+description: The `dodd wt` command (create, list, status, verify, land, cleanup), the Stop-hook verify, the Worktrees page with brief rows and task chips, the weekly worktree health report and the stage watcher.
 packApi: 1
 # The MCP tools need the core's tool dispatcher and grants. Tested on core 0.60.0, a 0.61 development build and 0.63.0.
 # The upper bound stays below 0.66 because the engine reads core modules (x-core-internals).

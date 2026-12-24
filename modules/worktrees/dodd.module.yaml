@@ -1,5 +1,5 @@
 name: worktrees
-description: The `dodd wt` worktrees of profiled repos, on the dashboard. worktree-scan (node, free, every 30 minutes) writes what the Worktrees page, the Today rows and the task chips show; worktree-health (node, free, off by default) writes a weekly cleanup dry run; remote-heads (node, free, every 10 minutes) records a stage.moved notice when a profiled repo's stage head moves. Nothing here removes a worktree or lands a change; those stay `dodd wt` commands in a terminal. See docs/worktrees.md.
+description: The `dodd wt` worktrees of profiled repos, on the dashboard. worktree-scan (node, free, every 30 minutes) writes what the Worktrees page, the brief rows and the task chips show; worktree-health (node, free, off by default) writes a weekly cleanup dry run; remote-heads (node, free, every 10 minutes) records a stage.moved notice when a profiled repo's stage head moves. Nothing here removes a worktree or lands a change; those stay `dodd wt` commands in a terminal. See docs/worktrees.md.
 dashboardProvider:
   version: 1
   entry: ../../dist/provider.cjs

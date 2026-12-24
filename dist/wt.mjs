@@ -29452,7 +29452,7 @@ Opened by \`dodd wt land\` from the worktree \`${path9.basename(abs)}\`.
       bodyFile,
       draft: true,
       decision,
-      message: `Draft PR opened: ${url2}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (Needs you: ${decision})` : ""}.`
+      message: `Draft PR opened: ${url2}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (in Review: ${decision})` : ""}.`
     };
   }
   return { ...base, stage: "done", ok: true, pr: url2, bodyFile, draft, message: `PR opened: ${url2}.${tierNote}` };

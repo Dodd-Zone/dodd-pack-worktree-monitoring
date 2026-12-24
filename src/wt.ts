@@ -924,7 +924,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     const decision = askForReview(c, repo.name, branch, url, review!, rec);
     return {
       ...base, stage: "done", ok: true, pr: url, bodyFile, draft: true, decision,
-      message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (Needs you: ${decision})` : ""}.`,
+      message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (in Review: ${decision})` : ""}.`,
     };
   }
   return { ...base, stage: "done", ok: true, pr: url, bodyFile, draft, message: `PR opened: ${url}.${tierNote}` };
