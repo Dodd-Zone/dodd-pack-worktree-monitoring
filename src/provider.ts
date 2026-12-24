@@ -1,5 +1,5 @@
 // The Worktrees dashboard provider (dist/provider.cjs): the register and its
-// inspector, the Today rows and the task chips, all drawn from the scan file
+// inspector, the brief rows and the task chips, all drawn from the scan file
 // the `worktree-scan` job writes. It reads that file and nothing else: no git,
 // no gh, no core module, so it is cheap and safe in the dashboard's render path.
 // Wording follows contract-worktrees.md: a state is a word with an icon, "clean"
@@ -18,7 +18,7 @@ export const SOURCE = "worktrees";
 export const PAGE_HREF = "/packs/worktree-monitoring/worktrees";
 /** A scan older than this is labelled stale (the job runs every 30 minutes). */
 export const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
-/** Today rows and task chips are dropped when the scan is older than this. */
+/** Brief rows and a task's worktree words are dropped when the scan is older than this. */
 export const DROP_AFTER_MS = 24 * 60 * 60 * 1000;
 /** A larger scan file is not read (about 10,000 worktrees). */
 export const MAX_SCAN_BYTES = 5 * 1024 * 1024;
@@ -52,12 +52,20 @@ type Severity = "critical" | "attention" | "notice";
 interface Attention { key: string; severity: Severity; title: string; reason: string; href: string; external?: boolean }
 
 const chip = (text: string, extra: Partial<DashboardCell> = {}): DashboardCell => ({ text, kind: "chip", ...extra });
+/** Literal in PowerShell: it takes the curly quotes for single quotes, and two of a kind stand for one. */
+export const psQuote = (s: string) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
+/** Literal in a POSIX shell. */
+export const shQuote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+
 /** A path for a command that works in PowerShell and Git Bash: forward slashes, quoted only when needed. */
 export function quotePath(p: string): string {
   const slashed = p.replace(/\\/g, "/");
   if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
-  // Single quotes are literal in both shells; a path with one in it gets double quotes instead.
-  return slashed.includes("'") ? `"${slashed}"` : `'${slashed}'`;
+  // Single quotes are literal in both shells; a path with one in it (PowerShell takes the curly ones too) gets double quotes.
+  if (!/['\u2018-\u201b]/.test(slashed)) return `'${slashed}'`;
+  if (!/[$`!"\u201c-\u201e]/.test(slashed)) return `"${slashed}"`;
+  // No quoting fits both: PowerShell's on Windows, where the other shell then finds no such path; the shell's elsewhere.
+  return process.platform === "win32" ? psQuote(slashed) : shQuote(slashed);
 }
 
 /** "5 min ago", "2 h ago", "3 d ago". */
@@ -167,11 +175,9 @@ export function detailOf(r: WtRow, scanAt: string, now = Date.now()): DashboardD
   if (r.created) facts.push({ label: "Created", cells: [{ text: r.created, kind: "age" }] });
   const blocks: DashboardDetail["blocks"] = [{
     heading: "Cleanup",
-    text: !r.managed
-      ? "Not made by dodd wt: no action is offered here, and cleanup does not offer to remove it."
-      : r.cleanup.eligible
-        ? "The cleanup policy would remove this worktree. Nothing is deleted from this page."
-        : `The cleanup policy keeps it:\n${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`,
+    text: r.cleanup.eligible
+      ? "The cleanup policy would remove this worktree. Nothing is deleted from this page."
+      : `The cleanup policy keeps it:\n${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`,
   }];
   if (r.tier && r.tierReasons.length) blocks.push({ heading: `Why ${r.tier}`, text: r.tierReasons.slice(0, 6).map((x) => `- ${x}`).join("\n") });
   const commands: NonNullable<DashboardDetail["commands"]> = [];
@@ -230,7 +236,7 @@ function freshness(scan: ScanFile, now: number): { note: string } | null {
   return { note: age > STALE_AFTER_MS ? ` (From a scan ${agoText(scan.at, now)}; it may be out of date.)` : "" };
 }
 
-/** Every Today row, each with its own key. None from a scan older than DROP_AFTER_MS. */
+/** Every brief row, each with its own key. None from a scan older than DROP_AFTER_MS. */
 export function attentionOf(scan: ScanFile | null, now = Date.now()): Attention[] {
   const fresh = scan ? freshness(scan, now) : null;
   if (!scan || !fresh) return [];
@@ -328,7 +334,8 @@ export function factOf(r: WtRow): WorktreeFact {
     unpushed: r.unpushed ?? null,
     merged: nothingToLand(r),
     removable: r.cleanup.eligible === true && r.dirty === 0 && r.unpushed === 0,
-    missing: r.missing === true,
+    // A folder without its .git file is there: Git calls it prunable, a page must not call it gone.
+    missing: r.missing === true && r.exists !== true,
     task: r.linkedTask ?? null,
     session: r.session ?? null,
     changedAt: null,

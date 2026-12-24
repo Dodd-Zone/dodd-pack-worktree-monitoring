@@ -9,7 +9,7 @@ import { writeFileAtomic } from "./core.ts";
 import { stateDirOf } from "./core.ts";
 import { activeHold } from "./core.ts";
 import { listPresence } from "./core.ts";
-import { findLinks, removeLinks } from "./links.ts";
+import { findLinks, holdsRepos, removeLinks } from "./links.ts";
 import { redactLocal } from "./core.ts";
 import { parseGhAccounts } from "./core.ts";
 import { readMachineRegistry } from "./core.ts";
@@ -18,14 +18,15 @@ import { maskText, safeRemote } from "./mask.ts";
 import { findRepo, loadProfiles, normPath, ownerRepo, ProfileError, samePath, type Profiles, type RepoProfile } from "./profiles.ts";
 import { projectScope, scopeProfiles } from "./scope.ts";
 import { pathState } from "./fsstate.ts";
-import { appendLedger, appendRecord, callerSession, readRecords, type LedgerLine, type WorktreeRecord } from "./records.ts";
+import { appendLedger, appendRecord, callerSession, loadRecords, notMadeHere, readRecords, type LedgerLine, type WorktreeRecord } from "./records.ts";
 import { askDecision, listDecisions } from "./core.ts";
 import { findProject, loadTaskSettings, openTaskStore } from "./core.ts";
 import { reviewMarkdown, reviewTier, type ReviewTierResult, type Tier } from "./review.ts";
 import { freshEvidence, verify as verifyLevel, type VerifyMode } from "./verify.ts";
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { notePresence } from "./presence.ts";
-import { clearResidualEvidence, prepareResidual, recordRemovalOutcome, recoverResidual, type RecoveryResult } from "./residual.ts";
+import { clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, type RecoveryResult } from "./residual.ts";
+import { unsavedReason } from "./unsaved.ts";
 
 export class WtError extends Error {
   constructor(message: string) {
@@ -60,16 +61,27 @@ export function resolveHome(opts: WtOptions = {}): string {
   return abs;
 }
 
+/** Set in a Git hook, for one: they would send every Git call here to that repository, whatever folder it names. */
+const GIT_PLACE = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"];
+
 export function context(opts: WtOptions): Ctx {
   const home = resolveHome(opts);
+  const env = { ...(opts.env ?? process.env) };
+  for (const name of GIT_PLACE) delete env[name];
   return {
     home,
-    env: opts.env ?? process.env,
+    env,
     profiles: scopeProfiles(loadProfiles(home)),
     log: opts.log ?? (() => {}),
     now: opts.now ?? (() => new Date()),
   };
 }
+
+/**
+ * Git for Windows stops at 260 characters unless this is set: `status` then leaves out untracked files
+ * with a longer path, and `worktree remove` stops halfway, after it took the worktree off its list.
+ */
+export const LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 const TASK_RE = /^T-\d{4,}$/;
@@ -260,6 +272,23 @@ export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
   const add = git(repo.base, ["worktree", "add", "--no-track", "-b", branch, wtPath, from], c.env);
   if (add.code !== 0) throw new WtError(`git worktree add failed:\n${tail(add.stderr || add.stdout, 10)}`);
 
+  // Recorded before the copies and the setup command: cleanup removes only recorded worktrees, so one
+  // whose setup is interrupted must not end up without a record.
+  const who = callerSession(c.env);
+  const at = c.now().toISOString();
+  const record: WorktreeRecord = {
+    event: "create",
+    at,
+    repo: repo.name,
+    path: wtPath,
+    branch,
+    task: args.task ?? null,
+    session: who.session,
+    harness: who.harness,
+    created: at,
+  };
+  appendRecord(c.home, record);
+
   // Copy listed files. Never print contents; refuse a target git would track.
   const copied: CreateResult["copied"] = [];
   for (const cp of repo.copy) {
@@ -331,20 +360,6 @@ export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
     if (r.code !== 0) warnings.push(`setup command failed (exit ${r.code}); the worktree is there, fix and rerun it by hand`);
   }
 
-  const who = callerSession(c.env);
-  const at = c.now().toISOString();
-  const record: WorktreeRecord = {
-    event: "create",
-    at,
-    repo: repo.name,
-    path: wtPath,
-    branch,
-    task: args.task ?? null,
-    session: who.session,
-    harness: who.harness,
-    created: at,
-  };
-  appendRecord(c.home, record);
   notePresence({ home: c.home, env: c.env, worktree: wtPath, branch, at });
   return { repo: repo.name, path: wtPath, branch, from, copied, setup, warnings, record, addFolder: addFolderHint(wtPath) };
 }
@@ -404,6 +419,10 @@ export interface WtEntry {
   created: string | null;
   ageDays: number | null;
   isProtected: boolean;
+  /** Git's worktree lock: its reason, masked, on one line ("" when none was given); null when it is not locked. */
+  locked: string | null;
+  /** Why it does not count as made by `wt create`; null when it does (records.ts, notMadeHere). */
+  notMadeHere: string | null;
 }
 
 interface PorcelainEntry {
@@ -412,6 +431,15 @@ interface PorcelainEntry {
   branch: string | null;
   bare: boolean;
   prunable: boolean;
+  locked: string | null;
+}
+
+/** A lock reason for display. Git quotes one with special characters in C style; anyone can write it, so it is masked. */
+function lockReason(raw: string): string {
+  const quoted = /^"(.*)"$/.exec(raw);
+  const text = !quoted ? raw : quoted[1].replace(/((?:\\[0-7]{3})+)|\\(.)/g, (_, octal?: string, char?: string) =>
+    octal ? Buffer.from(octal.slice(1).split("\\").map((o) => parseInt(o, 8))).toString("utf8") : /[abfnrtv]/.test(char!) ? " " : char!);
+  return maskText(text).replace(/[\s\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200);
 }
 
 /** The clone's worktrees, or null when git cannot list them. */
@@ -423,14 +451,21 @@ function worktreeList(base: string, env: NodeJS.ProcessEnv): PorcelainEntry[] | 
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith("worktree ")) {
       if (cur) entries.push(cur);
-      cur = { path: path.resolve(line.slice(9)), head: null, branch: null, bare: false, prunable: false };
+      cur = { path: path.resolve(line.slice(9)), head: null, branch: null, bare: false, prunable: false, locked: null };
     } else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5);
     else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
     else if (cur && line === "bare") cur.bare = true;
     else if (cur && line.startsWith("prunable")) cur.prunable = true;
+    else if (cur && /^locked(?: |$)/.test(line)) cur.locked = lockReason(line.slice(7));
   }
   if (cur) entries.push(cur);
   return entries;
+}
+
+/** What Git says about one worktree now: null when it does not list it, undefined when it cannot say. */
+function askGit(base: string, dir: string, env: NodeJS.ProcessEnv): PorcelainEntry | null | undefined {
+  const all = worktreeList(base, env);
+  return all?.length ? all.find((p) => samePath(p.path, dir)) ?? null : undefined;
 }
 
 export function isUnder(child: string, parent: string): boolean {
@@ -524,7 +559,7 @@ class PrLookup {
   }
 }
 
-function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: string, kind: WtEntry["kind"], records: Map<string, WorktreeRecord>, prs: PrLookup): WtEntry {
+function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: string, kind: WtEntry["kind"], records: Map<string, WorktreeRecord> | null, prs: PrLookup): WtEntry {
   // Only "not there" is missing. A folder that may not be read throws here, as any other read error does: the
   // caller leaves the row out and names it, or stops the listing. A file in its place, or above it, is there.
   let stat: fs.Stats | null = null;
@@ -535,7 +570,8 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
   }
   const exists = stat !== null || pathState(wtPath) !== "missing";
-  const rec = records.get(normPath(wtPath));
+  const last = records?.get(normPath(wtPath));
+  const rec = last?.event === "remove" ? undefined : last;
   const entry: WtEntry = {
     repo: repo.name,
     project: repo.project,
@@ -558,6 +594,8 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     created: rec?.created ?? null,
     ageDays: null,
     isProtected: repo.protected.some((x) => samePath(x, wtPath)),
+    locked: p?.locked ?? null,
+    notMadeHere: notMadeHere(records, repo.name, wtPath),
   };
   const createdMs = rec?.created ? Date.parse(rec.created) : stat ? stat.birthtimeMs || stat.mtimeMs : NaN;
   if (!Number.isNaN(createdMs)) {
@@ -565,7 +603,8 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     if (!entry.created) entry.created = new Date(createdMs).toISOString();
   }
   if (!exists || kind === "unknown" || entry.prunable) return entry;
-  const status = gitOut(wtPath, ["status", "--porcelain"], c.env);
+  // Asked for by name: with status.showUntrackedFiles=no in the user's settings, new files would not count.
+  const status = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
   entry.dirty = status === null ? null : status.split(/\r?\n/).filter(Boolean).length;
   const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
   entry.unpushed = unpushed === null ? null : Number(unpushed);
@@ -612,13 +651,13 @@ function listWith(c: Ctx, args: ListArgs): WtEntry[] {
     if (code !== "EPERM" && code !== "EACCES") throw error;
     skip(name, code);
   };
-  const records = readRecords(c.home, (gap) => skip("worktree records", `records ${gap}`));
+  const records = loadRecords(c.home, (gap) => skip("worktree records", `records ${gap}`));
   const add = (repo: RepoProfile, p: PorcelainEntry | null, dir: string, kind: WtEntry["kind"]) => {
     try {
       const entry = describe(c, repo, p, dir, kind, records, prs);
       out.push(entry);
       // A worktree that is there but git can't read: the row stays, and the folder is named.
-      if (kind !== "unknown" && entry.exists && !entry.prunable && entry.dirty === null) skip(path.basename(dir), "worktree folder unreadable");
+      if (kind !== "unknown" && entry.exists && entry.dirty === null) skip(path.basename(dir), "worktree folder unreadable");
     } catch (error) {
       denied(path.basename(dir), error);
     }
@@ -694,7 +733,7 @@ export function status(wtPath: string, opts: WtOptions = {}): StatusResult {
   const p = (worktreeList(repo.base, c.env) ?? []).find((x) => samePath(x.path, abs)) ?? null;
   if (!p) throw new WtError(`${abs} is not registered as a worktree of ${repo.base}`);
   const kind: WtEntry["kind"] = samePath(abs, repo.base) ? "base" : isUnder(abs, c.profiles.defaults.wtRoot) ? "wt" : "other";
-  const e = describe(c, repo, p, abs, kind, readRecords(c.home), new PrLookup(c.env));
+  const e = describe(c, repo, p, abs, kind, loadRecords(c.home), new PrLookup(c.env));
   const counts = gitOut(abs, ["rev-list", "--left-right", "--count", `HEAD...${repo.baseRef}`], c.env);
   const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null];
   return { ...e, aheadOfBase: ahead ?? null, behindBase: behind ?? null, baseRef: repo.baseRef, verify: repo.verify, landing: repo.landing };
@@ -777,7 +816,7 @@ function askForReview(c: Ctx, repoName: string, branch: string, url: string, t: 
     });
     return d.id;
   } catch (e) {
-    c.log(`could not raise the Needs-you question: ${(e as Error).message}`);
+    c.log(`could not raise the question for you: ${(e as Error).message}`);
     return undefined;
   }
 }
@@ -989,7 +1028,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     const decision = askForReview(c, repo.name, branch, url, review!, rec);
     return {
       ...base, stage: "done", ok: true, pr: url, bodyFile, draft: true, decision,
-      message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (Needs you: ${decision})` : ""}.`,
+      message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (question for you: ${decision})` : ""}.`,
     };
   }
   return { ...base, stage: "done", ok: true, pr: url, bodyFile, draft, message: `PR opened: ${url}.${tierNote}` };
@@ -1031,7 +1070,10 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   if (e.kind === "base") return ["base clone"];
   if (e.isProtected) return ["protected checkout"];
   if (e.kind === "unknown") return ["not a registered worktree of any profiled repo"];
-  if (!e.exists || e.prunable) return [`registered but its folder is missing (git worktree prune)`];
+  if (e.locked !== null) r.push(e.locked ? `locked in Git: ${e.locked}` : "locked in Git, no reason given");
+  if (!e.exists) return [...r, `registered but its folder is missing (git worktree prune)`];
+  if (e.prunable) return [...r, "registered but its .git file is missing: a damaged folder, or a removal that was cut off"];
+  if (e.notMadeHere !== null) r.push(`not made by dodd wt: ${e.notMadeHere}`);
   if (e.dirty === null || e.unpushed === null) r.push("git state unreadable");
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
@@ -1051,6 +1093,37 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   }
   if (e.ageDays !== null && e.ageDays < minAgeDays) r.push(`younger than ${minAgeDays} day${minAgeDays === 1 ? "" : "s"}`);
   return r;
+}
+
+/** What the index says against a removal, or null: a submodule, or a file whose changes Git was told not to show. */
+function indexReason(dir: string, env: NodeJS.ProcessEnv): string | null {
+  const r = git(dir, ["ls-files", "--stage", "-v", "-z"], env);
+  if (r.code !== 0) return "git state unreadable";
+  const files = r.stdout.split("\0");
+  if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
+  // "S" is skip-worktree, a small letter assume-unchanged. Files a sparse checkout leaves out are not there.
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("\t") + 1)).filter((f) => fs.existsSync(path.join(dir, f)));
+  return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
+}
+
+/**
+ * Why to keep a worktree that `cleanupReasons` lets go, from a look into its folder, and the links in it. Git asks
+ * nothing about an ignored folder, and deletes a locked or unsaved worktree in it with the rest. Reads only.
+ */
+export function insideReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv): { reason: string | null; links: string[] } {
+  const indexed = indexReason(e.path, env);
+  if (indexed) return { reason: indexed, links: [] };
+  const found = findLinks(e.path, { env });
+  if (found.error) return { reason: `could not scan for links: ${found.error}`, links: [] };
+  return { reason: holdsRepos(found.repos) ?? unsavedReason(repo, e, found.links, LONG_NAMES, env), links: found.links };
+}
+
+/** The last question to Git before cleanup touches a folder: why to keep it after all, or null. */
+function changedSince(e: WtEntry, base: string, env: NodeJS.ProcessEnv): string | null {
+  const now = askGit(base, e.path, env);
+  if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
+  if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
+  return now.head === e.head && now.branch === e.branch ? null : "its branch or commit changed since the check";
 }
 
 function remoteBranchExists(base: string, remote: string, branch: string | null, env: NodeJS.ProcessEnv): boolean | null {
@@ -1073,14 +1146,16 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
   for (const e of entries) {
     const reasons = cleanupReasons(e, minAgeDays, c.now());
     if (reasons.length) {
-      result.attention.push({ entry: e, reasons });
+      const cutOff = cutOffReason(c, e.path);
+      result.attention.push({ entry: e, reasons: cutOff ? [...reasons, cutOff] : reasons });
       continue;
     }
     const repo = findRepo(c.profiles, e.repo);
-    // Links (ignored and untracked included) are removed as links before Git removes the worktree: Git for Windows follows them.
-    const found = findLinks(e.path, { env: c.env });
-    if (found.error) {
-      result.attention.push({ entry: e, reasons: [`could not scan for links: ${found.error}`] });
+    // Asked in the dry run too, so that both list the same. Links (ignored and untracked included) are removed as links
+    // before Git removes the worktree: Git for Windows follows them.
+    const found = insideReason(e, repo, c.env);
+    if (found.reason) {
+      result.attention.push({ entry: e, reasons: [found.reason] });
       continue;
     }
     const ledger: LedgerLine = {
@@ -1103,6 +1178,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     appendLedger(c.home, ledger);
     c.log(`ledger: ${JSON.stringify(ledger)}`);
     let evidence: ReturnType<typeof prepareResidual> | undefined;
+    let noRecovery = "it is outside the worktree root";
     if (process.platform === "win32") {
       try {
         clearResidualEvidence(c, e.path);
@@ -1113,46 +1189,48 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     }
     if (process.platform === "win32" && e.kind === "wt") {
       try {
-        evidence = prepareResidual(c, repo, e);
+        evidence = prepareResidual(c, repo, e, found.links);
       } catch (error) {
-        removal.notes.push(`residual recovery evidence unavailable: ${(error as Error).message}`);
+        noRecovery = (error as Error).message;
       }
     }
-    // KI-031: drop a node_modules junction/symlink as a link, never following it.
-    const nm = path.join(e.path, "node_modules");
-    try {
-      if (fs.lstatSync(nm).isSymbolicLink()) {
-        fs.unlinkSync(nm);
-        removal.notes.push("removed the node_modules link (target untouched)");
-      }
-    } catch {
-      // no node_modules, or a real folder: git handles it (gitignored)
-    }
-    // Last step before Git removes the worktree: scan again and remove every link as a link (also when the first scan found none).
-    const gone = removeLinks(e.path, { env: c.env });
+    // Last step before Git removes the worktree: scan again, ask Git again, then remove every link as a link (also when
+    // the first scan found none). Nothing in the folder is touched before Git's answer, and it is asked again after the last link.
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env).reason });
     if (!gone.ok) {
-      removal.notes.push(`kept: could not remove every link without following it (${gone.problems.join("; ")})`);
+      if (evidence) clearResidualEvidence(c, e.path);
+      const without = gone.stopped && gone.removed.length ? ` (${gone.removed.length} link${gone.removed.length === 1 ? " is" : "s are"} already removed: ${gone.removed.slice(0, 5).join(", ")})` : "";
+      removal.notes.push(gone.stopped ? `kept: ${gone.stopped}${without}` : `kept: could not remove every link without following it (${gone.problems.join("; ")})`);
       continue;
     }
+    // From here a run that is cut off can leave half a folder that Git still lists: the evidence says so.
+    if (evidence) {
+      try {
+        markRemoving(c, evidence);
+      } catch (error) {
+        evidence = undefined;
+        noRecovery = (error as Error).message;
+      }
+    }
     if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
-    const rm = git(repo.base, ["worktree", "remove", e.path], c.env);
-    let deregistered = rm.code === 0;
-    let recoverable = false;
+    // Git looks for new files itself, also where the user's settings hide them.
+    const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], c.env);
+    // Git takes the worktree off its list even when it could not delete every file.
+    let deregistered = askGit(repo.base, e.path, c.env) === null;
     const residual = fs.existsSync(e.path);
     if (evidence) {
       try {
         deregistered = recordRemovalOutcome(c, repo, evidence);
-        recoverable = deregistered && residual;
+        noRecovery = "";
       } catch (error) {
-        removal.notes.push(`could not confirm residual recovery evidence: ${(error as Error).message}`);
+        noRecovery = (error as Error).message;
       }
     }
-    if (rm.code !== 0) removal.notes.push(`git worktree remove failed: ${tail(rm.stderr, 3)}`);
-    if (residual) {
-      removal.notes.push(recoverable
-        ? "Git deregistered the worktree but files remain. Preview with wt cleanup --recover <path>."
-        : "The directory remains. Supported recovery requires persisted identity and verified Git deregistration.");
-    }
+    // Git refused and touched nothing: what was saved for a recovery must not outlive that.
+    if (evidence && !deregistered && fs.existsSync(path.join(e.path, ".git"))) clearResidualEvidence(c, e.path);
+    const failed = rm.code === 0 ? "" : `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}. `;
+    if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
+    else if (failed) removal.notes.push(`${failed}The worktree is kept.`);
     // Keep the branch and normal remove record on failed or partial removal.
     if (!deregistered || residual) {
       continue;

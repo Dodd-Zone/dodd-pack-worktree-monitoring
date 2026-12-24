@@ -1,6 +1,6 @@
 // Self-test for the Worktrees contract (contract-worktrees.md) on a real git
 // fixture: the scan's contract fields, every state word, the register and its
-// inspector, the Today rows and the task chips.
+// inspector, the Brief rows and the task chips.
 //   DODD_CORE_ROOT=<core> node --import tsx src/worktrees.selftest.ts
 // The fixture has one worktree per state: clean, verified, proof stale on an open
 // PR, T4 PR waiting for review (and one whose `wt land` question is open),
@@ -224,6 +224,8 @@ try {
     assert.equal(quotePath("C:\\Users\\me\\wt\\app\\one"), "C:/Users/me/wt/app/one");
     assert.equal(quotePath("C:\\My Work\\app"), "'C:/My Work/app'");
     assert.equal(quotePath("/tmp/it's here"), "\"/tmp/it's here\"");
+    assert.equal(quotePath("/tmp/O\u2019Brien"), "\"/tmp/O\u2019Brien\"");
+    assert.equal(quotePath("/tmp/it's $HOME"), process.platform === "win32" ? "'/tmp/it''s $HOME'" : "'/tmp/it'\\''s $HOME'");
     const d = detailOf(row(busy), scan.at, now);
     assert.deepEqual(d.commands?.map((c) => c.label), ["Status in a terminal", "Land it (opens or updates the PR)"]);
     assert.match(d.note ?? "", /Nothing runs from this page/);
@@ -282,7 +284,7 @@ try {
       assert(note.includes(`From the scan of ${local}.`) && !note.includes(at), note);
     }
   });
-  test("Today rows name the source Worktree scan", () => {
+  test("Brief rows name the source Worktree scan", () => {
     const r = createDashboardProvider({ workspace: home, cacheDir: path.join(stateDir, "cache") }).cachedSource("worktrees");
     assert(r.rows.length > 0 && r.rows.every((x: { srcLabel: string }) => x.srcLabel === "Worktree scan"));
   });
@@ -301,7 +303,7 @@ try {
     assert.equal(Object.values(mixed.items).filter((i) => i.filters.includes("pr-unknown")).length, 1);
     assert(dashboardTableSchema.safeParse(offline).success && dashboardTableSchema.safeParse(mixed).success, "the host accepts them");
   });
-  test("Today rows: T4 waiting (not when wt land asked), proof stale on an open PR, missing on disk (rule 5)", () => {
+  test("Brief rows: T4 waiting (not when wt land asked), proof stale on an open PR, missing on disk (rule 5)", () => {
     const titles = attentionOf(scan, now).map((a) => a.title).sort();
     assert.deepEqual(titles, ["app feat/stale: proof stale on an open PR", "app feat/t4: T4 PR waiting for your review", "app feat/gone: missing on disk"].sort(), titles.join(" | "));
     assert.equal(new Set(attentionOf(scan, now).map((a) => a.key)).size, attentionOf(scan, now).length);
@@ -313,7 +315,7 @@ try {
     assert.doesNotMatch(unknown[0].reason, /no approving review/);
     assert.equal(needsOf({ ...row(t4), reviewDecision: "APPROVED" }).length, 0);
   });
-  test("a stale scan labels its Today rows and chips; one older than a day shows none", () => {
+  test("a stale scan labels its Brief rows and chips; one older than a day shows none", () => {
     const later = now + 3 * 3_600_000;
     assert(attentionOf(scan, later).every((a) => /it may be out of date/.test(a.reason)));
     assert.match(chipsOf(scan, ["T-0001"], later)["T-0001"][0].title ?? "", /it may be out of date/);
@@ -411,6 +413,47 @@ try {
     assert.deepEqual(result.worktreeFacts, { unread: [] });
     assert(dashboardTableSchema.safeParse(result.table).success);
   });
+  test("facts: removable only when cleanup would take it: an ignored note or a half folder says no, and a half folder is not gone", () => {
+    const [noted, half] = ["ig-noted", "half-folder"].map(make);
+    fs.appendFileSync(path.join(base, ".git", "info", "exclude"), "\nnotes-kept\n");
+    fs.mkdirSync(path.join(noted!, "notes-kept"));
+    fs.writeFileSync(path.join(noted!, "notes-kept", "plan.md"), "work\n");
+    fs.rmSync(path.join(half!, ".git"));
+    const { scan: s } = runScan({ ...opts, now: () => new Date(Date.now() + 40 * 86_400_000) });
+    const at = (p: string) => s.rows.find((r) => path.resolve(r.path) === path.resolve(p))!;
+    assert.deepEqual(at(noted!).cleanup.reasons, ["ignored files that would be lost (1): notes-kept/plan.md"]);
+    assert.equal(factOf(at(noted!)).removable, false);
+    assert.deepEqual([factOf(at(half!)).missing, factOf(at(half!)).removable, factOf(at(half!)).changed], [false, false, null]);
+    assert(s.skipped?.some((x) => x.name === "half-folder" && x.reason === "worktree folder unreadable"));
+    fs.rmSync(noted!, { recursive: true, force: true });
+    fs.rmSync(half!, { recursive: true, force: true });
+    sh(base, ["worktree", "prune"]);
+    runScan(opts);
+  });
+  // The core's own reader of these facts, from 0.66 on: what a project's page gets.
+  const reader = path.join(coreRoot, "apps", "control-plane", "lib", "project-worktrees.ts");
+  if (!fs.existsSync(reader)) console.log("skip: a project's worktrees (this core has no project-worktrees.ts)");
+  else {
+    const { buildProjectWorktrees } = await import(pathToFileURL(reader).href);
+    test("facts: the core's project page gets every row of the project, none is odd, and the state is ok", () => {
+      const result = source();
+      const answer = buildProjectWorktrees({
+        key: "AA", limit: 100, sources: [{ id: "worktrees", label: "Worktree scan", result, href: null }],
+        projectKey: (label: string) => (label === "AA" ? "AA" : null), sessions: () => ({ list: [], unread: [] }), tasks: () => ({ list: [], unread: [] }),
+      });
+      assert.equal(answer.state, "ok");
+      assert.equal(answer.total, result.rows.filter((r) => r.worktree?.project === "AA").length);
+      assert(answer.total > 0);
+      assert.deepEqual(answer.unread, []);
+      const { worktreeFacts: _facts, ...rest } = result;
+      const before = { ...rest, rows: result.rows.map(({ worktree: _w, ...r }) => r) };
+      const old = buildProjectWorktrees({
+        key: "AA", limit: 5, sources: [{ id: "worktrees", label: "Worktree scan", result: before, href: null }],
+        projectKey: () => "AA", sessions: () => ({ list: [], unread: [] }), tasks: () => ({ list: [], unread: [] }),
+      });
+      assert.equal(old.state, "old", "without the facts the core says so, as with pack 0.4.7");
+    });
+  }
   test("facts: no scan is silent; a damaged, unreadable or partly read scan is named, without a path; then fine again", () => {
     const good = fs.readFileSync(scanOnDisk, "utf8");
     const unread = () => {

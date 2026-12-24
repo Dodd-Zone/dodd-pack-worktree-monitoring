@@ -56,7 +56,7 @@ const commit = (dir: string, file: string) => {
 const entry = (over: Partial<WtEntry>): WtEntry => ({
   repo: "app", project: "AA", path: "/w/app/x", kind: "wt", exists: true, prunable: false, branch: "feat/x", head: "a".repeat(40),
   dirty: 0, unpushed: 0, upstream: null, upstreamGone: false, mergedIntoBase: false, pr: null, task: null, session: null,
-  harness: null, created: null, ageDays: 10, isProtected: false, ...over,
+  harness: null, created: null, ageDays: 10, isProtected: false, locked: null, notMadeHere: null, ...over,
 });
 const rowOf = (e: WtEntry, eligible: boolean) => ({ ...e, managed: true, missing: false, linkedTask: null, cleanup: { eligible, reasons: [] } }) as unknown as WtRow;
 

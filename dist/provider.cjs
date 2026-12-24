@@ -45,10 +45,12 @@ __export(provider_exports, {
   factOf: () => factOf,
   needsOf: () => needsOf,
   prCells: () => prCells,
+  psQuote: () => psQuote,
   quotePath: () => quotePath,
   readScan: () => readScan,
   readScanFile: () => readScanFile,
   resultOf: () => resultOf,
+  shQuote: () => shQuote,
   shortPath: () => shortPath,
   stampOf: () => stampOf,
   stateCells: () => stateCells,
@@ -87,10 +89,14 @@ var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
 var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
 var MAX_SCAN_BYTES = 5 * 1024 * 1024;
 var chip = (text, extra = {}) => ({ text, kind: "chip", ...extra });
+var psQuote = (s) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
+var shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 function quotePath(p) {
   const slashed = p.replace(/\\/g, "/");
   if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
-  return slashed.includes("'") ? `"${slashed}"` : `'${slashed}'`;
+  if (!/['\u2018-\u201b]/.test(slashed)) return `'${slashed}'`;
+  if (!/[$`!"\u201c-\u201e]/.test(slashed)) return `"${slashed}"`;
+  return process.platform === "win32" ? psQuote(slashed) : shQuote(slashed);
 }
 function agoText(iso, now) {
   const ms = now - Date.parse(iso);
@@ -166,7 +172,7 @@ function detailOf(r, scanAt, now = Date.now()) {
   if (r.created) facts.push({ label: "Created", cells: [{ text: r.created, kind: "age" }] });
   const blocks = [{
     heading: "Cleanup",
-    text: !r.managed ? "Not made by dodd wt: no action is offered here, and cleanup does not offer to remove it." : r.cleanup.eligible ? "The cleanup policy would remove this worktree. Nothing is deleted from this page." : `The cleanup policy keeps it:
+    text: r.cleanup.eligible ? "The cleanup policy would remove this worktree. Nothing is deleted from this page." : `The cleanup policy keeps it:
 ${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`
   }];
   if (r.tier && r.tierReasons.length) blocks.push({ heading: `Why ${r.tier}`, text: r.tierReasons.slice(0, 6).map((x) => `- ${x}`).join("\n") });
@@ -324,7 +330,8 @@ function factOf(r) {
     unpushed: r.unpushed ?? null,
     merged: nothingToLand(r),
     removable: r.cleanup.eligible === true && r.dirty === 0 && r.unpushed === 0,
-    missing: r.missing === true,
+    // A folder without its .git file is there: Git calls it prunable, a page must not call it gone.
+    missing: r.missing === true && r.exists !== true,
     task: r.linkedTask ?? null,
     session: r.session ?? null,
     changedAt: null
@@ -421,10 +428,12 @@ function createDashboardProvider(context) {
   factOf,
   needsOf,
   prCells,
+  psQuote,
   quotePath,
   readScan,
   readScanFile,
   resultOf,
+  shQuote,
   shortPath,
   stampOf,
   stateCells,

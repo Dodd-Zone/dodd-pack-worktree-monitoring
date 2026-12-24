@@ -6,8 +6,9 @@ import path from "node:path";
  *  the first group any of its reasons maps to; the line shows all its reasons.
  *  `info` groups are information only: an open PR with recent activity (the same
  *  rule as the MCP attention report: services/wt STALE_PR_DAYS / prStaleDays, which
- *  wt cleanup applies by adding ", stale Nd" to the reason) and a worktree that is
- *  only younger than the minimum age. They never count as needing attention. */
+ *  wt cleanup applies by adding ", stale Nd" to the reason), a locked worktree, one that
+ *  dodd wt did not make, and one that is only younger than the minimum age. They never
+ *  count as needing attention. */
 export const GROUPS = [
   { id: "uncommitted", title: "Uncommitted changes" },
   { id: "unpushed", title: "Unpushed commits" },
@@ -20,6 +21,8 @@ export const GROUPS = [
   { id: "unregistered", title: "Folders under wtRoot that are not registered worktrees" },
   { id: "other", title: "Other" },
   { id: "pr-active", title: "PR open, active in the last {days} days", info: true },
+  { id: "locked", title: "Locked in Git", info: true },
+  { id: "external", title: "Not made by dodd wt (cleanup never removes them)", info: true },
   { id: "young", title: "Younger than the minimum age", info: true },
 ];
 
@@ -45,6 +48,8 @@ export function reasonGroup(reason) {
   if (r.startsWith("new commits after PR #") || r.startsWith("can't tell whether PR #")) return "after-pr";
   if (r.startsWith("registered but its folder is missing")) return "missing";
   if (r.startsWith("not a registered worktree")) return "unregistered";
+  if (r.startsWith("locked in Git")) return "locked";
+  if (r.startsWith("not made by dodd wt")) return "external";
   if (r.startsWith("younger than")) return "young";
   return "other";
 }
@@ -100,7 +105,7 @@ export function renderReport(r, ctx) {
   const L = [];
   L.push(`# Worktree health (${ctx.date})`, "");
   L.push(
-    `**${removable.length} removable, ${needsYou} need attention**, ${infoCount} kept for information only (an open PR active ${days ? `in the last ${plural(days, "day")}` : "recently"}, or younger than ${plural(r.minAgeDays, "day")}). Dry run: nothing was removed.`,
+    `**${removable.length} removable, ${needsYou} need attention**, ${infoCount} kept for information only (an open PR active ${days ? `in the last ${plural(days, "day")}` : "recently"}, locked in Git, not made by dodd wt, or younger than ${plural(r.minAgeDays, "day")}). Dry run: nothing was removed.`,
     "",
   );
 
@@ -127,7 +132,7 @@ export function renderReport(r, ctx) {
   section(false);
   if (infoCount) {
     L.push(`## Information only (${infoCount})`, "");
-    L.push("Kept by cleanup, nothing to do yet: an open PR with recent activity is in review, and a young worktree is still in use.", "");
+    L.push("Kept by cleanup, nothing to do yet: an open PR with recent activity is in review, a locked worktree is held on purpose, one that dodd wt did not make belongs to whoever made it, and a young one is still in use.", "");
     section(true);
   }
 
@@ -160,6 +165,8 @@ export function renderReport(r, ctx) {
       pr_unknown: counts["pr-unknown"],
       missing: counts.missing,
       unregistered: counts.unregistered,
+      locked: counts.locked,
+      external: counts.external,
       young: counts.young,
       other: counts.other + counts.unreadable,
       min_age_days: r.minAgeDays,
