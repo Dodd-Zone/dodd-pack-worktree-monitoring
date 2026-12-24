@@ -117,7 +117,7 @@ The core must be in the supported range; the pack has no dependencies of its own
 | Stop hook | through `wt hook-stop` | `verify --quick` on the session's changed worktrees when it stops; the core's Stop hook calls it |
 | Register page | `page` `worktrees` (source "Worktree scan") and `provider` | a register of every worktree: the branch with the end of its path and its linked task, the state words and the PR; an inspector with the whole path, session, age, the latest verify evidence, the cleanup answer and the commands to copy |
 | Brief rows | the provider's `attention` | only a T4 PR waiting for review (when `wt land` has not already asked), proof stale on an open PR, or a worktree missing on disk |
-| Task chips | the provider's `taskChips` | the branch, PR state and most pressing state word of a task's worktree, on task detail and Work rows |
+| Task chips | the provider's `taskChips` | the branch, PR state and most pressing state word of a task's worktree, on the open task and, up to 0.65, on Work rows |
 | `worktree-scan` | `job`, every 30 minutes | writes `.dodd/packs/worktree-monitoring/scan.json`, which the page, the brief and the chips read |
 | `worktree-health` | `job`, weekly, off by default | a cleanup dry-run report |
 | `remote-heads` | `job`, every 10 minutes | a `stage.moved` notice when a profiled repo's stage head moves |
