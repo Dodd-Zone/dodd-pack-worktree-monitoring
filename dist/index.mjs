@@ -29126,7 +29126,7 @@ function askForReview(c, repoName, branch, url2, t, rec) {
     });
     return d.id;
   } catch (e) {
-    c.log(`could not raise the Needs-you question: ${e.message}`);
+    c.log(`could not raise the question for you: ${e.message}`);
     return void 0;
   }
 }
@@ -29318,7 +29318,7 @@ Opened by \`dodd wt land\` from the worktree \`${path9.basename(abs)}\`.
       bodyFile,
       draft: true,
       decision,
-      message: `Draft PR opened: ${url2}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (Needs you: ${decision})` : ""}.`
+      message: `Draft PR opened: ${url2}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (question for you: ${decision})` : ""}.`
     };
   }
   return { ...base, stage: "done", ok: true, pr: url2, bodyFile, draft, message: `PR opened: ${url2}.${tierNote}` };
