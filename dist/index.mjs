@@ -27643,11 +27643,12 @@ import { spawnSync } from "node:child_process";
 import fs4 from "node:fs";
 import path4 from "node:path";
 function isLink(file2) {
-  try {
-    return fs4.lstatSync(file2).isSymbolicLink();
-  } catch {
-    return false;
-  }
+  return fs4.lstatSync(file2).isSymbolicLink();
+}
+function isLinkedFolder(dir) {
+  if (isLink(dir)) return true;
+  const name = path4.basename(dir).toLowerCase();
+  return fs4.readdirSync(path4.dirname(dir), { withFileTypes: true }).some((ent) => ent.name.toLowerCase() === name && ent.isSymbolicLink());
 }
 function trackedSymlinks(root, env) {
   const r = spawnSync("git", ["-C", root, "ls-files", "-s", "-z"], { env, encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
@@ -27667,15 +27668,22 @@ function findLinks(root, opts = {}) {
   const links = [];
   const opaque = [];
   const repos = [];
+  const twins = [];
+  const windows = (opts.platform ?? process.platform) === "win32";
   const stack = [root];
+  let dir = root;
   try {
     while (stack.length) {
-      const dir = stack.pop();
+      dir = stack.pop();
+      fs4.accessSync(dir, fs4.constants.R_OK | fs4.constants.X_OK);
       const entries = fs4.readdirSync(dir, { withFileTypes: true });
       if (path4.basename(dir).toLowerCase() !== ".git" && isGitDirectory(entries)) repos.push(path4.relative(root, dir).split(path4.sep).join("/") || ".");
+      const seen = /* @__PURE__ */ new Set();
       for (const ent of entries) {
         const file2 = path4.join(dir, ent.name);
         const rel = path4.relative(root, file2).split(path4.sep).join("/");
+        if (windows && seen.has(ent.name.toLowerCase())) twins.push(rel);
+        seen.add(ent.name.toLowerCase());
         if (dir !== root && ent.name.toLowerCase() === ".git") repos.push(path4.posix.dirname(rel));
         if (ent.isSymbolicLink()) {
           links.push(rel);
@@ -27687,18 +27695,20 @@ function findLinks(root, opts = {}) {
       }
     }
   } catch (error62) {
-    return { links, opaque, repos, error: error62.message };
+    const code = error62.code;
+    const where = path4.relative(root, dir).split(path4.sep).join("/") || "the folder itself";
+    return { links, opaque, repos, twins, error: code === "EACCES" || code === "EPERM" ? `can't be read: ${where} (${code})` : error62.message };
   }
   links.sort();
   repos.sort();
-  if (!links.length) return { links, opaque, repos };
+  if (!links.length) return { links, opaque, repos, twins };
   const tracked = trackedSymlinks(root, opts.env);
-  if (tracked === null) return { links, opaque, repos, error: "could not list the symlinks Git tracks" };
+  if (tracked === null) return { links, opaque, repos, twins, error: "could not list the symlinks Git tracks" };
   const committed = links.filter((l) => tracked.has(l));
-  if ((opts.platform ?? process.platform) === "win32" && committed.length) {
-    return { links, opaque, repos, error: `contains a committed symlink on Windows (${committed.slice(0, 3).join(", ")}); remove it by hand` };
+  if (windows && committed.length) {
+    return { links, opaque, repos, twins, error: `contains a committed symlink on Windows (${committed.slice(0, 3).join(", ")}); remove it by hand` };
   }
-  return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)), repos };
+  return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)), repos, twins };
 }
 function holdsRepos(repos) {
   return repos.length ? `another repository or worktree lies inside: ${repos.slice(0, 3).join(", ")}${repos.length > 3 ? `, and ${repos.length - 3} more` : ""}` : null;
@@ -27714,7 +27724,8 @@ function removeLinks(root, opts = {}) {
     const file2 = path4.join(root, ...rel.split("/"));
     try {
       if (scan.opaque.includes(rel)) fs4.rmdirSync(file2);
-      else fs4.unlinkSync(file2);
+      else if (isLink(file2)) fs4.unlinkSync(file2);
+      else throw new Error("it is no longer a link");
       removed.push(rel);
     } catch (error62) {
       problems.push(`${rel}: ${error62.message}`);
@@ -27732,6 +27743,7 @@ import { spawnSync as spawnSync2 } from "node:child_process";
 function run(cmd, args, opts = {}) {
   const r = spawnSync2(cmd, args, {
     cwd: opts.cwd,
+    input: opts.input,
     env: opts.env ?? process.env,
     encoding: "utf8",
     windowsHide: true,
@@ -27740,8 +27752,14 @@ function run(cmd, args, opts = {}) {
   if (r.error) return { code: 127, stdout: "", stderr: r.error.message };
   return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
-function git(dir, args, env) {
-  return run("git", ["-C", dir, ...args], { env });
+function git(dir, args, env, input2) {
+  return run("git", ["-C", dir, ...args], { env, input: input2 });
+}
+function gitStatus(dir, args, env = process.env) {
+  const r = git(dir, args, { ...env, LC_ALL: "C" });
+  const line = r.stderr.split(/\r?\n/).find((l) => /permission denied|access is denied|not permitted|could not open|cannot open|failed to open|unable to (?:access|open|read)/i.test(l));
+  if (line) return { out: null, denied: maskText(line).replace(/^(?:warning|error|fatal): /, "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 200) };
+  return { out: r.code === 0 ? r.stdout : null };
 }
 function gitOut(dir, args, env) {
   const r = git(dir, args, env);
@@ -27811,6 +27829,7 @@ function scopeProfiles(profiles) {
 }
 
 // src/records.ts
+import { randomUUID } from "node:crypto";
 import fs5 from "node:fs";
 import path5 from "node:path";
 function recordsFile(home) {
@@ -27869,6 +27888,17 @@ function loadRecords(home, onGap) {
   if (damaged) onGap?.("damaged");
   return out;
 }
+function markerFile(dir) {
+  const pointer = /^gitdir: (.+?)\s*$/.exec(fs5.readFileSync(path5.join(dir, ".git"), "utf8"));
+  if (!pointer) throw new Error("not a linked worktree");
+  return path5.join(path5.resolve(dir, pointer[1]), "dodd-wt");
+}
+function writeMarker(dir) {
+  const marker = randomUUID();
+  fs5.writeFileSync(markerFile(dir), `${marker}
+`, { flag: "wx" });
+  return marker;
+}
 function notMadeHere(records, repo, dir) {
   if (!records) return "the creation records cannot be read";
   const rec = records.get(normPath(dir));
@@ -27877,9 +27907,18 @@ function notMadeHere(records, repo, dir) {
   const created = Date.parse(rec.created ?? "");
   if (Number.isNaN(created)) return "no creation record";
   const folder = fs5.statSync(dir, { throwIfNoEntry: false });
-  if (folder && folder.birthtimeMs !== folder.ctimeMs && folder.birthtimeMs - created > 6e4) return "the folder is newer than its creation record";
-  return null;
+  if (!folder || pathState(path5.join(dir, ".git")) === "missing") return null;
+  let marker;
+  try {
+    marker = fs5.readFileSync(markerFile(dir), "utf8").trim();
+  } catch (error62) {
+    if (error62.code !== "ENOENT") return `${CANT_TELL}its marker can't be read`;
+  }
+  if (marker !== void 0 || rec.marker) return marker === rec.marker ? null : "another worktree was made at this path since its creation record";
+  if (!(folder.birthtimeMs > 0) || folder.birthtimeMs === folder.ctimeMs) return `${CANT_TELL}it has no marker, and this disk keeps no creation times`;
+  return folder.birthtimeMs - created > 6e4 ? "the folder is newer than its creation record" : null;
 }
+var CANT_TELL = "can't tell whether dodd wt made it: ";
 function callerSession(env) {
   if (env.CLAUDE_CODE_SESSION_ID) return { session: env.CLAUDE_CODE_SESSION_ID, harness: "claude" };
   const codex = env.CODEX_THREAD_ID ?? env.CODEX_SESSION_ID;
@@ -28565,7 +28604,7 @@ function notePresence(u) {
 }
 
 // src/residual.ts
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID as randomUUID2 } from "node:crypto";
 import { spawn, spawnSync as spawnSync3 } from "node:child_process";
 import fs10 from "node:fs";
 import path10 from "node:path";
@@ -28615,6 +28654,21 @@ var REBUILT = /* @__PURE__ */ new Set([
   "playwright-report"
 ]);
 var rebuiltFolder = (name) => REBUILT.has(name.toLowerCase()) || /^\.next-/i.test(name);
+var TOOL_ONLY = /* @__PURE__ */ new Set(["node_modules", "__pycache__"]);
+function ruleNames(pattern, name) {
+  const last = pattern.toLowerCase().replace(/\/$/, "").split("/").pop().replace(/\[([a-z])\1\]/g, "$1");
+  return last === name.toLowerCase() || /^\.next-/i.test(name) && last.startsWith(".next");
+}
+function rebuiltByRule(dir, rels, longNames, env) {
+  const out = /* @__PURE__ */ new Set();
+  const named = rels.filter((rel) => rebuiltFolder(path9.posix.basename(rel)));
+  if (!named.length) return out;
+  const r = git(dir, [...longNames, "check-ignore", "-v", "-z", "--stdin"], env, named.join("\0") + "\0");
+  if (r.code !== 0) return out;
+  const fields = r.stdout.split("\0");
+  for (let i = 0; i + 3 < fields.length; i += 4) if (ruleNames(fields[i + 2], path9.posix.basename(fields[i + 3]))) out.add(fields[i + 3]);
+  return out;
+}
 var rebuiltFile = (name) => /\.(tsbuildinfo|pyc)$/i.test(name) || /^(\.ds_store|thumbs\.db|desktop\.ini|\.eslintcache)$/i.test(name);
 function unchangedCopy(repo, dir, rel) {
   const file2 = path9.resolve(dir, rel);
@@ -28627,11 +28681,14 @@ function unchangedCopy(repo, dir, rel) {
     }
   });
 }
-function ignoredReason(repo, dir, links, longNames, env) {
-  const r = git(dir, [...longNames, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"], env);
-  if (r.code !== 0) return "git state unreadable";
+function ignoredFiles(repo, dir, links, longNames, env) {
+  const r = gitStatus(dir, [...longNames, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"], env);
+  if (r.out === null) return { reason: r.denied ? `can't be read: ${r.denied}` : "git state unreadable", rebuilt: [] };
   const isLink2 = new Set(links);
   const lost = [];
+  const rebuilt = [];
+  const entries = r.out.split("\0").filter((line) => line.startsWith("!! ")).map((line) => line.slice(3).replace(/\/$/, ""));
+  const byRule = rebuiltByRule(dir, entries, longNames, env);
   const visit2 = (rel, folder) => {
     if (isLink2.has(rel)) return;
     const name = path9.posix.basename(rel);
@@ -28639,32 +28696,61 @@ function ignoredReason(repo, dir, links, longNames, env) {
       if (!rebuiltFile(name) && !unchangedCopy(repo, dir, rel)) lost.push(rel);
       return;
     }
-    if (rebuiltFolder(name)) return;
+    if (TOOL_ONLY.has(name.toLowerCase()) || byRule.has(rel)) {
+      rebuilt.push(rel);
+      return;
+    }
     for (const ent of fs9.readdirSync(path9.join(dir, rel), { withFileTypes: true })) {
       if (!ent.isSymbolicLink()) visit2(`${rel}/${ent.name}`, ent.isDirectory());
     }
   };
   try {
-    for (const line of r.stdout.split("\0")) {
-      if (!line.startsWith("!! ")) continue;
-      const rel = line.slice(3).replace(/\/$/, "");
+    for (const rel of entries) {
       const info = fs9.lstatSync(path9.join(dir, rel), { throwIfNoEntry: false });
       if (info && !info.isSymbolicLink()) visit2(rel, info.isDirectory());
     }
   } catch (error62) {
-    return `could not read its ignored files: ${error62.code ?? "unknown error"}`;
+    return { reason: `can't be read: its ignored files (${error62.code ?? "unknown error"})`, rebuilt };
   }
-  if (!lost.length) return null;
-  return `ignored files that would be lost (${lost.length}): ${lost.slice(0, 3).join(", ")}${lost.length > 3 ? ", ..." : ""}`;
+  return { reason: lost.length ? `ignored files that would be lost (${lost.length}): ${lost.slice(0, 3).join(", ")}${lost.length > 3 ? ", ..." : ""}` : null, rebuilt };
 }
-function stashReason(dir, branch, head, env) {
+function stashReason(dir, common, branch, head, env) {
   const out = gitOut(dir, ["stash", "list", "--format=%P %gs"], env);
-  if (out === null) return "git state unreadable";
+  let there = gitOut(dir, ["rev-parse", "--verify", "--quiet", "refs/stash"], env) !== null;
+  for (const file2 of ["refs/stash", "logs/refs/stash"]) {
+    try {
+      there = fs9.readFileSync(path9.join(common, file2)).length > 0 || there;
+    } catch (error62) {
+      if (error62.code !== "ENOENT") return "can't be read: the stash";
+    }
+  }
+  if (out === null || there && !out) return "can't be read: the stash";
   const mine = out.split(/\r?\n/).filter((line) => {
     const m = /^([0-9a-f]+)(?: [0-9a-f]+)* (?:WIP on|On) (\(no branch\)|[^:]+):/.exec(line);
-    return m ? m[2] === "(no branch)" ? m[1] === head : m[2] === branch : false;
+    return m && m[2] !== "(no branch)" ? m[2] === branch : line.split(" ")[0] === head;
   });
   return mine.length ? `stashed work from this branch (${mine.length}): git stash list` : null;
+}
+function logReason(dir, admin, branch, env) {
+  let text;
+  try {
+    text = fs9.readFileSync(path9.join(admin, "logs", "HEAD"), "utf8");
+  } catch (error62) {
+    return error62.code === "ENOENT" ? null : "can't be read: the worktree's own log";
+  }
+  const copied = /^(?:rebase(?: -i)?|pull\b.*) \((?:pick|squash|fixup|start|finish|reset)\)/;
+  const ids = /* @__PURE__ */ new Set();
+  for (const line of text.split("\n")) {
+    const m = /^[0-9a-f]+ ([0-9a-f]{40,64}) [^\t]*(?:\t(.*))?$/.exec(line);
+    if (m && !/^0+$/.test(m[1]) && !copied.test(m[2] ?? "")) ids.add(m[1]);
+  }
+  if (!ids.size) return null;
+  const known = branch ? gitOut(dir, ["reflog", "show", "--format=%H", `refs/heads/${branch}`], env) : "";
+  const input2 = [...ids, ...(known ?? "").split(/\r?\n/).filter(Boolean).map((id) => `^${id}`)].join("\n") + "\n";
+  const r = git(dir, ["rev-list", "--ignore-missing", "--stdin", "--not", "--all"], env, input2);
+  if (r.code !== 0) return "can't be read: the commits in the worktree's own log";
+  const only = r.stdout.split(/\r?\n/).filter(Boolean);
+  return only.length ? `commits that only this worktree's log knows (${only.length}): keep them with git branch <name> ${only[0].slice(0, 12)}` : null;
 }
 var UNFINISHED = [
   ["rebase-merge", "rebase"],
@@ -28680,9 +28766,10 @@ function unfinished(admin) {
   return found ? `a ${found[1]} is not finished` : null;
 }
 function unsavedReason(repo, e, links, longNames, env) {
-  const admin = gitOut(e.path, ["rev-parse", "--absolute-git-dir"], env);
-  if (!admin) return "git state unreadable";
-  return unfinished(admin) ?? stashReason(e.path, e.branch, e.head, env) ?? ignoredReason(repo, e.path, links, longNames, env);
+  const [admin, common] = (gitOut(e.path, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], env) ?? "").split(/\r?\n/);
+  if (!admin || !common) return { reason: "git state unreadable", rebuilt: [] };
+  const reason = unfinished(admin) ?? stashReason(e.path, common, e.branch, e.head, env) ?? logReason(e.path, admin, e.branch, env);
+  return reason ? { reason, rebuilt: [] } : ignoredFiles(repo, e.path, links, longNames, env);
 }
 
 // src/residual.ts
@@ -28696,6 +28783,10 @@ var evidenceSchema = external_exports.object({
   state: external_exports.enum(["prepared", "removing", "deregistered"]),
   /** The worktree's commit; missing in evidence of an older version. */
   head: external_exports.string().optional(),
+  /** Its branch, null without one; for the texts only. Missing in evidence of an older version, like `pid`. */
+  branch: external_exports.string().nullable().optional(),
+  /** The process that saved this. */
+  pid: external_exports.number().optional(),
   target: external_exports.string(),
   root: external_exports.string(),
   repo: external_exports.string(),
@@ -28716,6 +28807,7 @@ function stat(file2) {
     throw error62;
   }
 }
+var shown = (name) => name.replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ") || "the folder itself";
 function under(child, parent) {
   return normPath(child).startsWith(normPath(parent) + "/");
 }
@@ -28723,18 +28815,18 @@ function canonicalDirectory(dir) {
   const info = stat(dir);
   const real = info?.isDirectory() ? fs10.realpathSync.native(dir) : null;
   if (!real || !samePath(real, dir)) {
-    throw new Error("directory is missing, redirected, or not canonical");
+    throw new Error("the folder is a link or is reached through one, or its path is not written as on the disk");
   }
   return real;
 }
 function scope2(c, target) {
   const root = path10.resolve(c.profiles.defaults.wtRoot);
-  if (!under(target, root)) throw new Error("path is outside the configured worktree root");
+  if (!under(target, root)) throw new Error("the folder is outside the worktree root");
   for (const repo of c.profiles.repos) {
     for (const configured2 of [repo.base, ...repo.protected]) {
       const real = stat(configured2) ? fs10.realpathSync.native(configured2) : configured2;
       if ([configured2, real].some((dir) => samePath(dir, target) || under(dir, target) || under(target, dir))) {
-        throw new Error("path overlaps a base or protected checkout");
+        throw new Error("the folder holds a base or protected checkout, or lies in one");
       }
     }
   }
@@ -28742,14 +28834,14 @@ function scope2(c, target) {
 }
 function gitDirectory(c, cwd, flag) {
   const dir = gitOut(cwd, ["rev-parse", "--path-format=absolute", flag], c.env);
-  if (!dir || !path10.isAbsolute(dir)) throw new Error("cannot verify repository identity");
+  if (!dir || !path10.isAbsolute(dir)) throw new Error("Git can't say which repository the folder belongs to");
   return fs10.realpathSync.native(dir);
 }
 function registrations(c, repo) {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
   const paths = listed.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice(9));
   if (listed.code !== 0 || !paths.length || paths.some((dir) => !path10.isAbsolute(dir))) {
-    throw new Error("cannot verify Git worktree registrations");
+    throw new Error("Git could not list its worktrees");
   }
   return paths;
 }
@@ -28757,7 +28849,7 @@ function isRegistered(c, repo, target) {
   return registrations(c, repo).some((dir) => samePath(dir, target) || stat(dir) !== null && samePath(fs10.realpathSync.native(dir), target));
 }
 function identity(info, shared) {
-  if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("filesystem identity is unavailable");
+  if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("this disk keeps no file numbers or creation times");
   const id = [info.dev, info.ino, info.birthtimeNs];
   if (!info.isDirectory()) id.push(info.size, info.mtimeNs);
   return [...id, ...info.isDirectory() ? [] : [shared ? "*" : info.ctimeNs]].join(":");
@@ -28767,17 +28859,17 @@ function inventory(target, { links, previous }) {
   const entries = [];
   const seen = /* @__PURE__ */ new Set();
   function visit2(file2, depth) {
-    if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error("directory exceeds recovery inventory limits");
+    if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error(`the folder has more than ${MAX_ENTRIES} entries or ${MAX_DEPTH} levels`);
     const info = stat(file2);
     const name = path10.relative(target, file2);
     if (links && (info?.isSymbolicLink() || skip.has(name.replace(/\\/g, "/")))) return;
     if (!info || !info.isDirectory() && !info.isFile() || !samePath(fs10.realpathSync.native(file2), file2)) {
-      throw new Error("directory contains a link, redirection, or unsupported entry");
+      throw new Error(`it holds a link or a special file: ${shown(name)}`);
     }
     const shared = info.isFile() && (previous ? previous.get(name)?.identity.endsWith(":*") === true : info.nlink > 1n || !(info.mode & 0o200n));
-    if (info.isFile() && info.nlink !== 1n && !shared) throw new Error("directory contains a hard-linked file");
+    if (info.isFile() && info.nlink !== 1n && !shared) throw new Error(`a file got another name since the cleanup: ${shown(name)}`);
     const key = normPath(file2);
-    if (seen.has(key)) throw new Error("ambiguous filenames in recovery inventory");
+    if (seen.has(key)) throw new Error(`two names differ only in upper and lower case: ${shown(name)}`);
     seen.add(key);
     entries.push({ name, directory: info.isDirectory(), identity: identity(info, shared) });
     if (info.isDirectory()) {
@@ -28796,7 +28888,7 @@ function inventory(target, { links, previous }) {
 }
 function helper() {
   const { SystemRoot, TEMP, TMP } = process.env;
-  if (!SystemRoot || !path10.isAbsolute(SystemRoot)) throw new Error("Windows backend unavailable");
+  if (!SystemRoot || !path10.isAbsolute(SystemRoot)) throw new Error("Windows PowerShell was not found");
   const system = path10.join(SystemRoot, "System32");
   return {
     host: path10.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
@@ -28804,7 +28896,14 @@ function helper() {
     options: { cwd: system, windowsHide: true, timeout: 3e5, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } }
   };
 }
-var refusal = (text) => /^[a-zA-Z0-9 (),-]{1,100}$/.test(text.trim()) ? text.trim() : "safe Windows deletion backend unavailable or interrupted";
+function refusal(text) {
+  const said = text.trim();
+  if (!/^[a-zA-Z0-9 (),-]{1,100}$/.test(said)) return "Windows PowerShell could not run the delete step, or it was stopped";
+  if (/Win32 32\b/.test(said)) return "a program has the folder or a file in it open: close it, then try again";
+  if (/Win32 5\b/.test(said)) return "Windows does not give the rights to a file in it";
+  if (/identity|file ID|link count|directory entry|inventory changed/.test(said)) return "a file or folder in it is new or changed since the cleanup";
+  return `Windows refused it: ${said}`;
+}
 var ntfs = /* @__PURE__ */ new Set();
 function addFileIds(root, target, entries) {
   const volume = stat(target).dev;
@@ -28826,11 +28925,11 @@ function prepareResidual(c, repo, e, links) {
   const common = gitDirectory(c, repo.base, "--git-common-dir");
   const admin = gitDirectory(c, target, "--git-dir");
   if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) || !samePath(path10.dirname(admin), path10.join(common, "worktrees")) || !isRegistered(c, repo, target) || !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) || !samePath(path10.resolve(admin, fs10.readFileSync(path10.join(admin, "gitdir"), "utf8").trim()), path10.join(target, ".git"))) {
-    throw new Error("Git does not confirm that this directory belongs to the profiled repository");
+    throw new Error("Git does not confirm that the folder belongs to this repository");
   }
   const evidence = {
     version: 1,
-    attempt: randomUUID(),
+    attempt: randomUUID2(),
     state: "prepared",
     target,
     root,
@@ -28839,6 +28938,8 @@ function prepareResidual(c, repo, e, links) {
     commonIdentity: identity(fs10.lstatSync(common, { bigint: true }), false),
     admin,
     head: e.head,
+    branch: e.branch,
+    pid: process.pid,
     entries: inventory(target, { links })
   };
   addFileIds(root, target, evidence.entries);
@@ -28850,24 +28951,42 @@ function markRemoving(c, evidence) {
   writeFileAtomic(evidenceFile(c, evidence.target), JSON.stringify(evidence));
 }
 var homeFlag = (c) => c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
-var recoverCommand = (c, target) => `dodd wt cleanup --recover ${quotePath(target)} --yes${homeFlag(c)}`;
+var recoverCommand = (c, target) => `dodd wt cleanup --recover ${quotePath(target)}${homeFlag(c)}`;
+var TWICE = "run this to see what would go, then again with --yes: ";
 function cutOffReason(c, target) {
   if (process.platform !== "win32") return null;
   try {
     if (!stat(target)) return null;
     const state = readEvidence(c, target)?.state;
-    return state === "removing" || state === "deregistered" ? `an earlier removal was cut off; to finish it run: ${recoverCommand(c, target)}` : null;
+    return state === "removing" || state === "deregistered" ? `an earlier removal was cut off; to finish it ${TWICE}${recoverCommand(c, target)}` : null;
   } catch {
     return null;
   }
 }
-function clearResidualEvidence(c, target) {
+function clearResidualEvidence(c, target, attempt) {
+  if (attempt) {
+    try {
+      if (readEvidence(c, target)?.attempt !== attempt) return;
+    } catch {
+      return;
+    }
+  }
   fs10.rmSync(evidenceFile(c, target), { force: true });
+}
+function anotherRun(c, target) {
+  try {
+    const pid = readEvidence(c, target)?.pid;
+    if (!pid || pid === process.pid || Date.now() - fs10.statSync(evidenceFile(c, target)).mtimeMs > 36e5) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch (error62) {
+    return error62.code === "EPERM";
+  }
 }
 function recordRemovalOutcome(c, repo, evidence) {
   if (isRegistered(c, repo, evidence.target) || stat(evidence.admin)) return false;
   const file2 = evidenceFile(c, evidence.target);
-  if (readEvidence(c, evidence.target)?.attempt !== evidence.attempt) throw new Error("cleanup evidence changed during Git removal");
+  if (readEvidence(c, evidence.target)?.attempt !== evidence.attempt) throw new Error("another cleanup worked on the same folder");
   if (stat(evidence.target)) {
     for (const entry of evidence.entries) {
       if (!entry.file || entry.directory || entry.identity.endsWith(":*")) continue;
@@ -28900,14 +29019,14 @@ function leftoverNote(c, target, noRecovery) {
   const windows = process.platform === "win32";
   const why = windows ? noRecovery : "it is for Windows";
   const rd = `$env:WT_LEFT = ${psQuote(path10.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
-  const next = !why ? `then run: ${recoverCommand(c, target)}` : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
+  const next = !why ? `then ${TWICE}${recoverCommand(c, target)}` : `then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
   return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it, ${next}`;
 }
 function readEvidence(c, target) {
   const file2 = evidenceFile(c, target);
   const info = stat(file2);
   if (!info) return null;
-  if (!info.isFile() || info.size > 64000000n) throw new Error("unsupported recovery evidence file");
+  if (!info.isFile() || info.size > 64000000n) throw new Error("the file list that cleanup saved can't be read");
   return evidenceSchema.parse(JSON.parse(fs10.readFileSync(file2, "utf8")));
 }
 
@@ -29089,6 +29208,17 @@ function create(args, opts = {}) {
   const add = git(repo.base, ["worktree", "add", "--no-track", "-b", branch, wtPath, from], c.env);
   if (add.code !== 0) throw new WtError(`git worktree add failed:
 ${tail(add.stderr || add.stdout, 10)}`);
+  let marker;
+  try {
+    marker = writeMarker(wtPath);
+  } catch (error62) {
+    warnings.push(`could not mark the worktree as made by dodd wt (${error62.message}); cleanup may keep it`);
+  }
+  try {
+    clearResidualEvidence(c, wtPath);
+  } catch (error62) {
+    warnings.push(`could not delete what an earlier cleanup saved for this path: ${error62.message}`);
+  }
   const who = callerSession(c.env);
   const at = c.now().toISOString();
   const record2 = {
@@ -29100,7 +29230,8 @@ ${tail(add.stderr || add.stdout, 10)}`);
     task: args.task ?? null,
     session: who.session,
     harness: who.harness,
-    created: at
+    created: at,
+    ...marker ? { marker } : {}
   };
   appendRecord(c.home, record2);
   const copied = [];
@@ -29139,8 +29270,8 @@ ${tail(add.stderr || add.stdout, 10)}`);
     } else {
       fs11.symlinkSync(target, link, "junction");
       setup = { kind: repo.setup, status: "ok", detail: `junction ${link} -> ${target}` };
-      const shown = gitOut(wtPath, ["status", "--porcelain", "--", "node_modules"], c.env);
-      if (shown) {
+      const shown2 = gitOut(wtPath, ["status", "--porcelain", "--", "node_modules"], c.env);
+      if (shown2) {
         const exclude = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], c.env);
         if (exclude) {
           fs11.mkdirSync(path11.dirname(exclude), { recursive: true });
@@ -29325,8 +29456,9 @@ function describe3(c, repo, p, wtPath, kind, records, prs) {
     if (!entry.created) entry.created = new Date(createdMs).toISOString();
   }
   if (!exists || kind === "unknown" || entry.prunable) return entry;
-  const status2 = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
-  entry.dirty = status2 === null ? null : status2.split(/\r?\n/).filter(Boolean).length;
+  const status2 = gitStatus(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
+  if (status2.denied) entry.unreadable = status2.denied;
+  entry.dirty = status2.out === null ? null : status2.out.split(/\r?\n/).filter(Boolean).length;
   const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
   entry.unpushed = unpushed === null ? null : Number(unpushed);
   if (entry.branch) {
@@ -29633,8 +29765,8 @@ Opened by \`dodd wt land\` from the worktree \`${path11.basename(abs)}\`.
   const r = gh(prArgs, ghEnv, abs);
   if (r === null) return { ...base, stage: "pr", ok: false, bodyFile, message: `Pushed, but gh is unavailable; open the PR by hand with --body-file ${bodyFile}${t4 ? " --draft (T4)" : ""}` };
   if (r.code !== 0) return { ...base, stage: "pr", ok: false, bodyFile, message: `gh pr create failed: ${tail(r.stderr || r.stdout, 5)}` };
-  const shown = maskText(r.stdout);
-  const url2 = (shown.match(/https?:\/\/\S+/g) ?? []).pop() ?? shown.trim();
+  const shown2 = maskText(r.stdout);
+  const url2 = (shown2.match(/https?:\/\/\S+/g) ?? []).pop() ?? shown2.trim();
   appendRecord(c.home, { event: "land", at: c.now().toISOString(), repo: repo.name, path: abs, pr: url2 });
   if (t4) {
     const decision = askForReview(c, repo.name, branch, url2, review, rec);
@@ -29659,8 +29791,8 @@ function cleanupReasons(e, minAgeDays, now = /* @__PURE__ */ new Date()) {
   if (e.locked !== null) r.push(e.locked ? `locked in Git: ${e.locked}` : "locked in Git, no reason given");
   if (!e.exists) return [...r, `registered but its folder is missing (git worktree prune)`];
   if (e.prunable) return [...r, "registered but its .git file is missing: a damaged folder, or a removal that was cut off"];
-  if (e.notMadeHere !== null) r.push(`not made by dodd wt: ${e.notMadeHere}`);
-  if (e.dirty === null || e.unpushed === null) r.push("git state unreadable");
+  if (e.notMadeHere !== null) r.push(e.notMadeHere.startsWith(CANT_TELL) ? e.notMadeHere : `not made by dodd wt: ${e.notMadeHere}`);
+  if (e.dirty === null || e.unpushed === null) r.push(e.unreadable ? `can't be read: ${e.unreadable}` : "git state unreadable");
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
   const prDone = e.pr && (e.pr.state === "MERGED" || e.pr.state === "CLOSED");
@@ -29684,12 +29816,31 @@ function indexReason(dir, env) {
   const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => fs11.existsSync(path11.join(dir, f)));
   return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
-function insideReason(e, repo, env) {
-  const indexed = indexReason(e.path, env);
-  if (indexed) return { reason: indexed, links: [] };
+function insideReason(e, repo, env, others = []) {
+  const outside = placeReason(e, repo, env, others) ?? indexReason(e.path, env);
+  if (outside) return { reason: outside, links: [], rebuilt: [] };
   const found = findLinks(e.path, { env });
-  if (found.error) return { reason: `could not scan for links: ${found.error}`, links: [] };
-  return { reason: holdsRepos(found.repos) ?? unsavedReason(repo, e, found.links, LONG_NAMES, env), links: found.links };
+  if (found.error) return { reason: found.error.startsWith("can't be read") ? found.error : `could not scan for links: ${found.error}`, links: [], rebuilt: [] };
+  const twins = found.twins.length ? `names that differ only in upper and lower case, so Git sees one of them only: ${found.twins.slice(0, 3).join(", ")}` : null;
+  const held = holdsRepos(found.repos) ?? twins;
+  return { ...held ? { reason: held, rebuilt: [] } : unsavedReason(repo, e, found.links, LONG_NAMES, env), links: found.links };
+}
+function placeReason(e, repo, env, others) {
+  const real = (dir) => fs11.realpathSync.native(dir);
+  try {
+    if (isLinkedFolder(e.path)) return "the worktree's folder is itself a link";
+    const [top, common] = (gitOut(e.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], env) ?? "").split(/\r?\n/);
+    const own2 = gitOut(repo.base, ["rev-parse", "--path-format=absolute", "--git-common-dir"], env);
+    if (!top || !common || !own2) return "git state unreadable";
+    if (!samePath(real(top), real(e.path))) return `Git's answers are about another folder: ${top}`;
+    if (!samePath(real(common), real(own2))) return `its .git file belongs to another repository: ${common}`;
+  } catch (error62) {
+    return `can't be read: the worktree's folder (${error62.code ?? "unknown error"})`;
+  }
+  const listed = worktreeList(repo.base, env);
+  if (!listed?.length) return "Git could not list its worktrees";
+  const inner = [...listed.map((p) => p.path), ...others].filter((p) => isUnder(p, e.path)).map((p) => path11.relative(e.path, p).split(path11.sep).join("/"));
+  return holdsRepos([...new Set(inner)].sort());
 }
 function changedSince(e, base, env) {
   const now = askGit(base, e.path, env);
@@ -29697,18 +29848,30 @@ function changedSince(e, base, env) {
   if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
   return now.head === e.head && now.branch === e.branch ? null : "its branch or commit changed since the check";
 }
-function remoteBranchExists(base, remote, branch, env) {
+function remoteHead(base, remote, branch, env) {
   if (!branch) return null;
-  const r = git(base, ["ls-remote", "--heads", remote, branch], env);
-  if (r.code === 0) return r.stdout.trim().length > 0;
-  return null;
+  const ref = `refs/heads/${branch}`;
+  const r = git(base, ["ls-remote", remote, ref], env);
+  if (r.code !== 0) return null;
+  return r.stdout.split(/\r?\n/).map((line) => line.split("	")).find(([, name]) => name === ref)?.[0] ?? "";
+}
+function branchStays(e, repo, onRemote) {
+  if (!e.branch || e.mergedIntoBase || e.pr?.state === "MERGED" && e.head && onRemote === e.head) return null;
+  const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged"}, but ` : "";
+  return `${pr}the branch's own commits are not in ${repo.baseRef}`;
 }
 function cleanup(args = {}, opts = {}) {
   const c = context(opts);
   const minAgeDays = args.minAgeDays ?? c.profiles.defaults.cleanupMinAgeDays;
   const dryRun = !args.yes;
-  const entries = listWith(c, { all: args.all }).filter((e) => e.kind !== "base");
-  const result = { dryRun, minAgeDays, removable: [], attention: [] };
+  const skipped = [];
+  const onSkip = (name, reason) => {
+    skipped.push({ name, reason });
+    c.log(`skipped ${name} (${reason})`);
+  };
+  const entries = listWith(c, { all: args.all, onSkip }).filter((e) => e.kind !== "base");
+  const others = entries.filter((e) => e.kind !== "unknown").map((e) => e.path);
+  const result = { dryRun, minAgeDays, removable: [], attention: [], skipped };
   for (const e of entries) {
     const reasons = cleanupReasons(e, minAgeDays, c.now());
     if (reasons.length) {
@@ -29717,18 +29880,19 @@ function cleanup(args = {}, opts = {}) {
       continue;
     }
     const repo = findRepo(c.profiles, e.repo);
-    const found = insideReason(e, repo, c.env);
+    const found = insideReason(e, repo, c.env, others);
     if (found.reason) {
       result.attention.push({ entry: e, reasons: [found.reason] });
       continue;
     }
+    const onRemote = remoteHead(repo.base, repo.remoteName, e.branch, c.env);
     const ledger = {
       time: c.now().toISOString(),
       repo: e.repo,
       path: e.path,
       branch: e.branch,
       head: e.head,
-      remoteBranchExists: remoteBranchExists(repo.base, repo.remoteName, e.branch, c.env),
+      remoteBranchExists: onRemote === null ? null : onRemote !== "",
       pr: e.pr ? e.pr.url : null,
       reason: e.mergedIntoBase ? `merged into ${repo.baseRef}` : `PR ${e.pr?.state.toLowerCase()}`,
       undo: e.head ? `git -C ${repo.base} worktree add ${e.path} ${e.head}` : "(no head recorded)"
@@ -29736,16 +29900,17 @@ function cleanup(args = {}, opts = {}) {
     const removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
+    const stays = branchStays(e, repo, onRemote);
+    if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
     if (dryRun) continue;
     appendLedger(c.home, ledger);
     c.log(`ledger: ${JSON.stringify(ledger)}`);
     let evidence;
     let noRecovery = "it is outside the worktree root";
     if (process.platform === "win32") {
-      try {
-        clearResidualEvidence(c, e.path);
-      } catch (error62) {
-        removal.notes.push(`cannot clear earlier residual evidence: ${error62.message}`);
+      if (anotherRun(c, e.path)) {
+        removal.notes.push("kept: another cleanup is working on it right now");
         continue;
       }
     }
@@ -29756,9 +29921,14 @@ function cleanup(args = {}, opts = {}) {
         noRecovery = error62.message;
       }
     }
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env).reason });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
+    const attempt = evidence?.attempt;
     if (!gone.ok) {
-      if (evidence) clearResidualEvidence(c, e.path);
+      if (attempt) clearResidualEvidence(c, e.path, attempt);
+      if (!fs11.existsSync(e.path)) {
+        removal.notes.push("already gone: another run removed it");
+        continue;
+      }
       const without = gone.stopped && gone.removed.length ? ` (${gone.removed.length} link${gone.removed.length === 1 ? " is" : "s are"} already removed: ${gone.removed.slice(0, 5).join(", ")})` : "";
       removal.notes.push(gone.stopped ? `kept: ${gone.stopped}${without}` : `kept: could not remove every link without following it (${gone.problems.join("; ")})`);
       continue;
@@ -29770,6 +29940,12 @@ function cleanup(args = {}, opts = {}) {
         evidence = void 0;
         noRecovery = error62.message;
       }
+    }
+    const late = ignoredFiles(repo, e.path, [], LONG_NAMES, c.env).reason;
+    if (late) {
+      if (attempt) clearResidualEvidence(c, e.path, attempt);
+      removal.notes.push(`kept: ${late}${gone.removed.length ? ` (its links are already removed: ${gone.removed.slice(0, 5).join(", ")})` : ""}`);
+      continue;
     }
     if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
     const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], c.env);
@@ -29783,7 +29959,7 @@ function cleanup(args = {}, opts = {}) {
         noRecovery = error62.message;
       }
     }
-    if (evidence && !deregistered && fs11.existsSync(path11.join(e.path, ".git"))) clearResidualEvidence(c, e.path);
+    if (evidence && !deregistered && fs11.existsSync(path11.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
     const failed = rm.code === 0 ? "" : `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}. `;
     if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
     else if (failed) removal.notes.push(`${failed}The worktree is kept.`);
@@ -29791,7 +29967,8 @@ function cleanup(args = {}, opts = {}) {
       continue;
     }
     removal.removed = true;
-    if (e.branch) {
+    if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
+    else if (e.branch) {
       const del = git(repo.base, ["branch", "-d", e.branch], c.env);
       removal.notes.push(del.code === 0 ? `deleted local branch ${e.branch} (head ${e.head?.slice(0, 12)})` : `kept local branch ${e.branch} (git branch -d refused)`);
     }
