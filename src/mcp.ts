@@ -46,7 +46,7 @@ function rowOf(r: WtRow) {
   };
 }
 
-/** What makes a worktree need someone: the dashboard's Today reasons plus the worktree's own loose ends. */
+/** What makes a worktree need someone: the reasons in the dashboard's brief plus the worktree's own loose ends. */
 export function reasonsOf(r: WtRow): string[] {
   const out = needsOf(r).map((a) => a.title.slice(a.title.indexOf(": ") + 2));
   if (r.dirty) out.push(`uncommitted ${r.dirty}`);
@@ -138,6 +138,7 @@ function wtCleanup(home: string, a: Args) {
     min_age_days: r.minAgeDays,
     removable: r.removable.map((x) => ({ path: x.entry.path, branch: x.entry.branch, reason: x.ledger.reason, undo: x.ledger.undo, removed: x.removed, notes: x.notes })),
     kept: r.attention.map((x) => ({ path: x.entry.path, branch: x.entry.branch, reasons: x.reasons })),
+    ...(r.skipped.length ? { skipped: r.skipped } : {}),
     ...(r.dryRun ? { confirm_token: token } : {}),
     ...(r.dryRun && r.removable.length ? { next: "Show this to the user. Call again with confirm: true and this confirm_token only after they agree." } : {}),
   };

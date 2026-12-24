@@ -9,22 +9,24 @@ import { writeFileAtomic } from "./core.ts";
 import { stateDirOf } from "./core.ts";
 import { activeHold } from "./core.ts";
 import { listPresence } from "./core.ts";
-import { findLinks, holdsRepos, removeLinks } from "./links.ts";
+import { findLinks, holdsRepos, isLinkedFolder, removeLinks } from "./links.ts";
 import { redactLocal } from "./core.ts";
 import { parseGhAccounts } from "./core.ts";
 import { readMachineRegistry } from "./core.ts";
-import { gh, ghDisabled, ghTokenFor, git, gitOut, runShell, tail } from "./exec.ts";
+import { gh, ghDisabled, ghTokenFor, git, gitOut, gitStatus, runShell, tail } from "./exec.ts";
 import { maskText, safeRemote } from "./mask.ts";
 import { findRepo, loadProfiles, normPath, ownerRepo, ProfileError, samePath, type Profiles, type RepoProfile } from "./profiles.ts";
 import { projectScope, scopeProfiles } from "./scope.ts";
-import { appendLedger, appendRecord, callerSession, loadRecords, notMadeHere, readRecords, type LedgerLine, type WorktreeRecord } from "./records.ts";
+import { pathState } from "./fsstate.ts";
+import { appendLedger, appendRecord, callerSession, CANT_TELL, loadRecords, notMadeHere, readRecords, writeMarker, type LedgerLine, type WorktreeRecord } from "./records.ts";
 import { askDecision, listDecisions } from "./core.ts";
 import { findProject, loadTaskSettings, openTaskStore } from "./core.ts";
 import { reviewMarkdown, reviewTier, type ReviewTierResult, type Tier } from "./review.ts";
 import { freshEvidence, verify as verifyLevel, type VerifyMode } from "./verify.ts";
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { notePresence } from "./presence.ts";
-import { clearResidualEvidence, leftoverNote, prepareResidual, recordRemovalOutcome, recoverResidual, type RecoveryResult } from "./residual.ts";
+import { anotherRun, clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
+import { ignoredFiles, unsavedReason } from "./unsaved.ts";
 
 export class WtError extends Error {
   constructor(message: string) {
@@ -79,7 +81,7 @@ export function context(opts: WtOptions): Ctx {
  * Git for Windows stops at 260 characters unless this is set: `status` then leaves out untracked files
  * with a longer path, and `worktree remove` stops halfway, after it took the worktree off its list.
  */
-const LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
+export const LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 const TASK_RE = /^T-\d{4,}$/;
@@ -270,6 +272,20 @@ export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
   const add = git(repo.base, ["worktree", "add", "--no-track", "-b", branch, wtPath, from], c.env);
   if (add.code !== 0) throw new WtError(`git worktree add failed:\n${tail(add.stderr || add.stdout, 10)}`);
 
+  // What proves later that this worktree is the recorded one, and not one made by hand at the same path.
+  let marker: string | undefined;
+  try {
+    marker = writeMarker(wtPath);
+  } catch (error) {
+    warnings.push(`could not mark the worktree as made by dodd wt (${(error as Error).message}); cleanup may keep it`);
+  }
+  // A file list that a cut-off cleanup saved for an earlier worktree here says nothing about this one.
+  try {
+    clearResidualEvidence(c, wtPath);
+  } catch (error) {
+    warnings.push(`could not delete what an earlier cleanup saved for this path: ${(error as Error).message}`);
+  }
+
   // Recorded before the copies and the setup command: cleanup removes only recorded worktrees, so one
   // whose setup is interrupted must not end up without a record.
   const who = callerSession(c.env);
@@ -284,6 +300,7 @@ export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
     session: who.session,
     harness: who.harness,
     created: at,
+    ...(marker ? { marker } : {}),
   };
   appendRecord(c.home, record);
 
@@ -369,6 +386,10 @@ export interface PrInfo {
   state: string;
   url: string;
   isDraft?: boolean;
+  /** The last commit of the PR's branch, as GitHub has it. */
+  headRefOid?: string;
+  /** The branch it goes into, or was merged into. */
+  baseRefName?: string;
   /** gh's updatedAt: the PR's last activity (commit, comment, review, edit). Missing in scans made before this field. */
   updatedAt?: string;
 }
@@ -400,12 +421,20 @@ export interface WtEntry {
   branch: string | null;
   head: string | null;
   dirty: number | null;
+  /** What `git status` said it may not read; then `dirty` is null. */
+  unreadable?: string;
   unpushed: number | null;
   upstream: string | null;
   upstreamGone: boolean;
   mergedIntoBase: boolean | null;
   /** null: no PR; undefined: unknown (gh unavailable or no branch). */
   pr: PrInfo | null | undefined;
+  /** Only for a merged or closed PR: whether it holds HEAD (true), HEAD has work it does not (false),
+   *  or that can't be told (null). Missing in scans made before this field. */
+  prHasHead?: boolean | null;
+  /** Only for a merged PR: whether it was merged into the profile's base branch, or null when gh does not say. A PR of a
+   *  stack goes into another branch first. Missing in scans made before this field. */
+  prIntoBase?: boolean | null;
   task: string | null;
   session: string | null;
   harness: string | null;
@@ -435,9 +464,10 @@ function lockReason(raw: string): string {
   return maskText(text).replace(/[\s\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200);
 }
 
-function worktreeList(base: string, env: NodeJS.ProcessEnv): PorcelainEntry[] {
+/** The clone's worktrees, or null when git cannot list them. */
+function worktreeList(base: string, env: NodeJS.ProcessEnv): PorcelainEntry[] | null {
   const out = gitOut(base, ["worktree", "list", "--porcelain"], env);
-  if (out === null) return [];
+  if (out === null) return null;
   const entries: PorcelainEntry[] = [];
   let cur: PorcelainEntry | null = null;
   for (const line of out.split(/\r?\n/)) {
@@ -457,7 +487,7 @@ function worktreeList(base: string, env: NodeJS.ProcessEnv): PorcelainEntry[] {
 /** What Git says about one worktree now: null when it does not list it, undefined when it cannot say. */
 function askGit(base: string, dir: string, env: NodeJS.ProcessEnv): PorcelainEntry | null | undefined {
   const all = worktreeList(base, env);
-  return all.length ? all.find((p) => samePath(p.path, dir)) ?? null : undefined;
+  return all?.length ? all.find((p) => samePath(p.path, dir)) ?? null : undefined;
 }
 
 export function isUnder(child: string, parent: string): boolean {
@@ -488,6 +518,7 @@ export function prAssigneeFor(c: Ctx, repo: RepoProfile): string {
 class PrLookup {
   private available: boolean | null = null;
   private cache = new Map<string, PrInfo | null | undefined>();
+  private commits = new Map<string, string[] | null>();
   constructor(private env: NodeJS.ProcessEnv) {}
   get(repo: RepoProfile, branch: string | null): PrInfo | null | undefined {
     if (!branch) return undefined;
@@ -497,7 +528,7 @@ class PrLookup {
     if (this.cache.has(key)) return this.cache.get(key);
     let result: PrInfo | null | undefined = undefined;
     if (this.available !== false) {
-      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt", "--limit", "5"], repoGhEnv(repo, this.env));
+      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt,headRefOid,baseRefName", "--limit", "5"], repoGhEnv(repo, this.env));
       if (r === null) this.available = false;
       else if (r.code === 0) {
         this.available = true;
@@ -513,10 +544,54 @@ class PrLookup {
     this.cache.set(key, result);
     return result;
   }
+
+  /** Whether a merged or closed PR holds `head`: it is the PR's last commit or came before it; null when that can't be told. */
+  holds(repo: RepoProfile, pr: PrInfo, head: string | null): boolean | null {
+    const last = pr.headRefOid;
+    if (!head || !last || !/^[0-9a-f]{40,64}$/i.test(last)) return null;
+    if (last === head) return true;
+    if (gitOut(repo.base, ["cat-file", "-e", `${last}^{commit}`], this.env) !== null) {
+      const code = git(repo.base, ["merge-base", "--is-ancestor", head, last], this.env).code;
+      return code === 0 ? true : code === 1 ? false : null;
+    }
+    // Somebody moved the branch on GitHub, and that commit is not here: ask for the PR's commits.
+    const commits = this.commitsOf(repo, pr.number);
+    if (!commits) return null;
+    if (commits.includes(head)) return true;
+    // A full page may not be all of them.
+    return commits.length < 100 ? false : null;
+  }
+
+  private commitsOf(repo: RepoProfile, number: number): string[] | null {
+    const slug = ownerRepo(repo.remote);
+    if (!slug) return null;
+    const key = `${slug}#${number}`;
+    const cached = this.commits.get(key);
+    if (cached !== undefined) return cached;
+    let result: string[] | null = null;
+    try {
+      const r = gh(["pr", "view", String(number), "--repo", slug, "--json", "commits"], repoGhEnv(repo, this.env));
+      const rows = r && r.code === 0 ? (JSON.parse(r.stdout) as { commits?: { oid?: unknown }[] }).commits : undefined;
+      if (Array.isArray(rows)) result = rows.map((c) => String(c?.oid));
+    } catch {
+      result = null;
+    }
+    this.commits.set(key, result);
+    return result;
+  }
 }
 
 function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: string, kind: WtEntry["kind"], records: Map<string, WorktreeRecord> | null, prs: PrLookup): WtEntry {
-  const exists = fs.existsSync(wtPath);
+  // Only "not there" is missing. A folder that may not be read throws here, as any other read error does: the
+  // caller leaves the row out and names it, or stops the listing. A file in its place, or above it, is there.
+  let stat: fs.Stats | null = null;
+  try {
+    stat = fs.statSync(wtPath);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
+  }
+  const exists = stat !== null || pathState(wtPath) !== "missing";
   const last = records?.get(normPath(wtPath));
   const rec = last?.event === "remove" ? undefined : last;
   const entry: WtEntry = {
@@ -525,7 +600,8 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     path: wtPath,
     kind,
     exists,
-    prunable: p?.prunable ?? false,
+    // git calls a file in the folder's place prunable too.
+    prunable: (p?.prunable ?? false) && (stat ? stat.isDirectory() : !exists),
     branch: p?.branch ?? null,
     head: p?.head ?? null,
     dirty: null,
@@ -543,15 +619,16 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     locked: p?.locked ?? null,
     notMadeHere: notMadeHere(records, repo.name, wtPath),
   };
-  const createdMs = rec?.created ? Date.parse(rec.created) : exists ? fs.statSync(wtPath).birthtimeMs || fs.statSync(wtPath).mtimeMs : NaN;
+  const createdMs = rec?.created ? Date.parse(rec.created) : stat ? stat.birthtimeMs || stat.mtimeMs : NaN;
   if (!Number.isNaN(createdMs)) {
     entry.ageDays = Math.max(0, (c.now().getTime() - createdMs) / 86_400_000);
     if (!entry.created) entry.created = new Date(createdMs).toISOString();
   }
   if (!exists || kind === "unknown" || entry.prunable) return entry;
   // Asked for by name: with status.showUntrackedFiles=no in the user's settings, new files would not count.
-  const status = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
-  entry.dirty = status === null ? null : status.split(/\r?\n/).filter(Boolean).length;
+  const status = gitStatus(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
+  if (status.denied) entry.unreadable = status.denied;
+  entry.dirty = status.out === null ? null : status.out.split(/\r?\n/).filter(Boolean).length;
   const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
   entry.unpushed = unpushed === null ? null : Number(unpushed);
   if (entry.branch) {
@@ -561,7 +638,11 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
   }
   if (gitOut(wtPath, ["rev-parse", "--verify", "--quiet", `${repo.baseRef}^{commit}`], c.env) !== null)
     entry.mergedIntoBase = git(wtPath, ["merge-base", "--is-ancestor", "HEAD", repo.baseRef], c.env).code === 0;
-  if (kind !== "base") entry.pr = prs.get(repo, entry.branch);
+  if (kind !== "base") {
+    entry.pr = prs.get(repo, entry.branch);
+    if (entry.pr && (entry.pr.state === "MERGED" || entry.pr.state === "CLOSED")) entry.prHasHead = prs.holds(repo, entry.pr, entry.head);
+    if (entry.pr?.state === "MERGED") entry.prIntoBase = entry.pr.baseRefName ? entry.pr.baseRefName === repo.baseBranch : null;
+  }
   return entry;
 }
 
@@ -581,7 +662,6 @@ export function list(args: ListArgs = {}, opts: WtOptions = {}): WtEntry[] {
 const volumeFolders = new Set(["system volume information", "$recycle.bin", "_devdrive-check"]);
 
 function listWith(c: Ctx, args: ListArgs): WtEntry[] {
-  const records = loadRecords(c.home);
   const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
   const wtRoot = c.profiles.defaults.wtRoot;
   const out: WtEntry[] = [];
@@ -595,16 +675,26 @@ function listWith(c: Ctx, args: ListArgs): WtEntry[] {
     if (code !== "EPERM" && code !== "EACCES") throw error;
     skip(name, code);
   };
+  const records = loadRecords(c.home, (gap) => skip("worktree records", `records ${gap}`));
   const add = (repo: RepoProfile, p: PorcelainEntry | null, dir: string, kind: WtEntry["kind"]) => {
     try {
-      out.push(describe(c, repo, p, dir, kind, records, prs));
+      const entry = describe(c, repo, p, dir, kind, records, prs);
+      out.push(entry);
+      // A worktree that is there but git can't read: the row stays, and the folder is named.
+      if (kind !== "unknown" && entry.exists && entry.dirty === null) skip(path.basename(dir), "worktree folder unreadable");
     } catch (error) {
       denied(path.basename(dir), error);
     }
   };
   for (const repo of c.profiles.repos) {
-    if (!isGitRepo(repo.base, c.env)) continue;
-    for (const p of worktreeList(repo.base, c.env)) {
+    // A clone that isn't listed is said: its worktrees would vanish without a word.
+    const clone = pathState(repo.base);
+    const listed = clone === "dir" && isGitRepo(repo.base, c.env) ? worktreeList(repo.base, c.env) : null;
+    if (!listed) {
+      skip(repo.name, `base clone ${clone === "missing" ? "not found" : clone === "denied" ? "not allowed" : "unreadable"}`);
+      continue;
+    }
+    for (const p of listed) {
       if (p.bare) continue;
       known.add(normPath(p.path));
       const kind: WtEntry["kind"] = samePath(p.path, repo.base) ? "base" : isUnder(p.path, wtRoot) ? "wt" : "other";
@@ -613,7 +703,7 @@ function listWith(c: Ctx, args: ListArgs): WtEntry[] {
     }
   }
   // Folders under <wtRoot>/<repo>/ that no profiled repo lists as a worktree.
-  if (fs.existsSync(wtRoot)) {
+  if (pathState(wtRoot) !== "missing") {
     for (const repoDir of fs.readdirSync(wtRoot, { withFileTypes: true })) {
       if (!repoDir.isDirectory()) continue;
       const repo = c.profiles.repos.find((r) => r.name.toLowerCase() === repoDir.name.toLowerCase());
@@ -664,7 +754,7 @@ export function status(wtPath: string, opts: WtOptions = {}): StatusResult {
   const c = context(opts);
   const abs = path.resolve(wtPath);
   const repo = repoForPath(c, abs);
-  const p = worktreeList(repo.base, c.env).find((x) => samePath(x.path, abs)) ?? null;
+  const p = (worktreeList(repo.base, c.env) ?? []).find((x) => samePath(x.path, abs)) ?? null;
   if (!p) throw new WtError(`${abs} is not registered as a worktree of ${repo.base}`);
   const kind: WtEntry["kind"] = samePath(abs, repo.base) ? "base" : isUnder(abs, c.profiles.defaults.wtRoot) ? "wt" : "other";
   const e = describe(c, repo, p, abs, kind, loadRecords(c.home), new PrLookup(c.env));
@@ -996,6 +1086,8 @@ export interface CleanupResult {
   minAgeDays: number;
   removable: Removal[];
   attention: Attention[];
+  /** What could not be looked at: a clone, a folder, or lines of the creation records. */
+  skipped: { name: string; reason: string }[];
 }
 
 /** Why a worktree may not be removed; empty means it is removable. */
@@ -1005,14 +1097,24 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   if (e.isProtected) return ["protected checkout"];
   if (e.kind === "unknown") return ["not a registered worktree of any profiled repo"];
   if (e.locked !== null) r.push(e.locked ? `locked in Git: ${e.locked}` : "locked in Git, no reason given");
-  if (!e.exists || e.prunable) return [...r, `registered but its folder is missing (git worktree prune)`];
-  if (e.notMadeHere !== null) r.push(`not made by dodd wt: ${e.notMadeHere}`);
-  if (e.dirty === null || e.unpushed === null) r.push("git state unreadable");
+  if (!e.exists) return [...r, `registered but its folder is missing (git worktree prune)`];
+  if (e.prunable) return [...r, "registered but its .git file is missing: a damaged folder, or a removal that was cut off"];
+  if (e.notMadeHere !== null) r.push(e.notMadeHere.startsWith(CANT_TELL) ? e.notMadeHere : `not made by dodd wt: ${e.notMadeHere}`);
+  if (e.dirty === null || e.unpushed === null) r.push(e.unreadable ? `can't be read: ${e.unreadable}` : "git state unreadable");
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
   const prDone = e.pr && (e.pr.state === "MERGED" || e.pr.state === "CLOSED");
-  if (!e.mergedIntoBase && !prDone) {
-    if (e.pr && e.pr.state === "OPEN") {
+  // A finished PR vouches only for the commits it holds: work committed after it has not landed. And a merged one only
+  // when the base branch got it: a PR of a stack is merged into the branch below it first.
+  const elsewhere = e.pr?.state === "MERGED" && e.prIntoBase !== true;
+  if (!e.mergedIntoBase && !(prDone && e.prHasHead === true && !elsewhere)) {
+    if (e.pr && prDone && e.prHasHead === true) {
+      r.push(e.prIntoBase === false ? `PR #${e.pr.number} was merged into ${e.pr.baseRefName}, not into the base branch` : `can't tell which branch PR #${e.pr.number} was merged into`);
+    }
+    else if (e.pr && prDone) {
+      r.push(e.prHasHead === false ? `new commits after PR #${e.pr.number} was ${e.pr.state.toLowerCase()}` : `can't tell whether PR #${e.pr.number} holds the last commit`);
+    }
+    else if (e.pr && e.pr.state === "OPEN") {
       // Open blocks removal either way; the suffix marks one with no activity for STALE_PR_DAYS.
       const stale = prStaleDays(e.pr, now);
       r.push(`pushed, PR open (#${e.pr.number})${stale === null ? "" : `, stale ${stale}d`}`);
@@ -1035,6 +1137,42 @@ function indexReason(dir: string, env: NodeJS.ProcessEnv): string | null {
   return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
 
+/**
+ * Why to keep a worktree that `cleanupReasons` lets go, from a look into its folder, and the links in it. Git asks
+ * nothing about an ignored folder, and deletes a locked or unsaved worktree in it with the rest. Reads only.
+ */
+export function insideReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv, others: string[] = []): { reason: string | null; links: string[]; rebuilt: string[] } {
+  const outside = placeReason(e, repo, env, others) ?? indexReason(e.path, env);
+  if (outside) return { reason: outside, links: [], rebuilt: [] };
+  const found = findLinks(e.path, { env });
+  if (found.error) return { reason: found.error.startsWith("can't be read") ? found.error : `could not scan for links: ${found.error}`, links: [], rebuilt: [] };
+  const twins = found.twins.length ? `names that differ only in upper and lower case, so Git sees one of them only: ${found.twins.slice(0, 3).join(", ")}` : null;
+  const held = holdsRepos(found.repos) ?? twins;
+  return { ...(held ? { reason: held, rebuilt: [] } : unsavedReason(repo, e, found.links, LONG_NAMES, env)), links: found.links };
+}
+
+/**
+ * Whether Git's answers are about this folder and it is this repository's own: else what Git calls clean is another
+ * folder. And whether Git lists a worktree inside it, also one whose `.git` file is gone (`others`: from other clones).
+ */
+function placeReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv, others: string[]): string | null {
+  const real = (dir: string) => fs.realpathSync.native(dir);
+  try {
+    if (isLinkedFolder(e.path)) return "the worktree's folder is itself a link";
+    const [top, common] = (gitOut(e.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], env) ?? "").split(/\r?\n/);
+    const own = gitOut(repo.base, ["rev-parse", "--path-format=absolute", "--git-common-dir"], env);
+    if (!top || !common || !own) return "git state unreadable";
+    if (!samePath(real(top), real(e.path))) return `Git's answers are about another folder: ${top}`;
+    if (!samePath(real(common), real(own))) return `its .git file belongs to another repository: ${common}`;
+  } catch (error) {
+    return `can't be read: the worktree's folder (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`;
+  }
+  const listed = worktreeList(repo.base, env);
+  if (!listed?.length) return "Git could not list its worktrees";
+  const inner = [...listed.map((p) => p.path), ...others].filter((p) => isUnder(p, e.path)).map((p) => path.relative(e.path, p).split(path.sep).join("/"));
+  return holdsRepos([...new Set(inner)].sort());
+}
+
 /** The last question to Git before cleanup touches a folder: why to keep it after all, or null. */
 function changedSince(e: WtEntry, base: string, env: NodeJS.ProcessEnv): string | null {
   const now = askGit(base, e.path, env);
@@ -1043,10 +1181,39 @@ function changedSince(e: WtEntry, base: string, env: NodeJS.ProcessEnv): string 
   return now.head === e.head && now.branch === e.branch ? null : "its branch or commit changed since the check";
 }
 
-function remoteBranchExists(base: string, remote: string, branch: string | null, env: NodeJS.ProcessEnv): boolean | null {
+/** The branch's commit on the remote now: "" when the remote has no such branch, null when it cannot say. */
+function remoteHead(base: string, remote: string, branch: string | null, env: NodeJS.ProcessEnv): string | null {
   if (!branch) return null;
-  const r = git(base, ["ls-remote", "--heads", remote, branch], env);
-  if (r.code === 0) return r.stdout.trim().length > 0;
+  const ref = `refs/heads/${branch}`;
+  const r = git(base, ["ls-remote", remote, ref], env);
+  if (r.code !== 0) return null;
+  // The pattern also matches the end of longer names.
+  return r.stdout.split(/\r?\n/).map((line) => line.split("\t")).find(([, name]) => name === ref)?.[0] ?? "";
+}
+
+/**
+ * Whether GitHub says that the branch's pull request was merged into the base with exactly this commit as its last one. After a squash
+ * merge that is the only proof: the base branch has the work, but not the commits.
+ */
+const mergedAsIs = (e: WtEntry): boolean => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.prIntoBase === true && e.pr.headRefOid === e.head;
+
+/**
+ * Why the local branch outlives its worktree, or null when it may go too: its commits are in the base branch, or its
+ * pull request was merged as it is. What `git branch -d` goes by is no proof: the last fetched state of the remote
+ * branch, which can be long gone.
+ */
+function branchStays(e: WtEntry, repo: RepoProfile): string | null {
+  if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
+  const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
+  return `${pr}the branch's own commits are not in ${repo.baseRef}`;
+}
+
+/** Deletes a branch whose pull request was merged as it is, only while it still points to that commit. Null when done, else why not. */
+function deleteMerged(base: string, branch: string, head: string, env: NodeJS.ProcessEnv): string | null {
+  const listed = worktreeList(base, env);
+  if (!listed || listed.some((p) => p.branch === branch)) return listed ? "another worktree uses it" : "Git could not list its worktrees";
+  if (git(base, ["update-ref", "-d", `refs/heads/${branch}`, head], env).code !== 0) return "it no longer points to that commit";
+  git(base, ["config", "--local", "--remove-section", `branch.${branch}`], env); // its upstream setting; often there is none
   return null;
 }
 
@@ -1058,37 +1225,37 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
   const c = context(opts);
   const minAgeDays = args.minAgeDays ?? c.profiles.defaults.cleanupMinAgeDays;
   const dryRun = !args.yes;
-  const entries = listWith(c, { all: args.all }).filter((e) => e.kind !== "base");
-  const result: CleanupResult = { dryRun, minAgeDays, removable: [], attention: [] };
+  const skipped: CleanupResult["skipped"] = [];
+  const onSkip = (name: string, reason: string) => {
+    skipped.push({ name, reason });
+    c.log(`skipped ${name} (${reason})`);
+  };
+  const entries = listWith(c, { all: args.all, onSkip }).filter((e) => e.kind !== "base");
+  const others = entries.filter((e) => e.kind !== "unknown").map((e) => e.path);
+  const result: CleanupResult = { dryRun, minAgeDays, removable: [], attention: [], skipped };
   for (const e of entries) {
     const reasons = cleanupReasons(e, minAgeDays, c.now());
-    // Asked in the dry run too, so that it never lists a worktree Git will refuse to remove.
-    const indexed = reasons.length ? null : indexReason(e.path, c.env);
-    if (indexed) reasons.push(indexed);
     if (reasons.length) {
-      result.attention.push({ entry: e, reasons });
+      const cutOff = cutOffReason(c, e.path);
+      result.attention.push({ entry: e, reasons: cutOff ? [...reasons, cutOff] : reasons });
       continue;
     }
     const repo = findRepo(c.profiles, e.repo);
-    // Links (ignored and untracked included) are removed as links before Git removes the worktree: Git for Windows follows them.
-    const found = findLinks(e.path, { env: c.env });
-    if (found.error) {
-      result.attention.push({ entry: e, reasons: [`could not scan for links: ${found.error}`] });
+    // Asked in the dry run too, so that both list the same. Links (ignored and untracked included) are removed as links
+    // before Git removes the worktree: Git for Windows follows them.
+    const found = insideReason(e, repo, c.env, others);
+    if (found.reason) {
+      result.attention.push({ entry: e, reasons: [found.reason] });
       continue;
     }
-    // Git asks nothing about an ignored folder, and deletes a locked or unsaved worktree in it with the rest.
-    const holds = holdsRepos(found.repos);
-    if (holds) {
-      result.attention.push({ entry: e, reasons: [holds] });
-      continue;
-    }
+    const onRemote = remoteHead(repo.base, repo.remoteName, e.branch, c.env);
     const ledger: LedgerLine = {
       time: c.now().toISOString(),
       repo: e.repo,
       path: e.path,
       branch: e.branch,
       head: e.head,
-      remoteBranchExists: remoteBranchExists(repo.base, repo.remoteName, e.branch, c.env),
+      remoteBranchExists: onRemote === null ? null : onRemote !== "",
       pr: e.pr ? e.pr.url : null,
       reason: e.mergedIntoBase ? `merged into ${repo.baseRef}` : `PR ${e.pr?.state.toLowerCase()}`,
       undo: e.head ? `git -C ${repo.base} worktree add ${e.path} ${e.head}` : "(no head recorded)",
@@ -1096,6 +1263,11 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     const removal: Removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
+    const stays = branchStays(e, repo);
+    const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr!.number} was merged with exactly this commit. To bring it back: git -C ${repo.base} branch ${e.branch} ${e.head}` : null;
+    if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
+    if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;
 
     // Ledger line first (rule L1), then the removal.
@@ -1104,30 +1276,51 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     let evidence: ReturnType<typeof prepareResidual> | undefined;
     let noRecovery = "it is outside the worktree root";
     if (process.platform === "win32") {
-      try {
-        clearResidualEvidence(c, e.path);
-      } catch (error) {
-        removal.notes.push(`cannot clear earlier residual evidence: ${(error as Error).message}`);
+      if (anotherRun(c, e.path)) {
+        removal.notes.push("kept: another cleanup is working on it right now");
         continue;
       }
     }
     if (process.platform === "win32" && e.kind === "wt") {
       try {
-        evidence = prepareResidual(c, repo, e);
+        evidence = prepareResidual(c, repo, e, found.links);
       } catch (error) {
         noRecovery = (error as Error).message;
       }
     }
     // Last step before Git removes the worktree: scan again, ask Git again, then remove every link as a link (also when
-    // the first scan found none). Nothing in the folder is touched before Git's answer.
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) });
+    // the first scan found none). Nothing in the folder is touched before Git's answer, and it is asked again after the last link.
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
+    const attempt = evidence?.attempt;
     if (!gone.ok) {
-      removal.notes.push(gone.stopped ? `kept: ${gone.stopped}` : `kept: could not remove every link without following it (${gone.problems.join("; ")})`);
+      if (attempt) clearResidualEvidence(c, e.path, attempt);
+      if (!fs.existsSync(e.path)) {
+        removal.notes.push("already gone: another run removed it");
+        continue;
+      }
+      const without = gone.stopped && gone.removed.length ? ` (${gone.removed.length} link${gone.removed.length === 1 ? " is" : "s are"} already removed: ${gone.removed.slice(0, 5).join(", ")})` : "";
+      removal.notes.push(gone.stopped ? `kept: ${gone.stopped}${without}` : `kept: could not remove every link without following it (${gone.problems.join("; ")})`);
+      continue;
+    }
+    // From here a run that is cut off can leave half a folder that Git still lists: the evidence says so.
+    if (evidence) {
+      try {
+        markRemoving(c, evidence);
+      } catch (error) {
+        evidence = undefined;
+        noRecovery = (error as Error).message;
+      }
+    }
+    // An ignored file is the one thing Git deletes without a word, so it is looked for once more right before Git starts.
+    const late = ignoredFiles(repo, e.path, [], LONG_NAMES, c.env).reason;
+    if (late) {
+      if (attempt) clearResidualEvidence(c, e.path, attempt);
+      removal.notes.push(`kept: ${late}${gone.removed.length ? ` (its links are already removed: ${gone.removed.slice(0, 5).join(", ")})` : ""}`);
       continue;
     }
     if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
     // Git looks for new files itself, also where the user's settings hide them.
-    const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], c.env);
+    const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], { ...c.env, LC_ALL: "C" });
     // Git takes the worktree off its list even when it could not delete every file.
     let deregistered = askGit(repo.base, e.path, c.env) === null;
     const residual = fs.existsSync(e.path);
@@ -1139,15 +1332,25 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
         noRecovery = (error as Error).message;
       }
     }
-    const failed = rm.code === 0 ? "" : `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}. `;
+    // Git was stopped while it deleted files, and still lists the worktree: the saved list can finish that. A refusal
+    // ("use --force") comes before the first file: what was saved must not outlive it.
+    const halfway = evidence && !deregistered && residual && !/--force|remove -f/.test(rm.stderr) && someGone(evidence);
+    if (evidence && !halfway && !deregistered && fs.existsSync(path.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
+    const said = tail(rm.stderr, 3).replace(/\s+/g, " ").trim();
+    const failed = rm.code === 0 ? "" : said ? `git worktree remove failed: ${said}. ` : "git worktree remove failed and gave no reason. ";
     if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
+    else if (halfway) removal.notes.push(`${failed}Git was stopped halfway, so files are missing from the worktree: ${cutOffReason(c, e.path) ?? "look at it before you delete it"}`);
     else if (failed) removal.notes.push(`${failed}The worktree is kept.`);
     // Keep the branch and normal remove record on failed or partial removal.
     if (!deregistered || residual) {
       continue;
     }
     removal.removed = true;
-    if (e.branch) {
+    if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
+    else if (proven) {
+      const why = deleteMerged(repo.base, e.branch!, e.head!, c.env);
+      removal.notes.push(why ? `kept the local branch ${e.branch}: ${why}` : `deleted local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
+    } else if (e.branch) {
       const del = git(repo.base, ["branch", "-d", e.branch], c.env);
       removal.notes.push(del.code === 0 ? `deleted local branch ${e.branch} (head ${e.head?.slice(0, 12)})` : `kept local branch ${e.branch} (git branch -d refused)`);
     }

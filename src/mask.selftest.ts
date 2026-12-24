@@ -2,7 +2,8 @@
 // remote, and the quoted add-folder commands. The last part runs the commands on a throwaway
 // workspace with local bare remotes and a fake gh. Every token here is made up and joined from parts.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -368,21 +369,21 @@ else if (a[0] === "pr" && a[1] === "create" && val("--title") !== "refuse") {
     const request = JSON.stringify({ protocol: "dodd.tool-call/1", tool: "wt_cleanup", arguments: {}, grant: { projects: ["AA"] } });
     const mcp = spawnSync(process.execPath, [fileURLToPath(new URL("../dist/mcp.mjs", import.meta.url))], { input: request, encoding: "utf8", windowsHide: true });
     for (const shown of [(await cli("cleanup")).text, (await cli("cleanup", "--json")).out, mcp.stdout]) assert(clean(shown).includes(reason), shown);
-    // Git refuses a removal that cleanup started: it is locked after the last check, when its first link goes.
+    // Git refuses a removal that cleanup started: it is locked after the last check, right before Git's own command.
     assert.equal((await cli("create", "app", "late")).code, 0);
-    put(path.join(base("app"), ".git", "info", "exclude"), "cache\n");
-    fs.symlinkSync(base("plain"), path.join(folder("app", "late"), "cache"), "junction");
-    const unlink = fs.unlinkSync;
-    fs.unlinkSync = (file) => {
-      if (String(file).endsWith("cache")) sh(base("app"), "worktree", "lock", "--reason", `taken by https://fixture:${PASS}@example.com/late`, folder("app", "late"));
-      unlink(file);
-    };
+    const real = childProcess.spawnSync;
+    childProcess.spawnSync = ((cmd: string, args: string[], options: object) => {
+      if (args?.includes("remove") && args.includes("worktree")) real("git", ["-C", base("app"), "worktree", "lock", "--reason", `taken by https://fixture:${PASS}@example.com/late`, folder("app", "late")], options);
+      return real(cmd, args, options);
+    }) as typeof real;
+    syncBuiltinESMExports();
     try {
       const { removable } = cleanup({ yes: true, minAgeDays: 0 });
       const notes = clean(removable.find((r) => r.entry.branch === "feat/late")!.notes.join("\n"));
       assert(notes.includes("git worktree remove failed: ") && notes.includes(`taken by https://${MASK}@example.com/late`), notes);
     } finally {
-      fs.unlinkSync = unlink;
+      childProcess.spawnSync = real;
+      syncBuiltinESMExports();
     }
   });
 

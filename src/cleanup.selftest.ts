@@ -60,7 +60,7 @@ try {
   spawnSync("git", ["init", "--bare", "-b", "main", remote], { env, windowsHide: true });
   sh(tmp, "clone", remote, base);
   sh(base, "checkout", "-b", "main");
-  put(path.join(base, ".gitignore"), "cache\n");
+  put(path.join(base, ".gitignore"), ".cache\nprivate\n*.local\n");
   put(path.join(base, "README.md"), "one\n");
   sh(base, "add", "-A");
   sh(base, "commit", "-m", "init");
@@ -85,7 +85,7 @@ try {
     const [locked, moved] = ["late-lock", "late-commit"].map(make);
     const target = path.join(tmp, "target");
     put(path.join(target, "keep.txt"), "keep\n");
-    for (const dir of [locked, moved]) fs.symlinkSync(target, path.join(dir, "cache"), "junction");
+    for (const dir of [locked, moved]) fs.symlinkSync(target, path.join(dir, ".cache"), "junction");
     const r = run({ yes: true }, (line) => {
       if (!line.startsWith("ledger:")) return;
       if (line.includes("late-lock")) sh(base, "worktree", "lock", "--reason", "just now", locked);
@@ -95,7 +95,7 @@ try {
     assert(removal(r, moved)!.notes.includes("kept: its branch or commit changed since the check"), removal(r, moved)!.notes.join("; "));
     for (const dir of [locked, moved]) {
       assert.equal(removal(r, dir)!.removed, false);
-      assert(fs.existsSync(path.join(dir, "cache", "keep.txt")), "its links are still there");
+      assert(fs.existsSync(path.join(dir, ".cache", "keep.txt")), "its links are still there");
     }
     drop(locked, moved);
   });
@@ -183,7 +183,7 @@ try {
 
   await test("a worktree with names far over 260 characters is removed completely; an unsaved file there keeps it", () => {
     const [deep, unsaved] = ["long-names", "long-unsaved"].map(make);
-    put(longFile(path.join(deep, "cache")), "ignored\n");
+    put(longFile(path.join(deep, ".cache")), "ignored\n");
     put(longFile(path.join(unsaved, "work")), "not committed\n");
     const r = run({ yes: true });
     assert.equal(removal(r, deep)?.removed, true, removal(r, deep)?.notes.join("; "));
@@ -207,17 +207,124 @@ try {
 
   await test("a worktree with another worktree or repository in an ignored folder is kept, also one that comes after the check", () => {
     const [outer, late] = ["nest-outer", "nest-late"].map(make);
-    const inner = byHand(path.join(outer, "cache", "agent"));
+    const inner = byHand(path.join(outer, ".cache", "agent"));
     sh(base, "worktree", "lock", inner);
     put(path.join(inner, "work.txt"), "work\n");
     const dry = run({ all: true });
-    assert.equal(reasons(dry, outer), "another repository or worktree lies inside: cache/agent");
-    const r = run({ yes: true }, (line) => { if (line.includes("nest-late")) sh(late, "init", path.join(late, "cache", "clone")); });
+    assert.equal(reasons(dry, outer), "another repository or worktree lies inside: .cache/agent");
+    const r = run({ yes: true }, (line) => { if (line.includes("nest-late")) sh(late, "init", path.join(late, ".cache", "clone")); });
     assert.equal(reasons(r, outer), reasons(dry, outer));
     assert(fs.existsSync(path.join(inner, "work.txt")));
-    assert(removal(r, late)!.notes.includes("kept: another repository or worktree lies inside: cache/clone"), removal(r, late)!.notes.join("; "));
-    assert(fs.existsSync(path.join(late, "cache", "clone", ".git")));
+    assert(removal(r, late)!.notes.includes("kept: another repository or worktree lies inside: .cache/clone"), removal(r, late)!.notes.join("; "));
+    assert(fs.existsSync(path.join(late, ".cache", "clone", ".git")));
     drop(inner, outer, late);
+  });
+
+  await test("a bare repository in an ignored folder keeps the worktree, also one that comes after the check", () => {
+    const [outer, late] = ["bare-outer", "bare-late"].map(make);
+    const seeded = (dir: string) => { sh(tmp, "clone", "--bare", base, dir); return sh(dir, "rev-parse", "HEAD"); };
+    const inner = path.join(outer, ".cache", "store.git");
+    const head = seeded(inner);
+    const dry = run({ all: true });
+    assert.equal(reasons(dry, outer), "another repository or worktree lies inside: .cache/store.git");
+    const r = run({ yes: true }, (line) => { if (line.includes("bare-late")) seeded(path.join(late, ".cache", "late.git")); });
+    assert.equal(reasons(r, outer), reasons(dry, outer));
+    assert.equal(sh(inner, "rev-parse", "HEAD"), head);
+    assert(removal(r, late)!.notes.includes("kept: another repository or worktree lies inside: .cache/late.git"), removal(r, late)!.notes.join("; "));
+    assert.equal(sh(path.join(late, ".cache", "late.git"), "rev-parse", "HEAD"), head);
+    drop(outer, late);
+  });
+
+  await test("a repository, a lock or a file that appears while the links go keeps the worktree, and the note says which links are gone", () => {
+    const target = path.join(tmp, "links-target");
+    put(path.join(target, "keep.txt"), "keep\n");
+    const cases: [string, (dir: string) => void, RegExp][] = [
+      ["mid-clone", (dir) => { sh(tmp, "init", path.join(dir, "node_modules", "clone")); }, /^kept: another repository or worktree lies inside: node_modules\/clone \(1 link is already removed: \.cache\)$/],
+      ["mid-bare", (dir) => { sh(tmp, "init", "--bare", path.join(dir, "node_modules", "bare")); }, /^kept: another repository or worktree lies inside: node_modules\/bare \(1 link/],
+      ["mid-lock", (dir) => { sh(base, "worktree", "lock", dir); }, /^kept: locked in Git since the check, no reason given \(1 link/],
+      ["mid-note", (dir) => { put(path.join(dir, "private", "note.md"), "work\n"); }, /^kept: ignored files that would be lost \(1\): private\/note\.md \(1 link/],
+    ];
+    for (const [slug, appear, note] of cases) {
+      const dir = make(slug);
+      put(path.join(base, ".git", "info", "exclude"), "node_modules\n");
+      fs.symlinkSync(target, path.join(dir, ".cache"), "junction");
+      const unlink = fs.unlinkSync;
+      fs.unlinkSync = (file) => { unlink(file); if (path.resolve(String(file)) === path.join(dir, ".cache")) appear(dir); };
+      let r: CleanupResult;
+      try { r = run({ yes: true }); } finally { fs.unlinkSync = unlink; }
+      assert.equal(removal(r, dir)?.removed, false, slug);
+      assert.match(removal(r, dir)!.notes.at(-1)!, note);
+      assert(fs.existsSync(path.join(dir, "README.md")) && fs.existsSync(path.join(target, "keep.txt")), slug);
+      drop(dir);
+    }
+  });
+
+  await test("ignored files, a stash and an unfinished rebase keep the worktree and are named; what tools rebuild does not", () => {
+    const [note, local, stash, rebase, rebuilt, copied, edited] = ["ig-note", "ig-local", "ig-stash", "ig-rebase", "ig-rebuilt", "ig-copied", "ig-edited"].map((slug) => {
+      const profile = path.join(home, "profiles", "AA.yaml");
+      const saved = fs.readFileSync(profile, "utf8");
+      put(path.join(base, "env.local"), "KEY=made-up\n");
+      put(profile, stringify({ repos: [{ name: "app", base, remote: "owner/app", copy: [{ from: "env.local", to: "env.local" }] }] }));
+      try { return make(slug); } finally { put(profile, saved); }
+    });
+    const profile = path.join(home, "profiles", "AA.yaml");
+    const saved = fs.readFileSync(profile, "utf8");
+    put(profile, stringify({ repos: [{ name: "app", base, remote: "owner/app", copy: [{ from: "env.local", to: "env.local" }] }] }));
+    put(path.join(note, "private", "deep", "plan.md"), "work\n");
+    put(path.join(local, "secrets.local"), "KEY=other\n");
+    put(path.join(stash, "README.md"), "half done\n");
+    sh(stash, "stash", "push", "-m", "later: maybe");
+    spawnSync("git", ["-C", rebase, "rebase", "-i", "HEAD"], { env: { ...env, GIT_SEQUENCE_EDITOR: "echo break >" }, windowsHide: true });
+    put(path.join(rebuilt, ".cache", "blob.bin"), "cache\n");
+    put(path.join(rebuilt, "private", "node_modules", "x.js"), "x\n");
+    fs.appendFileSync(path.join(edited, "env.local"), "MORE=1\n");
+    const dry = run();
+    const r = run({ yes: true });
+    put(profile, saved);
+    fs.rmSync(path.join(base, "env.local"));
+    for (const x of [dry, r]) {
+      assert.equal(reasons(x, note), "ignored files that would be lost (1): private/deep/plan.md");
+      assert.equal(reasons(x, local), "ignored files that would be lost (1): secrets.local");
+      assert.equal(reasons(x, stash), "stashed work from this branch (1): git stash list");
+      assert.equal(reasons(x, rebase), "a rebase is not finished");
+      assert.equal(reasons(x, edited), "ignored files that would be lost (1): env.local");
+      for (const dir of [rebuilt, copied]) assert(removal(x, dir), reasons(x, dir));
+    }
+    for (const dir of [rebuilt, copied]) assert(!fs.existsSync(dir), removal(r, dir)!.notes.join("; "));
+    assert.equal(fs.readFileSync(path.join(note, "private", "deep", "plan.md"), "utf8"), "work\n");
+    sh(base, "stash", "drop");
+    drop(note, local, stash, rebase, edited);
+  });
+
+  await test("a merged pull request does not cover commits made after it: pushed or not, merged or closed, the worktree stays", () => {
+    const state = path.join(tmp, "prs.json");
+    const fake = path.join(tmp, "fake-gh.mjs");
+    put(fake, [
+      'import fs from "node:fs";',
+      "const a = process.argv.slice(2);",
+      `const prs = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));`,
+      'if (a[1] === "list") console.log(JSON.stringify(prs.filter((p) => p.head === a[a.indexOf("--head") + 1]).map((p) => ({ baseRefName: "main", ...p }))));',
+      'else { const p = prs.find((x) => String(x.number) === a[2]); if (!p?.commits) process.exit(1); console.log(JSON.stringify({ commits: p.commits.map((oid) => ({ oid })) })); }',
+    ].join("\n"));
+    const work = (dir: string, file: string) => { put(path.join(dir, file), "work\n"); sh(dir, "add", "-A"); sh(dir, "commit", "-m", file); sh(dir, "push", "origin", "HEAD"); return sh(dir, "rev-parse", "HEAD"); };
+    const [done, after, closed, moved, mute] = ["pr-done", "pr-after", "pr-closed", "pr-moved", "pr-mute"].map(make);
+    const heads = [done, after, closed, moved, mute].map((dir) => work(dir, "first.txt"));
+    const unknown = "0".repeat(40);
+    put(state, JSON.stringify([
+      { number: 1, state: "MERGED", url: "u1", head: "feat/pr-done", headRefOid: heads[0] },
+      { number: 2, state: "MERGED", url: "u2", head: "feat/pr-after", headRefOid: heads[1] },
+      { number: 3, state: "CLOSED", url: "u3", head: "feat/pr-closed", headRefOid: heads[2] },
+      { number: 4, state: "MERGED", url: "u4", head: "feat/pr-moved", headRefOid: unknown, commits: [heads[3], unknown] },
+      { number: 5, state: "MERGED", url: "u5", head: "feat/pr-mute", headRefOid: unknown },
+    ]));
+    const late = [work(after, "second.txt"), work(closed, "second.txt")];
+    const r = cleanup({ yes: true, minAgeDays: 0 }, { env: { ...env, DODD_WT_GH: fake } });
+    assert.equal(reasons(r, after), "new commits after PR #2 was merged");
+    assert.equal(reasons(r, closed), "new commits after PR #3 was closed");
+    assert.equal(reasons(r, mute), "can't tell whether PR #5 holds the last commit");
+    for (const dir of [done, moved]) assert.equal(removal(r, dir)?.removed, true, reasons(r, dir));
+    assert.deepEqual([after, closed].map((dir) => sh(dir, "rev-parse", "HEAD")), late);
+    drop(after, closed, mute);
   });
 
   await test("a new file that comes after the check keeps its worktree when Git's settings hide untracked files", () => {
@@ -255,9 +362,9 @@ try {
 
   await test("a removal that cannot finish says what stayed and the next command, goes on, and that command works", async () => {
     const [stuck, next] = ["a-stuck", "b-next"].map(make);
-    const file = path.join(stuck, "cache", "in use", "data.txt");
+    const file = path.join(stuck, ".cache", "in use", "data.txt");
     put(file, "in use\n");
-    put(longFile(path.join(stuck, "cache", "z")), "long\n");
+    put(longFile(path.join(stuck, ".cache", "z")), "long\n");
     // Windows: another program has the file open. Elsewhere: no right to delete in that folder.
     const holder = windows ? spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$f = [IO.File]::Open('${file}', 'Open', 'Read', 'Read'); [Console]::WriteLine('ready'); [void][Console]::ReadLine(); $f.Dispose()`], { windowsHide: true }) : null;
     if (holder) await once(holder.stdout, "data"); else fs.chmodSync(path.dirname(file), 0o555);
@@ -271,15 +378,15 @@ try {
     assert.equal(removal(r, stuck)?.removed, false);
     const note = removal(r, stuck)!.notes.at(-1)!;
     // Windows deletes in name order, so there the first file is the one in use. Elsewhere the order is not fixed.
-    assert.match(note, windows ? /^git worktree remove failed: .* Git no longer lists the worktree, but \d+ files? stayed in .*, the first is cache\/in use\/data\.txt\. / : /^git worktree remove failed: .* Git no longer lists the worktree, but \d+ files? stayed in .*, the first is .+\. /, note);
+    assert.match(note, windows ? /^git worktree remove failed: .* Git no longer lists the worktree, but \d+ files? stayed in .*, the first is \.cache\/in use\/data\.txt\. / : /^git worktree remove failed: .* Git no longer lists the worktree, but \d+ files? stayed in .*, the first is .+\. /, note);
     assert(!note.includes("\n"), "one line");
     assert(fs.existsSync(file));
     assert(fs.readFileSync(ledgerFile(home), "utf8").includes("a-stuck"), "its undo line was written before the removal");
-    const command = / (?:run: dodd wt|in PowerShell:|by hand .*: (?=rm )) ?(.*)$/.exec(note)?.[1];
+    const command = / (?:Add --yes to delete it: dodd wt|in PowerShell:|by hand .*: (?=rm )) ?(.*)$/.exec(note)?.[1];
     assert(command, note);
     process.stdout.write(`   ${note.slice(note.indexOf("Close"))}\n`);
     const shell = (line: string) => spawnSync(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", line] : ["-c", line], { env: { ...env, WT_NODE: process.execPath, WT_CLI: fileURLToPath(new URL("../bin/wt.mjs", import.meta.url)) }, encoding: "utf8", windowsHide: true });
-    const done = shell(command.startsWith("cleanup ") ? `& $env:WT_NODE $env:WT_CLI ${command}` : command);
+    const done = shell(command.startsWith("cleanup ") ? `& $env:WT_NODE $env:WT_CLI ${command} --yes` : command);
     assert(!fs.existsSync(stuck), `${command}\n${done.stdout}${done.stderr}`);
     // The by-hand command on its own, for names a shell could cut off or change, beside the folder it would then hit.
     const cut = path.join(tmp, "odd", "it's");
