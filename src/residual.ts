@@ -1,7 +1,7 @@
 // Recovery is a separate, explicit cleanup of one Windows directory. Git's
 // removal attempt is the only source of evidence that can authorize it.
 import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync, type SpawnOptions } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -12,15 +12,27 @@ import { presenceDir, presenceState } from "./core.ts";
 import { z } from "zod";
 import { git, gitOut } from "./exec.ts";
 import { normPath, samePath, type RepoProfile } from "./profiles.ts";
+import { psQuote, quotePath, shQuote } from "./provider.ts";
+import { appendRecord } from "./records.ts";
+import { unfinished } from "./unsaved.ts";
 import type { Ctx, WtEntry } from "./wt.ts";
 
-const MAX_ENTRIES = 25_000;
+// A worktree with its packages installed has tens of thousands of entries. ResidualTree.cs has the same limit.
+const MAX_ENTRIES = 100_000;
 const MAX_DEPTH = 64;
-const entrySchema = z.object({ name: z.string(), directory: z.boolean(), identity: z.string() });
+/** `file`: the 128-bit file ID, on ReFS only. */
+const entrySchema = z.object({ name: z.string(), directory: z.boolean(), identity: z.string(), file: z.string().optional() });
 const evidenceSchema = z.object({
   version: z.literal(1),
   attempt: z.string().uuid(),
-  state: z.enum(["prepared", "deregistered"]),
+  // removing: Git was about to start. When it stays so, the run was cut off, and Git may still list the worktree.
+  state: z.enum(["prepared", "removing", "deregistered"]),
+  /** The worktree's commit; missing in evidence of an older version. */
+  head: z.string().optional(),
+  /** Its branch, null without one; for the texts only. Missing in evidence of an older version, like `pid`. */
+  branch: z.string().nullable().optional(),
+  /** The process that saved this. */
+  pid: z.number().optional(),
   target: z.string(),
   root: z.string(),
   repo: z.string(),
@@ -54,6 +66,9 @@ function stat(file: string) {
   }
 }
 
+/** A name for a message, on one line. */
+const shown = (name: string) => name.replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ") || "the folder itself";
+
 function under(child: string, parent: string): boolean {
   return normPath(child).startsWith(normPath(parent) + "/");
 }
@@ -62,19 +77,19 @@ function canonicalDirectory(dir: string): string {
   const info = stat(dir);
   const real = info?.isDirectory() ? fs.realpathSync.native(dir) : null;
   if (!real || !samePath(real, dir)) {
-    throw new Error("directory is missing, redirected, or not canonical");
+    throw new Error("the folder is a link or is reached through one, or its path is not written as on the disk");
   }
   return real;
 }
 
 function scope(c: Ctx, target: string): string {
   const root = path.resolve(c.profiles.defaults.wtRoot);
-  if (!under(target, root)) throw new Error("path is outside the configured worktree root");
+  if (!under(target, root)) throw new Error("the folder is outside the worktree root");
   for (const repo of c.profiles.repos) {
     for (const configured of [repo.base, ...repo.protected]) {
       const real = stat(configured) ? fs.realpathSync.native(configured) : configured;
       if ([configured, real].some((dir) => samePath(dir, target) || under(dir, target) || under(target, dir))) {
-        throw new Error("path overlaps a base or protected checkout");
+        throw new Error("the folder holds a base or protected checkout, or lies in one");
       }
     }
   }
@@ -83,7 +98,7 @@ function scope(c: Ctx, target: string): string {
 
 function gitDirectory(c: Ctx, cwd: string, flag: "--git-common-dir" | "--git-dir"): string {
   const dir = gitOut(cwd, ["rev-parse", "--path-format=absolute", flag], c.env);
-  if (!dir || !path.isAbsolute(dir)) throw new Error("cannot verify repository identity");
+  if (!dir || !path.isAbsolute(dir)) throw new Error("Git can't say which repository the folder belongs to");
   return fs.realpathSync.native(dir);
 }
 
@@ -91,7 +106,7 @@ function registrations(c: Ctx, repo: RepoProfile): string[] {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
   const paths = listed.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice(9));
   if (listed.code !== 0 || !paths.length || paths.some((dir) => !path.isAbsolute(dir))) {
-    throw new Error("cannot verify Git worktree registrations");
+    throw new Error("Git could not list its worktrees");
   }
   return paths;
 }
@@ -101,32 +116,37 @@ function isRegistered(c: Ctx, repo: RepoProfile, target: string): boolean {
     (stat(dir) !== null && samePath(fs.realpathSync.native(dir), target)));
 }
 
-function identity(info: fs.BigIntStats): string {
-  if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("filesystem identity is unavailable");
+/** `shared`: a file with several names, or read-only. Its change time and link count change without anyone editing it. */
+function identity(info: fs.BigIntStats, shared: boolean): string {
+  if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("this disk keeps no file numbers or creation times");
   const id = [info.dev, info.ino, info.birthtimeNs];
   // Git changes directory timestamps while removing children.
-  if (!info.isDirectory()) id.push(info.size, info.mtimeNs, info.ctimeNs);
-  return id.join(":");
+  if (!info.isDirectory()) id.push(info.size, info.mtimeNs);
+  return [...id, ...(info.isDirectory() ? [] : [shared ? "*" : info.ctimeNs])].join(":");
 }
 
-function inventory(target: string, beforeGit = false): Entry[] {
+/**
+ * Every entry under `target`. Before Git's removal (`links` is the link scan) a link is left out: cleanup
+ * unlinks it, and it must be absent during recovery. Later (`previous`) any link is refused.
+ */
+function inventory(target: string, { links, previous }: { links?: string[]; previous?: Map<string, Entry> }): Entry[] {
+  const skip = new Set(links);
   const entries: Entry[] = [];
   const seen = new Set<string>();
   function visit(file: string, depth: number): void {
-    if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error("directory exceeds recovery inventory limits");
+    if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error(`the folder has more than ${MAX_ENTRIES} entries or ${MAX_DEPTH} levels`);
     const info = stat(file);
-    // Normal cleanup separately unlinks this one link. It must be absent
-    // during recovery; it is never followed or authorized by the inventory.
-    if (beforeGit && depth === 1 && path.basename(file) === "node_modules" && info?.isSymbolicLink()) return;
-    if (!info || (!info.isDirectory() && !info.isFile()) || !samePath(fs.realpathSync.native(file), file)) {
-      throw new Error("directory contains a link, redirection, or unsupported entry");
-    }
-    if (info.isFile() && info.nlink !== 1n) throw new Error("directory contains a hard-linked file");
     const name = path.relative(target, file);
+    if (links && (info?.isSymbolicLink() || skip.has(name.replace(/\\/g, "/")))) return;
+    if (!info || (!info.isDirectory() && !info.isFile()) || !samePath(fs.realpathSync.native(file), file)) {
+      throw new Error(`it holds a link or a special file: ${shown(name)}`);
+    }
+    const shared = info.isFile() && (previous ? previous.get(name)?.identity.endsWith(":*") === true : info.nlink > 1n || !(info.mode & 0o200n));
+    if (info.isFile() && info.nlink !== 1n && !shared) throw new Error(`a file got another name since the cleanup: ${shown(name)}`);
     const key = normPath(file);
-    if (seen.has(key)) throw new Error("ambiguous filenames in recovery inventory");
+    if (seen.has(key)) throw new Error(`two names differ only in upper and lower case: ${shown(name)}`);
     seen.add(key);
-    entries.push({ name, directory: info.isDirectory(), identity: identity(info) });
+    entries.push({ name, directory: info.isDirectory(), identity: identity(info, shared) });
     if (info.isDirectory()) {
       const dir = fs.opendirSync(file);
       try {
@@ -142,7 +162,46 @@ function inventory(target: string, beforeGit = false): Entry[] {
   return entries;
 }
 
-export function prepareResidual(c: Ctx, repo: RepoProfile, e: WtEntry): Evidence {
+/** The Windows helper: its executable, arguments and a bare environment. */
+function helper(): { host: string; args: string[]; options: SpawnOptions } {
+  const { SystemRoot, TEMP, TMP } = process.env;
+  if (!SystemRoot || !path.isAbsolute(SystemRoot)) throw new Error("Windows PowerShell was not found");
+  const system = path.join(SystemRoot, "System32");
+  return {
+    host: path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
+    options: { cwd: system, windowsHide: true, timeout: 300_000, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } },
+  };
+}
+
+/** The helper's own refusal in plain words. Only its short messages are shown. */
+function refusal(text: string): string {
+  const said = text.trim();
+  if (!/^[a-zA-Z0-9 (),-]{1,100}$/.test(said)) return "Windows PowerShell could not run the delete step, or it was stopped";
+  if (/Win32 32\b/.test(said)) return "a program has the folder or a file in it open: close it, then try again";
+  if (/Win32 5\b/.test(said)) return "Windows does not give the rights to a file in it";
+  if (/identity|file ID|link count|directory entry|inventory changed/.test(said)) return "a file or folder in it is new or changed since the cleanup";
+  return `Windows refused it: ${said}`;
+}
+
+/** Volumes known to be NTFS: there the 64-bit file ID in each identity is enough. */
+const ntfs = new Set<bigint>();
+
+/** Adds the 128-bit file ID to every entry on ReFS, and refuses a volume the recovery cannot work on. */
+function addFileIds(root: string, target: string, entries: Entry[]): void {
+  const volume = stat(target)!.dev;
+  if (ntfs.has(volume)) return;
+  const { host, args, options } = helper();
+  const r = spawnSync(host, args, { ...options, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, input: JSON.stringify({ root, target, identify: true, entries }) + "\n" });
+  const [system, ...ids] = String(r.stdout ?? "").trim().split(/\r?\n/);
+  if (r.status !== 0 || (system !== "NTFS" && (system !== "ReFS" || ids.length !== entries.length || !ids.every((id) => /^[0-9a-f]{32}$/.test(id))))) {
+    throw new Error(refusal(String(r.stderr ?? "")));
+  }
+  if (system === "NTFS") ntfs.add(volume);
+  else entries.forEach((entry, i) => { entry.file = ids[i]; });
+}
+
+export function prepareResidual(c: Ctx, repo: RepoProfile, e: WtEntry, links: string[]): Evidence {
   const root = scope(c, e.path);
   const target = canonicalDirectory(e.path);
   const common = gitDirectory(c, repo.base, "--git-common-dir");
@@ -152,26 +211,80 @@ export function prepareResidual(c: Ctx, repo: RepoProfile, e: WtEntry): Evidence
       !isRegistered(c, repo, target) ||
       !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) ||
       !samePath(path.resolve(admin, fs.readFileSync(path.join(admin, "gitdir"), "utf8").trim()), path.join(target, ".git"))) {
-    throw new Error("Git does not confirm that this directory belongs to the profiled repository");
+    throw new Error("Git does not confirm that the folder belongs to this repository");
   }
   const evidence: Evidence = {
     version: 1, attempt: randomUUID(), state: "prepared", target, root, repo: repo.name,
-    common, commonIdentity: identity(fs.lstatSync(common, { bigint: true })), admin,
-    entries: inventory(target, true),
+    common, commonIdentity: identity(fs.lstatSync(common, { bigint: true }), false), admin, head: e.head, branch: e.branch, pid: process.pid,
+    entries: inventory(target, { links }),
   };
+  addFileIds(root, target, evidence.entries);
   writeFileAtomic(evidenceFile(c, target), JSON.stringify(evidence));
   return evidence;
 }
 
-export function clearResidualEvidence(c: Ctx, target: string): void {
+/** Right before Git's removal, after the last check. */
+export function markRemoving(c: Ctx, evidence: Evidence): void {
+  evidence.state = "removing";
+  writeFileAtomic(evidenceFile(c, evidence.target), JSON.stringify(evidence));
+}
+
+/** Whether anything that was there before Git's removal is gone. */
+export const someGone = (evidence: Evidence): boolean => evidence.entries.some((entry) => !stat(path.join(evidence.target, entry.name)));
+
+const homeFlag = (c: Ctx) => (c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`);
+const recoverCommand = (c: Ctx, target: string) => `dodd wt cleanup --recover ${quotePath(target)}${homeFlag(c)}`;
+/** Before the command: without --yes it only shows what would go. */
+const TWICE = "This command shows what would go. Add --yes to delete it: ";
+
+/** For a folder cleanup keeps: that an earlier removal left it half deleted, with the command that finishes it; else null. */
+export function cutOffReason(c: Ctx, target: string): string | null {
+  if (process.platform !== "win32") return null;
+  try {
+    if (!stat(target)) return null;
+    const state = readEvidence(c, target)?.state;
+    return state === "removing" || state === "deregistered" ? `an earlier removal was cut off. ${TWICE}${recoverCommand(c, target)}` : null;
+  } catch {
+    return null; // evidence that cannot be read recovers nothing
+  }
+}
+
+/** Deletes what a cleanup saved for this folder. With `attempt` only that run's own: another run may still need its list. */
+export function clearResidualEvidence(c: Ctx, target: string, attempt?: string): void {
+  if (attempt) {
+    try {
+      if (readEvidence(c, target)?.attempt !== attempt) return;
+    } catch {
+      return; // not readable as this run's own
+    }
+  }
   fs.rmSync(evidenceFile(c, target), { force: true });
+}
+
+/** Whether another cleanup is at work on this folder: its process runs, and it saved its list within the last hour. */
+export function anotherRun(c: Ctx, target: string): boolean {
+  try {
+    const pid = readEvidence(c, target)?.pid;
+    if (!pid || pid === process.pid || Date.now() - fs.statSync(evidenceFile(c, target)).mtimeMs > 3_600_000) return false;
+    process.kill(pid, 0); // asks only whether it runs
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 export function recordRemovalOutcome(c: Ctx, repo: RepoProfile, evidence: Evidence): boolean {
   if (isRegistered(c, repo, evidence.target) || stat(evidence.admin)) return false;
   const file = evidenceFile(c, evidence.target);
-  if (readEvidence(c, evidence.target)?.attempt !== evidence.attempt) throw new Error("cleanup evidence changed during Git removal");
+  if (readEvidence(c, evidence.target)?.attempt !== evidence.attempt) throw new Error("another cleanup worked on the same folder");
   if (stat(evidence.target)) {
+    // Git makes a file writable before it deletes it. On ReFS that changes the change time, also when the file
+    // stays: take the new one where everything else is as before, so that later changes still show.
+    for (const entry of evidence.entries) {
+      if (!entry.file || entry.directory || entry.identity.endsWith(":*")) continue;
+      const info = stat(path.join(evidence.target, entry.name));
+      if (info?.isFile() && identity(info, true) === entry.identity.replace(/[^:]+$/, "*")) entry.identity = identity(info, false);
+    }
     writeFileAtomic(file, JSON.stringify({ ...evidence, state: "deregistered" }));
   } else {
     fs.unlinkSync(file);
@@ -179,22 +292,77 @@ export function recordRemovalOutcome(c: Ctx, repo: RepoProfile, evidence: Eviden
   return true;
 }
 
+/**
+ * For the user, when Git took a worktree off its list and left files: what stayed, and one command
+ * that works here. `noRecovery`: why `--recover` has no evidence to work with, "" when it has.
+ */
+export function leftoverNote(c: Ctx, target: string, noRecovery: string): string {
+  let files = 0;
+  let first = "";
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[] = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { /* no rights to read it: Git's error names it */ }
+    for (const entry of entries) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(file);
+      else if (!files++) first = path.relative(target, file).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ");
+    }
+  };
+  walk(target);
+  const stayed = files ? `${files} file${files === 1 ? "" : "s"} stayed in ${target}, the first is ${first}` : `empty folders stayed in ${target}`;
+  const windows = process.platform === "win32";
+  const why = windows ? noRecovery : "it is for Windows";
+  // Only cmd's rd takes long names without following a link. It gets the path from a variable, which it opens last
+  // (/v:on), so nothing in the path means anything to it: no %NAME%, no "&".
+  const rd = `$env:WT_LEFT = ${psQuote(path.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
+  const next = !why
+    ? `. ${TWICE}${recoverCommand(c, target)}`
+    : `, then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
+  return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it${next}`;
+}
+
 function readEvidence(c: Ctx, target: string): Evidence | null {
   const file = evidenceFile(c, target);
   const info = stat(file);
   if (!info) return null;
-  if (!info.isFile() || info.size > 16_000_000n) throw new Error("unsupported recovery evidence file");
+  if (!info.isFile() || info.size > 64_000_000n) throw new Error("the file list that cleanup saved can't be read");
   return evidenceSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
 }
 
-function assertDeregistered(c: Ctx, evidence: Evidence, repo: RepoProfile): void {
+/**
+ * A removal that was cut off while Git deleted the files: Git deletes its own entry last, so it still lists the
+ * worktree. Nothing in that entry may have changed since the checks: no lock, the same commit, nothing staged,
+ * nothing unfinished. The files themselves are proven by the inventory.
+ */
+function assertCutOff(c: Ctx, evidence: Evidence, repo: RepoProfile): void {
+  const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
+  const entry = listed.code !== 0 ? undefined : listed.stdout.split("\0\0").map((text) => text.split("\0"))
+    .find(([first]) => first?.startsWith("worktree ") && samePath(first.slice(9), evidence.target));
+  if (!entry || entry.some((field) => /^locked(?: |$)/.test(field)) || stat(path.join(evidence.admin, "locked"))) {
+    throw new Error("Git has locked the worktree, or does not list it as before");
+  }
+  const own = ["--git-dir", evidence.admin, "--work-tree", evidence.target];
+  if (!evidence.head || gitOut(repo.base, [...own, "rev-parse", "--verify", "HEAD"], c.env) !== evidence.head) throw new Error("the worktree's commit changed since the removal");
+  if (git(repo.base, [...own, "diff-index", "--cached", "--quiet", evidence.head], c.env).code !== 0) throw new Error("the worktree has staged changes");
+  const open = unfinished(evidence.admin);
+  if (open) throw new Error(open);
+}
+
+/** Git no longer knows the worktree, or a removal of it was cut off. Returns whether Git still lists it. */
+function assertRemoval(c: Ctx, evidence: Evidence, repo: RepoProfile): boolean {
+  assertSameRepository(c, evidence, repo);
+  const listed = isRegistered(c, repo, evidence.target) || stat(evidence.admin) !== null;
+  if (!listed) return false;
+  if (evidence.state !== "removing") throw new Error("Git still lists it as a worktree");
+  assertCutOff(c, evidence, repo);
+  return true;
+}
+
+function assertSameRepository(c: Ctx, evidence: Evidence, repo: RepoProfile): void {
   const common = gitDirectory(c, repo.base, "--git-common-dir");
   if (!samePath(common, evidence.common) || !samePath(path.dirname(evidence.admin), path.join(common, "worktrees")) ||
-      identity(fs.lstatSync(common, { bigint: true })) !== evidence.commonIdentity) {
-    throw new Error("recorded repository identity does not match the current profile");
-  }
-  if (isRegistered(c, repo, evidence.target) || stat(evidence.admin)) {
-    throw new Error("the worktree is still registered with Git");
+      identity(fs.lstatSync(common, { bigint: true }), false) !== evidence.commonIdentity) {
+    throw new Error("the repository in the profile is not the one that cleanup worked in");
   }
 }
 
@@ -217,27 +385,21 @@ function assertIdle(c: Ctx, target: string): void {
 
 function verifiedInventory(target: string, evidence: Evidence): Entry[] {
   const previous = new Map(evidence.entries.map((entry) => [entry.name, entry]));
-  if (previous.size !== evidence.entries.length) throw new Error("ambiguous recovery inventory");
-  const entries = inventory(target);
+  if (previous.size !== evidence.entries.length) throw new Error("the file list that cleanup saved is damaged");
+  const entries = inventory(target, { previous });
   for (const entry of entries) {
     const before = previous.get(entry.name);
     if (!before || entry.directory !== before.directory || entry.identity !== before.identity) {
-      throw new Error("directory or entry is new, changed, or has a different filesystem identity");
+      throw new Error(`new or changed since the cleanup: ${shown(entry.name)}`);
     }
+    entry.file = before.file;
   }
   return entries;
 }
 
 async function removePinned(root: string, target: string, entries: Entry[], confirm: () => void): Promise<void> {
-  const { SystemRoot, TEMP, TMP } = process.env;
-  if (!SystemRoot || !path.isAbsolute(SystemRoot)) throw new Error("Windows backend unavailable");
-  const system = path.join(SystemRoot, "System32");
-  const host = path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
-  const helper = fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url));
-  const child = spawn(host, ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", helper], {
-    cwd: system, windowsHide: true, timeout: 120_000,
-    env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system },
-  });
+  const { host, args, options } = helper();
+  const child = spawn(host, args, { ...options, stdio: "pipe" });
   const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
   child.on("error", () => {}); // A failed spawn also closes, without the acknowledgements.
   child.stdin.on("error", () => {}); // The verifier can refuse before it reads stdin.
@@ -256,11 +418,11 @@ async function removePinned(root: string, target: string, entries: Entry[], conf
       } else if (pinned && !removed && line === "removed") {
         removed = true;
       } else {
-        throw new Error("unexpected Windows backend response");
+        throw new Error("the Windows delete step answered something unexpected");
       }
     }
     if (await closed !== 0 || !removed) {
-      throw new Error(/^[a-zA-Z0-9 (),]{1,100}$/.test(reason.trim()) ? reason.trim() : "safe Windows deletion backend unavailable or interrupted");
+      throw new Error(refusal(reason));
     }
   } finally {
     lines.close();
@@ -273,26 +435,34 @@ export async function recoverResidual(c: Ctx, requested: string, yes: boolean): 
   const target = path.resolve(requested);
   const result = (status: RecoveryStatus, message: string): RecoveryResult => ({ path: target, dryRun: !yes, status, message });
   try {
-    if (process.platform !== "win32") throw new Error("residual recovery is supported on Windows only");
+    if (process.platform !== "win32") throw new Error("--recover works on Windows only");
     const root = scope(c, target);
     canonicalDirectory(path.dirname(target));
-    if (!stat(target)) return result("absent", "directory is already absent");
+    if (!stat(target)) return result("absent", "the folder is already gone");
     canonicalDirectory(target);
     const evidence = readEvidence(c, target);
-    if (!evidence || evidence.state !== "deregistered") throw new Error("no persisted pre-removal identity with confirmed Git deregistration");
+    if (!evidence || evidence.state === "prepared") throw new Error("no cleanup has started to delete this folder, so nothing shows which files belong to it. If you don't need it, delete it by hand");
     const repo = c.profiles.repos.find((candidate) => candidate.name === evidence.repo && candidate.worktrees);
-    if (!repo || !samePath(evidence.target, target) || !samePath(evidence.root, root)) throw new Error("recorded recovery scope does not match");
-    assertDeregistered(c, evidence, repo);
+    if (!repo || !samePath(evidence.target, target) || !samePath(evidence.root, root)) throw new Error("the profile or the worktree root changed since the cleanup");
+    const listed = assertRemoval(c, evidence, repo);
     assertIdle(c, target);
-    const entries = verifiedInventory(target, evidence);
-    if (!yes) return result("ready", "verified residual inventory and Git deregistration (Windows file sharing checked on apply)");
-    await removePinned(root, target, entries, () => {
-      assertDeregistered(c, evidence, repo);
+    const entries = verifiedInventory(evidence.target, evidence);
+    if (listed && entries.length === evidence.entries.length) throw new Error("nothing is missing from the worktree: run cleanup again");
+    const files = entries.filter((entry) => !entry.directory).length;
+    const what = `the folder and the ${files} file${files === 1 ? "" : "s"} left in it`;
+    const branch = evidence.branch ? `The branch ${evidence.branch} stays.` : evidence.branch === null ? "It had no branch." : "Its branch stays.";
+    if (!yes) return result("ready", `with --yes this deletes ${what}. Every file is as the cleanup left it. ${branch}`);
+    await removePinned(root, evidence.target, entries, () => {
+      if (assertRemoval(c, evidence, repo) !== listed) throw new Error("Git's list of worktrees changed during recovery");
       assertIdle(c, target);
-      if (JSON.stringify(readEvidence(c, target)) !== JSON.stringify(evidence)) throw new Error("cleanup evidence changed during recovery");
+      if (JSON.stringify(readEvidence(c, target)) !== JSON.stringify(evidence)) throw new Error("another cleanup worked on the same folder");
     });
-    if (stat(target)) throw new Error("directory still present after handle disposition");
-    return result("removed", "verified residual directory removed by handle");
+    if (stat(target)) throw new Error("the folder is still there");
+    clearResidualEvidence(c, target, evidence.attempt);
+    appendRecord(c.home, { event: "remove", at: c.now().toISOString(), repo: repo.name, path: target });
+    // Git ends its own entry: with the folder gone it has nothing left to delete, and it still refuses a locked one.
+    if (listed && git(repo.base, ["worktree", "remove", target], c.env).code !== 0) return result("removed", `deleted ${what}. ${branch} Git still lists the worktree: git worktree prune`);
+    return result("removed", `deleted ${what}. ${branch}`);
   } catch (error) {
     return result("refused", (error as Error).message);
   }

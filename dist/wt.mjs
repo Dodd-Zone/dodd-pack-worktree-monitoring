@@ -141,17 +141,17 @@ var require_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    function visit_(key, node2, visitor, path13) {
-      const ctrl = callVisitor(key, node2, visitor, path13);
+    function visit_(key, node2, visitor, path15) {
+      const ctrl = callVisitor(key, node2, visitor, path15);
       if (identity2.isNode(ctrl) || identity2.isPair(ctrl)) {
-        replaceNode(key, path13, ctrl);
-        return visit_(key, ctrl, visitor, path13);
+        replaceNode(key, path15, ctrl);
+        return visit_(key, ctrl, visitor, path15);
       }
       if (typeof ctrl !== "symbol") {
         if (identity2.isCollection(node2)) {
-          path13 = Object.freeze(path13.concat(node2));
+          path15 = Object.freeze(path15.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = visit_(i, node2.items[i], visitor, path13);
+            const ci = visit_(i, node2.items[i], visitor, path15);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -162,13 +162,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity2.isPair(node2)) {
-          path13 = Object.freeze(path13.concat(node2));
-          const ck = visit_("key", node2.key, visitor, path13);
+          path15 = Object.freeze(path15.concat(node2));
+          const ck = visit_("key", node2.key, visitor, path15);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = visit_("value", node2.value, visitor, path13);
+          const cv = visit_("value", node2.value, visitor, path15);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -189,17 +189,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node2, visitor, path13) {
-      const ctrl = await callVisitor(key, node2, visitor, path13);
+    async function visitAsync_(key, node2, visitor, path15) {
+      const ctrl = await callVisitor(key, node2, visitor, path15);
       if (identity2.isNode(ctrl) || identity2.isPair(ctrl)) {
-        replaceNode(key, path13, ctrl);
-        return visitAsync_(key, ctrl, visitor, path13);
+        replaceNode(key, path15, ctrl);
+        return visitAsync_(key, ctrl, visitor, path15);
       }
       if (typeof ctrl !== "symbol") {
         if (identity2.isCollection(node2)) {
-          path13 = Object.freeze(path13.concat(node2));
+          path15 = Object.freeze(path15.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = await visitAsync_(i, node2.items[i], visitor, path13);
+            const ci = await visitAsync_(i, node2.items[i], visitor, path15);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -210,13 +210,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity2.isPair(node2)) {
-          path13 = Object.freeze(path13.concat(node2));
-          const ck = await visitAsync_("key", node2.key, visitor, path13);
+          path15 = Object.freeze(path15.concat(node2));
+          const ck = await visitAsync_("key", node2.key, visitor, path15);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = await visitAsync_("value", node2.value, visitor, path13);
+          const cv = await visitAsync_("value", node2.value, visitor, path15);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -243,23 +243,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node2, visitor, path13) {
+    function callVisitor(key, node2, visitor, path15) {
       if (typeof visitor === "function")
-        return visitor(key, node2, path13);
+        return visitor(key, node2, path15);
       if (identity2.isMap(node2))
-        return visitor.Map?.(key, node2, path13);
+        return visitor.Map?.(key, node2, path15);
       if (identity2.isSeq(node2))
-        return visitor.Seq?.(key, node2, path13);
+        return visitor.Seq?.(key, node2, path15);
       if (identity2.isPair(node2))
-        return visitor.Pair?.(key, node2, path13);
+        return visitor.Pair?.(key, node2, path15);
       if (identity2.isScalar(node2))
-        return visitor.Scalar?.(key, node2, path13);
+        return visitor.Scalar?.(key, node2, path15);
       if (identity2.isAlias(node2))
-        return visitor.Alias?.(key, node2, path13);
+        return visitor.Alias?.(key, node2, path15);
       return void 0;
     }
-    function replaceNode(key, path13, node2) {
-      const parent = path13[path13.length - 1];
+    function replaceNode(key, path15, node2) {
+      const parent = path15[path15.length - 1];
       if (identity2.isCollection(parent)) {
         parent.items[key] = node2;
       } else if (identity2.isPair(parent)) {
@@ -869,10 +869,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity2 = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path13, value) {
+    function collectionFromPath(schema, path15, value) {
       let v = value;
-      for (let i = path13.length - 1; i >= 0; --i) {
-        const k = path13[i];
+      for (let i = path15.length - 1; i >= 0; --i) {
+        const k = path15[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -891,7 +891,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path13) => path13 == null || typeof path13 === "object" && !!path13[Symbol.iterator]().next().done;
+    var isEmptyPath = (path15) => path15 == null || typeof path15 === "object" && !!path15[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -921,11 +921,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path13, value) {
-        if (isEmptyPath(path13))
+      addIn(path15, value) {
+        if (isEmptyPath(path15))
           this.add(value);
         else {
-          const [key, ...rest] = path13;
+          const [key, ...rest] = path15;
           const node2 = this.get(key, true);
           if (identity2.isCollection(node2))
             node2.addIn(rest, value);
@@ -939,8 +939,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path13) {
-        const [key, ...rest] = path13;
+      deleteIn(path15) {
+        const [key, ...rest] = path15;
         if (rest.length === 0)
           return this.delete(key);
         const node2 = this.get(key, true);
@@ -954,8 +954,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path13, keepScalar) {
-        const [key, ...rest] = path13;
+      getIn(path15, keepScalar) {
+        const [key, ...rest] = path15;
         const node2 = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity2.isScalar(node2) ? node2.value : node2;
@@ -973,8 +973,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path13) {
-        const [key, ...rest] = path13;
+      hasIn(path15) {
+        const [key, ...rest] = path15;
         if (rest.length === 0)
           return this.has(key);
         const node2 = this.get(key, true);
@@ -984,8 +984,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path13, value) {
-        const [key, ...rest] = path13;
+      setIn(path15, value) {
+        const [key, ...rest] = path15;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3500,9 +3500,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path13, value) {
+      addIn(path15, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path13, value);
+          this.contents.addIn(path15, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3577,14 +3577,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path13) {
-        if (Collection.isEmptyPath(path13)) {
+      deleteIn(path15) {
+        if (Collection.isEmptyPath(path15)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path13) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path15) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3599,10 +3599,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path13, keepScalar) {
-        if (Collection.isEmptyPath(path13))
+      getIn(path15, keepScalar) {
+        if (Collection.isEmptyPath(path15))
           return !keepScalar && identity2.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity2.isCollection(this.contents) ? this.contents.getIn(path13, keepScalar) : void 0;
+        return identity2.isCollection(this.contents) ? this.contents.getIn(path15, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3613,10 +3613,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path13) {
-        if (Collection.isEmptyPath(path13))
+      hasIn(path15) {
+        if (Collection.isEmptyPath(path15))
           return this.contents !== void 0;
-        return identity2.isCollection(this.contents) ? this.contents.hasIn(path13) : false;
+        return identity2.isCollection(this.contents) ? this.contents.hasIn(path15) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3633,13 +3633,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path13, value) {
-        if (Collection.isEmptyPath(path13)) {
+      setIn(path15, value) {
+        if (Collection.isEmptyPath(path15)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path13), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path15), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path13, value);
+          this.contents.setIn(path15, value);
         }
       }
       /**
@@ -5599,9 +5599,9 @@ var require_cst_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    visit2.itemAtPath = (cst, path13) => {
+    visit2.itemAtPath = (cst, path15) => {
       let item = cst;
-      for (const [field, index] of path13) {
+      for (const [field, index] of path15) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5610,23 +5610,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit2.parentCollection = (cst, path13) => {
-      const parent = visit2.itemAtPath(cst, path13.slice(0, -1));
-      const field = path13[path13.length - 1][0];
+    visit2.parentCollection = (cst, path15) => {
+      const parent = visit2.itemAtPath(cst, path15.slice(0, -1));
+      const field = path15[path15.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path13, item, visitor) {
-      let ctrl = visitor(item, path13);
+    function _visit(path15, item, visitor) {
+      let ctrl = visitor(item, path15);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path13.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path15.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5637,10 +5637,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path13);
+            ctrl = ctrl(item, path15);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path13) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path15) : ctrl;
     }
     exports.visit = visit2;
   }
@@ -6942,14 +6942,14 @@ var require_parser = __commonJS({
             case "scalar":
             case "single-quoted-scalar":
             case "double-quoted-scalar": {
-              const fs11 = this.flowScalar(this.type);
+              const fs13 = this.flowScalar(this.type);
               if (atNextItem || it.value) {
-                map2.items.push({ start, key: fs11, sep: [] });
+                map2.items.push({ start, key: fs13, sep: [] });
                 this.onKeyLine = true;
               } else if (it.sep) {
-                this.stack.push(fs11);
+                this.stack.push(fs13);
               } else {
-                Object.assign(it, { key: fs11, sep: [] });
+                Object.assign(it, { key: fs13, sep: [] });
                 this.onKeyLine = true;
               }
               return;
@@ -7077,13 +7077,13 @@ var require_parser = __commonJS({
             case "scalar":
             case "single-quoted-scalar":
             case "double-quoted-scalar": {
-              const fs11 = this.flowScalar(this.type);
+              const fs13 = this.flowScalar(this.type);
               if (!it || it.value)
-                fc.items.push({ start: [], key: fs11, sep: [] });
+                fc.items.push({ start: [], key: fs13, sep: [] });
               else if (it.sep)
-                this.stack.push(fs11);
+                this.stack.push(fs13);
               else
-                Object.assign(it, { key: fs11, sep: [] });
+                Object.assign(it, { key: fs13, sep: [] });
               return;
             }
             case "flow-map-end":
@@ -7392,12 +7392,12 @@ var require_dist = __commonJS({
 });
 
 // src/cli.ts
-import path10 from "node:path";
+import path12 from "node:path";
 
 // src/profiles.ts
 var import_yaml = __toESM(require_dist(), 1);
-import fs2 from "node:fs";
-import path2 from "node:path";
+import fs3 from "node:fs";
+import path3 from "node:path";
 
 // node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -8216,10 +8216,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path13) {
-  if (!path13)
+function getElementAtPath(obj, path15) {
+  if (!path15)
     return obj;
-  return path13.reduce((acc, key) => acc?.[key], obj);
+  return path15.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8559,11 +8559,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path13, issues) {
+function prefixIssues(path15, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path13);
+    iss.path.unshift(path15);
     return iss;
   });
 }
@@ -9025,16 +9025,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path13 = []) => {
+  const processError = (error63, path15 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path13, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path15, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       } else {
-        const fullpath = [...path13, ...issue2.path];
+        const fullpath = [...path15, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -9073,17 +9073,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path13 = []) => {
+  const processError = (error63, path15 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path13, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path15, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       } else {
-        const fullpath = [...path13, ...issue2.path];
+        const fullpath = [...path15, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -9122,8 +9122,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path13 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path13) {
+  const path15 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path15) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -26261,13 +26261,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path13 = ref.slice(1).split("/").filter(Boolean);
-  if (path13.length === 0) {
+  const path15 = ref.slice(1).split("/").filter(Boolean);
+  if (path15.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path13[0] === defsKey) {
-    const key = path13[1] === void 0 ? void 0 : decodeJSONPointerSegment(path13[1]);
+  if (path15[0] === defsKey) {
+    const key = path15[1] === void 0 ? void 0 : decodeJSONPointerSegment(path15[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -27176,6 +27176,26 @@ var loaded = await loadActivationFrom(coreRoot);
 var activation = loaded.api;
 var activationUnusable = loaded.unusable;
 
+// src/fsstate.ts
+import fs2 from "node:fs";
+import path2 from "node:path";
+function pathState(target) {
+  for (let p = target; ; p = path2.dirname(p)) {
+    let stat2;
+    try {
+      stat2 = fs2.statSync(p);
+    } catch (e) {
+      const code = e?.code;
+      if (code === "EACCES" || code === "EPERM") return "denied";
+      if (code !== "ENOENT" && code !== "ENOTDIR") return "blocked";
+      if (path2.dirname(p) === p) return "missing";
+      continue;
+    }
+    if (p === target) return stat2.isDirectory() ? "dir" : "file";
+    return stat2.isDirectory() ? "missing" : "blocked";
+  }
+}
+
 // src/mask.ts
 var MASK = "***";
 var SCHEME_END = /(:\\{0,4}\/\\{0,4}\/)/;
@@ -27312,8 +27332,8 @@ function safeRemote(remote) {
 // src/profiles.ts
 var PROFILES_DIR = "profiles";
 var DEFAULTS_FILE = "_defaults.yaml";
-var absPath = (what) => external_exports.string().min(1).refine((p) => path2.isAbsolute(p), { message: `${what} must be an absolute path` });
-var relInside = (what) => external_exports.string().min(1).refine((p) => !path2.isAbsolute(p) && !p.split(/[\\/]/).includes(".."), {
+var absPath = (what) => external_exports.string().min(1).refine((p) => path3.isAbsolute(p), { message: `${what} must be an absolute path` });
+var relInside = (what) => external_exports.string().min(1).refine((p) => !path3.isAbsolute(p) && !p.split(/[\\/]/).includes(".."), {
   message: `${what} must be a path relative to the worktree, without ".."`
 });
 var BranchPrefix = external_exports.object({ feature: external_exports.string().min(1), fix: external_exports.string().min(1) }).strict();
@@ -27408,7 +27428,7 @@ ${lines.join("\n")}`;
 function readYaml(file2) {
   let text;
   try {
-    text = fs2.readFileSync(file2, "utf8");
+    text = fs3.readFileSync(file2, "utf8");
   } catch (e) {
     throw new ProfileError(`${file2}: cannot be read (${e.message})`);
   }
@@ -27419,10 +27439,10 @@ function readYaml(file2) {
   }
 }
 function projectKeys(home) {
-  const file2 = path2.join(home, "content", "tasks", "settings.yaml");
-  if (!fs2.existsSync(file2)) return null;
+  const file2 = path3.join(home, "content", "tasks", "settings.yaml");
+  if (!fs3.existsSync(file2)) return null;
   try {
-    const data = (0, import_yaml.parse)(fs2.readFileSync(file2, "utf8"));
+    const data = (0, import_yaml.parse)(fs3.readFileSync(file2, "utf8"));
     const keys = (data?.projects ?? []).map((p) => p?.key).filter((k) => typeof k === "string");
     return keys.length ? new Set(keys) : null;
   } catch {
@@ -27438,13 +27458,13 @@ function samePath(a, b) {
   return normPath(a) === normPath(b);
 }
 function normPath(p) {
-  const r = path2.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "");
+  const r = path3.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "");
   return process.platform === "win32" ? r.toLowerCase() : r;
 }
 function loadProfiles(home) {
-  const dir = path2.join(home, PROFILES_DIR);
-  const projectsDir = path2.join(home, "content", "projects");
-  const newDefaults = path2.join(projectsDir, DEFAULTS_FILE);
+  const dir = path3.join(home, PROFILES_DIR);
+  const projectsDir = path3.join(home, "content", "projects");
+  const newDefaults = path3.join(projectsDir, DEFAULTS_FILE);
   let documents, machine;
   try {
     documents = readProjectDocuments(home);
@@ -27454,14 +27474,19 @@ function loadProfiles(home) {
   }
   const errors = [];
   const warnings = [];
-  const defaultsFile = fs2.existsSync(newDefaults) ? newDefaults : path2.join(dir, DEFAULTS_FILE);
+  const stateAt = (target) => {
+    const state = pathState(target);
+    if (state === "denied" || state === "blocked") errors.push(`${target}: ${state === "denied" ? "not allowed to read it" : "cannot be read"}`);
+    return state;
+  };
+  const defaultsFile = stateAt(newDefaults) !== "missing" ? newDefaults : path3.join(dir, DEFAULTS_FILE);
   let defaults = null;
   const privateDefaults = machine?.registry.packs?.worktrees;
   if (privateDefaults) {
     const parsed = DefaultsSchema.safeParse(privateDefaults);
     if (parsed.success) defaults = parsed.data;
     else errors.push(formatZod(".dodd/machine.yaml packs.worktrees", parsed.error));
-  } else if (!fs2.existsSync(defaultsFile)) {
+  } else if (!fs3.existsSync(defaultsFile)) {
     errors.push(`${defaultsFile}: missing (it sets wtRoot)`);
   } else {
     try {
@@ -27475,9 +27500,11 @@ function loadProfiles(home) {
   const keys = projectKeys(home);
   for (const { manifest } of documents.canonical) keys?.add(manifest.key);
   const repos = [];
-  const files = fs2.existsSync(dir) ? fs2.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f) && f !== DEFAULTS_FILE).sort().map((f) => ({ file: path2.join(dir, f), key: f.replace(/\.ya?ml$/i, "") })) : [];
+  const dirState = stateAt(dir);
+  if (dirState === "file") errors.push(`${dir}: a file stands where the profiles folder should be`);
+  const files = dirState === "dir" ? fs3.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f) && f !== DEFAULTS_FILE).sort().map((f) => ({ file: path3.join(dir, f), key: f.replace(/\.ya?ml$/i, "") })) : [];
   for (const { directory, data } of documents.legacy) {
-    const file2 = path2.join(home, directory, "project.yaml");
+    const file2 = path3.join(home, directory, "project.yaml");
     const project = data.project;
     if (typeof project !== "string") errors.push(`${file2}: project: must name a task project key`);
     else files.push({ file: file2, key: project, data });
@@ -27485,7 +27512,7 @@ function loadProfiles(home) {
   const seenKeys = /* @__PURE__ */ new Map();
   if (machine) {
     for (const { directory, manifest } of documents.canonical) {
-      const file2 = path2.join(home, directory, "project.yaml");
+      const file2 = path3.join(home, directory, "project.yaml");
       seenKeys.set(manifest.key, file2);
       for (const repo of manifest.repos ?? []) {
         const portable = repo.packs?.worktrees;
@@ -27573,7 +27600,7 @@ function loadProfiles(home) {
     else seen.set(r.name.toLowerCase(), r.file);
     let base = normPath(r.base);
     try {
-      base = normPath(fs2.realpathSync(r.base));
+      base = normPath(fs3.realpathSync(r.base));
     } catch {
     }
     const other = clones.get(base);
@@ -27639,19 +27666,20 @@ function addFolderLines(h) {
 }
 
 // src/wt.ts
-import fs9 from "node:fs";
-import path9 from "node:path";
+import fs11 from "node:fs";
+import path11 from "node:path";
 
 // src/links.ts
 import { spawnSync } from "node:child_process";
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import path4 from "node:path";
 function isLink(file2) {
-  try {
-    return fs3.lstatSync(file2).isSymbolicLink();
-  } catch {
-    return false;
-  }
+  return fs4.lstatSync(file2).isSymbolicLink();
+}
+function isLinkedFolder(dir) {
+  if (isLink(dir)) return true;
+  const name = path4.basename(dir).toLowerCase();
+  return fs4.readdirSync(path4.dirname(dir), { withFileTypes: true }).some((ent) => ent.name.toLowerCase() === name && ent.isSymbolicLink());
 }
 function trackedSymlinks(root, env) {
   const r = spawnSync("git", ["-C", root, "ls-files", "-s", "-z"], { env, encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
@@ -27663,16 +27691,31 @@ function trackedSymlinks(root, env) {
   }
   return out;
 }
+function isGitDirectory(entries) {
+  const names = new Set(entries.map((ent) => ent.name.toLowerCase()));
+  return names.has("head") && names.has("objects") && names.has("refs");
+}
 function findLinks(root, opts = {}) {
   const links = [];
   const opaque = [];
+  const repos = [];
+  const twins = [];
+  const windows = (opts.platform ?? process.platform) === "win32";
   const stack = [root];
+  let dir = root;
   try {
     while (stack.length) {
-      const dir = stack.pop();
-      for (const ent of fs3.readdirSync(dir, { withFileTypes: true })) {
-        const file2 = path3.join(dir, ent.name);
-        const rel = path3.relative(root, file2).split(path3.sep).join("/");
+      dir = stack.pop();
+      fs4.accessSync(dir, fs4.constants.R_OK | fs4.constants.X_OK);
+      const entries = fs4.readdirSync(dir, { withFileTypes: true });
+      if (path4.basename(dir).toLowerCase() !== ".git" && isGitDirectory(entries)) repos.push(path4.relative(root, dir).split(path4.sep).join("/") || ".");
+      const seen = /* @__PURE__ */ new Set();
+      for (const ent of entries) {
+        const file2 = path4.join(dir, ent.name);
+        const rel = path4.relative(root, file2).split(path4.sep).join("/");
+        if (windows && seen.has(ent.name.toLowerCase())) twins.push(rel);
+        seen.add(ent.name.toLowerCase());
+        if (dir !== root && ent.name.toLowerCase() === ".git") repos.push(path4.posix.dirname(rel));
         if (ent.isSymbolicLink()) {
           links.push(rel);
           if (!isLink(file2)) opaque.push(rel);
@@ -27683,28 +27726,37 @@ function findLinks(root, opts = {}) {
       }
     }
   } catch (error62) {
-    return { links, opaque, error: error62.message };
+    const code = error62.code;
+    const where = path4.relative(root, dir).split(path4.sep).join("/") || "the folder itself";
+    return { links, opaque, repos, twins, error: code === "EACCES" || code === "EPERM" ? `can't be read: ${where} (${code})` : error62.message };
   }
   links.sort();
-  if (!links.length) return { links, opaque };
+  repos.sort();
+  if (!links.length) return { links, opaque, repos, twins };
   const tracked = trackedSymlinks(root, opts.env);
-  if (tracked === null) return { links, opaque, error: "could not list the symlinks Git tracks" };
+  if (tracked === null) return { links, opaque, repos, twins, error: "could not list the symlinks Git tracks" };
   const committed = links.filter((l) => tracked.has(l));
-  if ((opts.platform ?? process.platform) === "win32" && committed.length) {
-    return { links, opaque, error: `contains a committed symlink on Windows (${committed.slice(0, 3).join(", ")}); remove it by hand` };
+  if (windows && committed.length) {
+    return { links, opaque, repos, twins, error: `contains a committed symlink on Windows (${committed.slice(0, 3).join(", ")}); remove it by hand` };
   }
-  return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)) };
+  return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)), repos, twins };
+}
+function holdsRepos(repos) {
+  return repos.length ? `another repository or worktree lies inside: ${repos.slice(0, 3).join(", ")}${repos.length > 3 ? `, and ${repos.length - 3} more` : ""}` : null;
 }
 function removeLinks(root, opts = {}) {
   const scan = findLinks(root, opts);
   if (scan.error) return { ok: false, removed: [], problems: [scan.error] };
+  const stopped = holdsRepos(scan.repos) ?? opts.before?.();
+  if (stopped) return { ok: false, removed: [], problems: [], stopped };
   const problems = [];
   const removed = [];
   for (const rel of scan.links) {
-    const file2 = path3.join(root, ...rel.split("/"));
+    const file2 = path4.join(root, ...rel.split("/"));
     try {
-      if (scan.opaque.includes(rel)) fs3.rmdirSync(file2);
-      else fs3.unlinkSync(file2);
+      if (scan.opaque.includes(rel)) fs4.rmdirSync(file2);
+      else if (isLink(file2)) fs4.unlinkSync(file2);
+      else throw new Error("it is no longer a link");
       removed.push(rel);
     } catch (error62) {
       problems.push(`${rel}: ${error62.message}`);
@@ -27713,7 +27765,8 @@ function removeLinks(root, opts = {}) {
   const left = findLinks(root, opts);
   if (left.error) problems.push(`rescan failed: ${left.error}`);
   for (const rel of left.links) if (!problems.some((p) => p.startsWith(`${rel}:`))) problems.push(`${rel}: still a link`);
-  return { ok: problems.length === 0, removed, problems };
+  const late = problems.length ? null : holdsRepos(left.repos) ?? opts.before?.();
+  return late ? { ok: false, removed, problems, stopped: late } : { ok: problems.length === 0, removed, problems };
 }
 
 // src/exec.ts
@@ -27721,6 +27774,7 @@ import { spawnSync as spawnSync2 } from "node:child_process";
 function run(cmd, args, opts = {}) {
   const r = spawnSync2(cmd, args, {
     cwd: opts.cwd,
+    input: opts.input,
     env: opts.env ?? process.env,
     encoding: "utf8",
     windowsHide: true,
@@ -27729,8 +27783,14 @@ function run(cmd, args, opts = {}) {
   if (r.error) return { code: 127, stdout: "", stderr: r.error.message };
   return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
-function git(dir, args, env) {
-  return run("git", ["-C", dir, ...args], { env });
+function git(dir, args, env, input2) {
+  return run("git", ["-C", dir, ...args], { env, input: input2 });
+}
+function gitStatus(dir, args, env = process.env) {
+  const r = git(dir, args, { ...env, LC_ALL: "C" });
+  const line = r.stderr.split(/\r?\n/).find((l) => /permission denied|access is denied|not permitted|could not open|cannot open|failed to open|unable to (?:access|open|read)/i.test(l));
+  if (line) return { out: null, denied: maskText(line).replace(/^(?:warning|error|fatal): /, "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 200) };
+  return { out: r.code === 0 ? r.stdout : null };
 }
 function gitOut(dir, args, env) {
   const r = git(dir, args, env);
@@ -27800,17 +27860,18 @@ function scopeProfiles(profiles) {
 }
 
 // src/records.ts
-import fs4 from "node:fs";
-import path4 from "node:path";
+import { randomUUID } from "node:crypto";
+import fs5 from "node:fs";
+import path5 from "node:path";
 function recordsFile(home) {
-  return path4.join(stateDirOf(home), "worktrees.jsonl");
+  return path5.join(stateDirOf(home), "worktrees.jsonl");
 }
 function ledgerFile(home) {
-  return path4.join(stateDirOf(home), "wt-ledger.jsonl");
+  return path5.join(stateDirOf(home), "wt-ledger.jsonl");
 }
 function appendLine(file2, value) {
-  fs4.mkdirSync(path4.dirname(file2), { recursive: true });
-  fs4.appendFileSync(file2, JSON.stringify(value) + "\n", "utf8");
+  fs5.mkdirSync(path5.dirname(file2), { recursive: true });
+  fs5.appendFileSync(file2, JSON.stringify(value) + "\n", "utf8");
 }
 function appendRecord(home, rec) {
   appendLine(recordsFile(home), rec);
@@ -27818,33 +27879,77 @@ function appendRecord(home, rec) {
 function appendLedger(home, line) {
   appendLine(ledgerFile(home), line);
 }
-function readRecords(home) {
+function readRecords(home, onGap) {
+  return loadRecords(home, onGap) ?? /* @__PURE__ */ new Map();
+}
+function loadRecords(home, onGap) {
   const out = /* @__PURE__ */ new Map();
   let text = "";
   try {
-    text = fs4.readFileSync(recordsFile(home), "utf8");
-  } catch {
-    return out;
+    text = fs5.readFileSync(recordsFile(home), "utf8");
+  } catch (error62) {
+    const code = error62.code;
+    if (code === "ENOENT" && pathState(recordsFile(home)) === "missing") return out;
+    onGap?.(code === "EACCES" || code === "EPERM" ? "denied" : "unreadable");
+    return null;
   }
+  let damaged = false;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
       const rec = JSON.parse(line);
-      if (!rec || typeof rec.path !== "string") continue;
+      if (!rec || typeof rec.path !== "string") {
+        damaged = true;
+        continue;
+      }
       const key = normPath(rec.path);
       if (rec.event === "create") {
         out.set(key, rec);
         continue;
       }
-      const prev = out.get(key);
+      const last = out.get(key);
+      const prev = last && last.event !== "remove" && last.repo === rec.repo ? last : void 0;
       const merged = { ...prev ?? rec, event: rec.event, at: rec.at };
       for (const [k, v] of Object.entries(rec)) if (v !== void 0 && v !== null) merged[k] = v;
       out.set(key, merged);
     } catch {
+      damaged = true;
     }
   }
+  if (damaged) onGap?.("damaged");
   return out;
 }
+function markerFile(dir) {
+  const pointer = /^gitdir: (.+?)\s*$/.exec(fs5.readFileSync(path5.join(dir, ".git"), "utf8"));
+  if (!pointer) throw new Error("not a linked worktree");
+  return path5.join(path5.resolve(dir, pointer[1]), "dodd-wt");
+}
+function writeMarker(dir) {
+  const marker = randomUUID();
+  fs5.writeFileSync(markerFile(dir), `${marker}
+`, { flag: "wx" });
+  return marker;
+}
+function notMadeHere(records, repo, dir) {
+  if (!records) return "the creation records cannot be read";
+  const rec = records.get(normPath(dir));
+  if (!rec || rec.event === "remove") return "no creation record";
+  if (String(rec.repo).toLowerCase() !== repo.toLowerCase()) return "its creation record is for another repository";
+  const created = Date.parse(rec.created ?? "");
+  if (Number.isNaN(created)) return "no creation record";
+  const folder = fs5.statSync(dir, { throwIfNoEntry: false });
+  if (!folder || pathState(path5.join(dir, ".git")) === "missing") return null;
+  let marker;
+  try {
+    marker = fs5.readFileSync(markerFile(dir), "utf8").trim();
+  } catch (error62) {
+    if (error62.code !== "ENOENT") return `${CANT_TELL}its marker can't be read`;
+  }
+  if (marker !== void 0 || rec.marker) return marker === rec.marker ? null : "another worktree was made at this path since its creation record";
+  if (!(folder.birthtimeMs > 0) || folder.birthtimeMs === folder.ctimeMs) return `${CANT_TELL}it has no marker, and this disk keeps no creation times`;
+  return folder.birthtimeMs - created > 6e4 ? "the folder is newer than its creation record" : null;
+}
+var CANT_TELL = "can't tell whether dodd wt made it: ";
 function callerSession(env) {
   if (env.CLAUDE_CODE_SESSION_ID) return { session: env.CLAUDE_CODE_SESSION_ID, harness: "claude" };
   const codex = env.CODEX_THREAD_ID ?? env.CODEX_SESSION_ID;
@@ -27855,13 +27960,13 @@ function callerSession(env) {
 }
 
 // src/review.ts
-import fs6 from "node:fs";
-import path6 from "node:path";
+import fs7 from "node:fs";
+import path7 from "node:path";
 
 // src/verify.ts
 import crypto from "node:crypto";
-import fs5 from "node:fs";
-import path5 from "node:path";
+import fs6 from "node:fs";
+import path6 from "node:path";
 
 // src/glob.ts
 function globToRegExp(glob) {
@@ -27962,8 +28067,8 @@ function levelCovers(have, want) {
 }
 function evidencePaths(home, repo, branch, head) {
   const slug = (branch ?? `detached-${(head ?? "unknown").slice(0, 8)}`).replace(/[\\/:*?"<>|\s]+/g, "-");
-  const dir = path5.join(stateDirOf(home), "verify", repo);
-  return { md: path5.join(dir, `${slug}.md`), json: path5.join(dir, `${slug}.json`) };
+  const dir = path6.join(stateDirOf(home), "verify", repo);
+  return { md: path6.join(dir, `${slug}.md`), json: path6.join(dir, `${slug}.json`) };
 }
 function fingerprint(wt, env) {
   const h = crypto.createHash("sha256");
@@ -27973,13 +28078,13 @@ function fingerprint(wt, env) {
   h.update("\0");
   h.update(git(wt, ["-c", "core.quotepath=off", "diff", "HEAD", "--no-color", "--no-ext-diff", "--binary"], env).stdout);
   for (const rel of untracked(wt, env)) {
-    const abs = path5.join(wt, rel);
+    const abs = path6.join(wt, rel);
     h.update(`\0${rel}\0`);
     try {
-      const st = fs5.statSync(abs);
+      const st = fs6.statSync(abs);
       if (!st.isFile()) continue;
       if (st.size > FINGERPRINT_MAX_BYTES) h.update(`${st.size}:${st.mtimeMs}`);
-      else h.update(fs5.readFileSync(abs));
+      else h.update(fs6.readFileSync(abs));
     } catch {
       h.update("unreadable");
     }
@@ -28051,9 +28156,9 @@ function gamingCheck(wt, baseRef, env, generated = []) {
   for (const rel of untracked(wt, env)) {
     if (!isTestFile(rel)) continue;
     try {
-      const st = fs5.statSync(path5.join(wt, rel));
+      const st = fs6.statSync(path6.join(wt, rel));
       if (!st.isFile() || st.size > FINGERPRINT_MAX_BYTES) continue;
-      for (const l of fs5.readFileSync(path5.join(wt, rel), "utf8").split(/\r?\n/)) push(added, rel.replace(/\\/g, "/"), l);
+      for (const l of fs6.readFileSync(path6.join(wt, rel), "utf8").split(/\r?\n/)) push(added, rel.replace(/\\/g, "/"), l);
     } catch {
     }
   }
@@ -28187,7 +28292,7 @@ function verifyMarkdown(r) {
 }
 function readSidecar(file2) {
   try {
-    const s = JSON.parse(fs5.readFileSync(file2, "utf8"));
+    const s = JSON.parse(fs6.readFileSync(file2, "utf8"));
     return { ...s, level: s.level ?? s.mode ?? "quick" };
   } catch {
     return null;
@@ -28207,8 +28312,8 @@ function freshEvidence(home, repoName, wt, want, env) {
 function verify(args = {}, opts = {}) {
   const c = context(opts);
   const mode = args.mode ?? "quick";
-  const top = gitOut(path5.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
-  const abs = path5.resolve(top ?? args.path ?? process.cwd());
+  const top = gitOut(path6.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
+  const abs = path6.resolve(top ?? args.path ?? process.cwd());
   const repo = repoForPath(c, abs);
   const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
   const headBefore = gitOut(abs, ["rev-parse", "HEAD"], c.env);
@@ -28341,7 +28446,7 @@ ${r.stderr}` : ""}`, VERIFY_TAIL_LINES),
     checkPin
   };
   const markdown = verifyMarkdown(base);
-  fs5.mkdirSync(path5.dirname(files.md), { recursive: true });
+  fs6.mkdirSync(path6.dirname(files.md), { recursive: true });
   writeFileAtomic(files.md, markdown);
   const sidecar = {
     fingerprint: fp,
@@ -28447,8 +28552,8 @@ function changedFiles(wt, mergeBase, env) {
   for (const rel of others) {
     let added = 0;
     try {
-      const st = fs6.statSync(path6.join(wt, rel));
-      if (st.isFile() && st.size < 2 * 1024 * 1024) added = fs6.readFileSync(path6.join(wt, rel), "utf8").split(/\r?\n/).filter((l, i, a) => i < a.length - 1 || l !== "").length;
+      const st = fs7.statSync(path7.join(wt, rel));
+      if (st.isFile() && st.size < 2 * 1024 * 1024) added = fs7.readFileSync(path7.join(wt, rel), "utf8").split(/\r?\n/).filter((l, i, a) => i < a.length - 1 || l !== "").length;
     } catch {
     }
     files.push({ path: rel.replace(/\\/g, "/"), status: "A", added, deleted: 0 });
@@ -28457,8 +28562,8 @@ function changedFiles(wt, mergeBase, env) {
 }
 function reviewTier(args = {}, opts = {}) {
   const c = context(opts);
-  const top = gitOut(path6.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
-  const abs = path6.resolve(top ?? args.path ?? process.cwd());
+  const top = gitOut(path7.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
+  const abs = path7.resolve(top ?? args.path ?? process.cwd());
   const repo = repoForPath(c, abs);
   const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
   const mergeBase = mergeBaseOf(abs, repo.baseRef, c.env);
@@ -28479,8 +28584,8 @@ function reviewMarkdown(t, reviewer) {
 }
 
 // src/presence.ts
-import fs7 from "node:fs";
-import path7 from "node:path";
+import fs8 from "node:fs";
+import path8 from "node:path";
 var LANDED_MAX = 5;
 function nextLanded(prev, entry) {
   const old = Array.isArray(prev) ? prev.filter((x) => x && typeof x.pr === "string" && x.pr !== entry.pr) : [];
@@ -28493,7 +28598,7 @@ function notePresence(u) {
     const stateDir = stateDirOf(u.home);
     const prev = readPresence(stateDir, session);
     if (!prev) return false;
-    const worktree = gitInfo(u.worktree).worktree ?? path7.resolve(u.worktree);
+    const worktree = gitInfo(u.worktree).worktree ?? path8.resolve(u.worktree);
     const patch = { worktree, branch: u.branch };
     if (u.pr) patch.landed = nextLanded(prev.landed, { branch: u.branch, pr: u.pr, at: u.at });
     if (!patchPresence(stateDir, session, patch)) return false;
@@ -28508,9 +28613,9 @@ function notePresence(u) {
         pr: u.pr,
         branch: u.branch
       };
-      const dir = path7.join(stateDir, "activity");
-      fs7.mkdirSync(dir, { recursive: true });
-      fs7.appendFileSync(path7.join(dir, `${u.at.slice(0, 7)}.jsonl`), `${JSON.stringify(line)}
+      const dir = path8.join(stateDir, "activity");
+      fs8.mkdirSync(dir, { recursive: true });
+      fs8.appendFileSync(path8.join(dir, `${u.at.slice(0, 7)}.jsonl`), `${JSON.stringify(line)}
 `);
     }
     return true;
@@ -28520,19 +28625,193 @@ function notePresence(u) {
 }
 
 // src/residual.ts
-import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
-import fs8 from "node:fs";
-import path8 from "node:path";
+import { createHash, randomUUID as randomUUID2 } from "node:crypto";
+import { spawn, spawnSync as spawnSync3 } from "node:child_process";
+import fs10 from "node:fs";
+import path10 from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-var MAX_ENTRIES = 25e3;
+
+// src/provider.ts
+var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
+var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
+var MAX_SCAN_BYTES = 5 * 1024 * 1024;
+var psQuote = (s) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
+var shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+function quotePath(p) {
+  const slashed = p.replace(/\\/g, "/");
+  if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
+  if (!/['\u2018-\u201b]/.test(slashed)) return `'${slashed}'`;
+  if (!/[$`!"\u201c-\u201e]/.test(slashed)) return `"${slashed}"`;
+  return process.platform === "win32" ? psQuote(slashed) : shQuote(slashed);
+}
+
+// src/unsaved.ts
+import fs9 from "node:fs";
+import path9 from "node:path";
+var REBUILT = /* @__PURE__ */ new Set([
+  "node_modules",
+  "dist",
+  "build",
+  "out",
+  "target",
+  "coverage",
+  ".cache",
+  ".next",
+  ".nuxt",
+  ".svelte-kit",
+  ".turbo",
+  ".vite",
+  ".parcel-cache",
+  ".nyc_output",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".venv",
+  "venv",
+  ".gradle",
+  ".playwright-mcp",
+  "test-results",
+  "playwright-report"
+]);
+var rebuiltFolder = (name) => REBUILT.has(name.toLowerCase()) || /^\.next-/i.test(name);
+var TOOL_ONLY = /* @__PURE__ */ new Set(["node_modules", "__pycache__"]);
+function ruleNames(pattern, name) {
+  const last = pattern.toLowerCase().replace(/\/$/, "").split("/").pop().replace(/\[([a-z])\1\]/g, "$1");
+  return last === name.toLowerCase() || /^\.next-/i.test(name) && last.startsWith(".next");
+}
+function rebuiltByRule(dir, rels, longNames, env) {
+  const out = /* @__PURE__ */ new Set();
+  const anyName = (rel) => path9.posix.join(path9.posix.dirname(rel), "dodd-wt-any-name/");
+  const named = rels.filter((rel) => rebuiltFolder(path9.posix.basename(rel)));
+  if (!named.length) return out;
+  const r = git(dir, [...longNames, "check-ignore", "-v", "-z", "--stdin"], env, named.flatMap((rel) => [rel, anyName(rel)]).join("\0") + "\0");
+  if (r.code !== 0) return out;
+  const fields = r.stdout.split("\0");
+  const rule = /* @__PURE__ */ new Map();
+  for (let i = 0; i + 3 < fields.length; i += 4) if (!fields[i + 2].startsWith("!")) rule.set(fields[i + 3], fields[i + 2]);
+  for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path9.posix.basename(rel))) out.add(rel);
+  return out;
+}
+var rebuiltFile = (name) => /\.(tsbuildinfo|pyc)$/i.test(name) || /^(\.ds_store|thumbs\.db|desktop\.ini|\.eslintcache)$/i.test(name);
+function unchangedCopy(repo, dir, rel) {
+  const file2 = path9.resolve(dir, rel);
+  return repo.copy.some((cp) => {
+    if (path9.relative(path9.resolve(dir, cp.to), file2) !== "") return false;
+    try {
+      return fs9.readFileSync(path9.resolve(repo.base, cp.from)).equals(fs9.readFileSync(file2));
+    } catch {
+      return false;
+    }
+  });
+}
+function ignoredFiles(repo, dir, links, longNames, env) {
+  const r = gitStatus(dir, [...longNames, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"], env);
+  if (r.out === null) return { reason: r.denied ? `can't be read: ${r.denied}` : "git state unreadable", rebuilt: [] };
+  const isLink2 = new Set(links);
+  const lost = [];
+  const rebuilt = [];
+  const entries = r.out.split("\0").filter((line) => line.startsWith("!! ")).map((line) => line.slice(3).replace(/\/$/, ""));
+  const byRule = rebuiltByRule(dir, entries, longNames, env);
+  const visit2 = (rel, folder) => {
+    if (isLink2.has(rel)) return;
+    const name = path9.posix.basename(rel);
+    if (!folder) {
+      if (!rebuiltFile(name) && !unchangedCopy(repo, dir, rel)) lost.push(rel);
+      return;
+    }
+    if (TOOL_ONLY.has(name.toLowerCase()) || byRule.has(rel)) {
+      rebuilt.push(rel);
+      return;
+    }
+    for (const ent of fs9.readdirSync(path9.join(dir, rel), { withFileTypes: true })) {
+      if (!ent.isSymbolicLink()) visit2(`${rel}/${ent.name}`, ent.isDirectory());
+    }
+  };
+  try {
+    for (const rel of entries) {
+      const info = fs9.lstatSync(path9.join(dir, rel), { throwIfNoEntry: false });
+      if (info && !info.isSymbolicLink()) visit2(rel, info.isDirectory());
+    }
+  } catch (error62) {
+    return { reason: `can't be read: its ignored files (${error62.code ?? "unknown error"})`, rebuilt };
+  }
+  return { reason: lost.length ? `ignored files that would be lost (${lost.length}): ${lost.slice(0, 3).join(", ")}${lost.length > 3 ? ", ..." : ""}` : null, rebuilt };
+}
+function stashReason(dir, common, branch, head, env) {
+  const out = gitOut(dir, ["stash", "list", "--format=%P %gs"], env);
+  let there = gitOut(dir, ["rev-parse", "--verify", "--quiet", "refs/stash"], env) !== null;
+  for (const file2 of ["refs/stash", "logs/refs/stash"]) {
+    try {
+      there = fs9.readFileSync(path9.join(common, file2)).length > 0 || there;
+    } catch (error62) {
+      if (error62.code !== "ENOENT") return "can't be read: the stash";
+    }
+  }
+  if (out === null || there && !out) return "can't be read: the stash";
+  const mine = out.split(/\r?\n/).filter((line) => {
+    const m = /^([0-9a-f]+)(?: [0-9a-f]+)* (?:WIP on|On) (\(no branch\)|[^:]+):/.exec(line);
+    return m && m[2] !== "(no branch)" ? m[2] === branch : line.split(" ")[0] === head;
+  });
+  return mine.length ? `stashed work from this branch (${mine.length}): git stash list` : null;
+}
+function logReason(dir, admin, branch, env) {
+  let text;
+  try {
+    text = fs9.readFileSync(path9.join(admin, "logs", "HEAD"), "utf8");
+  } catch (error62) {
+    return error62.code === "ENOENT" ? null : "can't be read: the worktree's own log";
+  }
+  const copied = /^(?:rebase(?: -i)?|pull\b.*) \((?:pick|squash|fixup|start|finish|reset)\)/;
+  const ids = /* @__PURE__ */ new Set();
+  for (const line of text.split("\n")) {
+    const m = /^[0-9a-f]+ ([0-9a-f]{40,64}) [^\t]*(?:\t(.*))?$/.exec(line);
+    if (m && !/^0+$/.test(m[1]) && !copied.test(m[2] ?? "")) ids.add(m[1]);
+  }
+  if (!ids.size) return null;
+  const known = branch ? gitOut(dir, ["reflog", "show", "--format=%H", `refs/heads/${branch}`], env) : "";
+  const input2 = [...ids, ...(known ?? "").split(/\r?\n/).filter(Boolean).map((id) => `^${id}`)].join("\n") + "\n";
+  const r = git(dir, ["rev-list", "--ignore-missing", "--stdin", "--not", "--all"], env, input2);
+  if (r.code !== 0) return "can't be read: the commits in the worktree's own log";
+  const only = r.stdout.split(/\r?\n/).filter(Boolean);
+  return only.length ? `commits that only this worktree's log knows (${only.length}): keep them with git branch <name> ${only[0].slice(0, 12)}` : null;
+}
+var UNFINISHED = [
+  ["rebase-merge", "rebase"],
+  ["rebase-apply", "rebase"],
+  ["MERGE_HEAD", "merge"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  ["sequencer", "cherry-pick or revert"],
+  ["BISECT_LOG", "bisect"]
+];
+function unfinished(admin) {
+  const found = UNFINISHED.find(([name]) => fs9.existsSync(path9.join(admin, name)));
+  return found ? `a ${found[1]} is not finished` : null;
+}
+function unsavedReason(repo, e, links, longNames, env) {
+  const [admin, common] = (gitOut(e.path, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], env) ?? "").split(/\r?\n/);
+  if (!admin || !common) return { reason: "git state unreadable", rebuilt: [] };
+  const reason = unfinished(admin) ?? stashReason(e.path, common, e.branch, e.head, env) ?? logReason(e.path, admin, e.branch, env);
+  return reason ? { reason, rebuilt: [] } : ignoredFiles(repo, e.path, links, longNames, env);
+}
+
+// src/residual.ts
+var MAX_ENTRIES = 1e5;
 var MAX_DEPTH = 64;
-var entrySchema = external_exports.object({ name: external_exports.string(), directory: external_exports.boolean(), identity: external_exports.string() });
+var entrySchema = external_exports.object({ name: external_exports.string(), directory: external_exports.boolean(), identity: external_exports.string(), file: external_exports.string().optional() });
 var evidenceSchema = external_exports.object({
   version: external_exports.literal(1),
   attempt: external_exports.string().uuid(),
-  state: external_exports.enum(["prepared", "deregistered"]),
+  // removing: Git was about to start. When it stays so, the run was cut off, and Git may still list the worktree.
+  state: external_exports.enum(["prepared", "removing", "deregistered"]),
+  /** The worktree's commit; missing in evidence of an older version. */
+  head: external_exports.string().optional(),
+  /** Its branch, null without one; for the texts only. Missing in evidence of an older version, like `pid`. */
+  branch: external_exports.string().nullable().optional(),
+  /** The process that saved this. */
+  pid: external_exports.number().optional(),
   target: external_exports.string(),
   root: external_exports.string(),
   repo: external_exports.string(),
@@ -28543,35 +28822,36 @@ var evidenceSchema = external_exports.object({
 });
 function evidenceFile(c, target) {
   const key = createHash("sha256").update(normPath(target)).digest("hex");
-  return path8.join(stateDirOf(c.home), "wt", "residual", key + ".json");
+  return path10.join(stateDirOf(c.home), "wt", "residual", key + ".json");
 }
 function stat(file2) {
   try {
-    return fs8.lstatSync(file2, { bigint: true });
+    return fs10.lstatSync(file2, { bigint: true });
   } catch (error62) {
     if (error62.code === "ENOENT") return null;
     throw error62;
   }
 }
+var shown = (name) => name.replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ") || "the folder itself";
 function under(child, parent) {
   return normPath(child).startsWith(normPath(parent) + "/");
 }
 function canonicalDirectory(dir) {
   const info = stat(dir);
-  const real = info?.isDirectory() ? fs8.realpathSync.native(dir) : null;
+  const real = info?.isDirectory() ? fs10.realpathSync.native(dir) : null;
   if (!real || !samePath(real, dir)) {
-    throw new Error("directory is missing, redirected, or not canonical");
+    throw new Error("the folder is a link or is reached through one, or its path is not written as on the disk");
   }
   return real;
 }
 function scope2(c, target) {
-  const root = path8.resolve(c.profiles.defaults.wtRoot);
-  if (!under(target, root)) throw new Error("path is outside the configured worktree root");
+  const root = path10.resolve(c.profiles.defaults.wtRoot);
+  if (!under(target, root)) throw new Error("the folder is outside the worktree root");
   for (const repo of c.profiles.repos) {
     for (const configured2 of [repo.base, ...repo.protected]) {
-      const real = stat(configured2) ? fs8.realpathSync.native(configured2) : configured2;
+      const real = stat(configured2) ? fs10.realpathSync.native(configured2) : configured2;
       if ([configured2, real].some((dir) => samePath(dir, target) || under(dir, target) || under(target, dir))) {
-        throw new Error("path overlaps a base or protected checkout");
+        throw new Error("the folder holds a base or protected checkout, or lies in one");
       }
     }
   }
@@ -28579,47 +28859,49 @@ function scope2(c, target) {
 }
 function gitDirectory(c, cwd, flag) {
   const dir = gitOut(cwd, ["rev-parse", "--path-format=absolute", flag], c.env);
-  if (!dir || !path8.isAbsolute(dir)) throw new Error("cannot verify repository identity");
-  return fs8.realpathSync.native(dir);
+  if (!dir || !path10.isAbsolute(dir)) throw new Error("Git can't say which repository the folder belongs to");
+  return fs10.realpathSync.native(dir);
 }
 function registrations(c, repo) {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
   const paths = listed.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice(9));
-  if (listed.code !== 0 || !paths.length || paths.some((dir) => !path8.isAbsolute(dir))) {
-    throw new Error("cannot verify Git worktree registrations");
+  if (listed.code !== 0 || !paths.length || paths.some((dir) => !path10.isAbsolute(dir))) {
+    throw new Error("Git could not list its worktrees");
   }
   return paths;
 }
 function isRegistered(c, repo, target) {
-  return registrations(c, repo).some((dir) => samePath(dir, target) || stat(dir) !== null && samePath(fs8.realpathSync.native(dir), target));
+  return registrations(c, repo).some((dir) => samePath(dir, target) || stat(dir) !== null && samePath(fs10.realpathSync.native(dir), target));
 }
-function identity(info) {
-  if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("filesystem identity is unavailable");
+function identity(info, shared) {
+  if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("this disk keeps no file numbers or creation times");
   const id = [info.dev, info.ino, info.birthtimeNs];
-  if (!info.isDirectory()) id.push(info.size, info.mtimeNs, info.ctimeNs);
-  return id.join(":");
+  if (!info.isDirectory()) id.push(info.size, info.mtimeNs);
+  return [...id, ...info.isDirectory() ? [] : [shared ? "*" : info.ctimeNs]].join(":");
 }
-function inventory(target, beforeGit = false) {
+function inventory(target, { links, previous: previous2 }) {
+  const skip = new Set(links);
   const entries = [];
   const seen = /* @__PURE__ */ new Set();
   function visit2(file2, depth) {
-    if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error("directory exceeds recovery inventory limits");
+    if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error(`the folder has more than ${MAX_ENTRIES} entries or ${MAX_DEPTH} levels`);
     const info = stat(file2);
-    if (beforeGit && depth === 1 && path8.basename(file2) === "node_modules" && info?.isSymbolicLink()) return;
-    if (!info || !info.isDirectory() && !info.isFile() || !samePath(fs8.realpathSync.native(file2), file2)) {
-      throw new Error("directory contains a link, redirection, or unsupported entry");
+    const name = path10.relative(target, file2);
+    if (links && (info?.isSymbolicLink() || skip.has(name.replace(/\\/g, "/")))) return;
+    if (!info || !info.isDirectory() && !info.isFile() || !samePath(fs10.realpathSync.native(file2), file2)) {
+      throw new Error(`it holds a link or a special file: ${shown(name)}`);
     }
-    if (info.isFile() && info.nlink !== 1n) throw new Error("directory contains a hard-linked file");
-    const name = path8.relative(target, file2);
+    const shared = info.isFile() && (previous2 ? previous2.get(name)?.identity.endsWith(":*") === true : info.nlink > 1n || !(info.mode & 0o200n));
+    if (info.isFile() && info.nlink !== 1n && !shared) throw new Error(`a file got another name since the cleanup: ${shown(name)}`);
     const key = normPath(file2);
-    if (seen.has(key)) throw new Error("ambiguous filenames in recovery inventory");
+    if (seen.has(key)) throw new Error(`two names differ only in upper and lower case: ${shown(name)}`);
     seen.add(key);
-    entries.push({ name, directory: info.isDirectory(), identity: identity(info) });
+    entries.push({ name, directory: info.isDirectory(), identity: identity(info, shared) });
     if (info.isDirectory()) {
-      const dir = fs8.opendirSync(file2);
+      const dir = fs10.opendirSync(file2);
       try {
         for (let child = dir.readSync(); child; child = dir.readSync()) {
-          visit2(path8.join(file2, child.name), depth + 1);
+          visit2(path10.join(file2, child.name), depth + 1);
         }
       } finally {
         dir.closeSync();
@@ -28629,69 +28911,186 @@ function inventory(target, beforeGit = false) {
   visit2(target, 0);
   return entries;
 }
-function prepareResidual(c, repo, e) {
+function helper() {
+  const { SystemRoot, TEMP, TMP } = process.env;
+  if (!SystemRoot || !path10.isAbsolute(SystemRoot)) throw new Error("Windows PowerShell was not found");
+  const system = path10.join(SystemRoot, "System32");
+  return {
+    host: path10.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
+    options: { cwd: system, windowsHide: true, timeout: 3e5, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } }
+  };
+}
+function refusal(text) {
+  const said = text.trim();
+  if (!/^[a-zA-Z0-9 (),-]{1,100}$/.test(said)) return "Windows PowerShell could not run the delete step, or it was stopped";
+  if (/Win32 32\b/.test(said)) return "a program has the folder or a file in it open: close it, then try again";
+  if (/Win32 5\b/.test(said)) return "Windows does not give the rights to a file in it";
+  if (/identity|file ID|link count|directory entry|inventory changed/.test(said)) return "a file or folder in it is new or changed since the cleanup";
+  return `Windows refused it: ${said}`;
+}
+var ntfs = /* @__PURE__ */ new Set();
+function addFileIds(root, target, entries) {
+  const volume = stat(target).dev;
+  if (ntfs.has(volume)) return;
+  const { host, args, options } = helper();
+  const r = spawnSync3(host, args, { ...options, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, input: JSON.stringify({ root, target, identify: true, entries }) + "\n" });
+  const [system, ...ids] = String(r.stdout ?? "").trim().split(/\r?\n/);
+  if (r.status !== 0 || system !== "NTFS" && (system !== "ReFS" || ids.length !== entries.length || !ids.every((id) => /^[0-9a-f]{32}$/.test(id)))) {
+    throw new Error(refusal(String(r.stderr ?? "")));
+  }
+  if (system === "NTFS") ntfs.add(volume);
+  else entries.forEach((entry, i) => {
+    entry.file = ids[i];
+  });
+}
+function prepareResidual(c, repo, e, links) {
   const root = scope2(c, e.path);
   const target = canonicalDirectory(e.path);
   const common = gitDirectory(c, repo.base, "--git-common-dir");
   const admin = gitDirectory(c, target, "--git-dir");
-  if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) || !samePath(path8.dirname(admin), path8.join(common, "worktrees")) || !isRegistered(c, repo, target) || !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) || !samePath(path8.resolve(admin, fs8.readFileSync(path8.join(admin, "gitdir"), "utf8").trim()), path8.join(target, ".git"))) {
-    throw new Error("Git does not confirm that this directory belongs to the profiled repository");
+  if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) || !samePath(path10.dirname(admin), path10.join(common, "worktrees")) || !isRegistered(c, repo, target) || !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) || !samePath(path10.resolve(admin, fs10.readFileSync(path10.join(admin, "gitdir"), "utf8").trim()), path10.join(target, ".git"))) {
+    throw new Error("Git does not confirm that the folder belongs to this repository");
   }
   const evidence = {
     version: 1,
-    attempt: randomUUID(),
+    attempt: randomUUID2(),
     state: "prepared",
     target,
     root,
     repo: repo.name,
     common,
-    commonIdentity: identity(fs8.lstatSync(common, { bigint: true })),
+    commonIdentity: identity(fs10.lstatSync(common, { bigint: true }), false),
     admin,
-    entries: inventory(target, true)
+    head: e.head,
+    branch: e.branch,
+    pid: process.pid,
+    entries: inventory(target, { links })
   };
+  addFileIds(root, target, evidence.entries);
   writeFileAtomic(evidenceFile(c, target), JSON.stringify(evidence));
   return evidence;
 }
-function clearResidualEvidence(c, target) {
-  fs8.rmSync(evidenceFile(c, target), { force: true });
+function markRemoving(c, evidence) {
+  evidence.state = "removing";
+  writeFileAtomic(evidenceFile(c, evidence.target), JSON.stringify(evidence));
+}
+var someGone = (evidence) => evidence.entries.some((entry) => !stat(path10.join(evidence.target, entry.name)));
+var homeFlag = (c) => c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
+var recoverCommand = (c, target) => `dodd wt cleanup --recover ${quotePath(target)}${homeFlag(c)}`;
+var TWICE = "This command shows what would go. Add --yes to delete it: ";
+function cutOffReason(c, target) {
+  if (process.platform !== "win32") return null;
+  try {
+    if (!stat(target)) return null;
+    const state = readEvidence(c, target)?.state;
+    return state === "removing" || state === "deregistered" ? `an earlier removal was cut off. ${TWICE}${recoverCommand(c, target)}` : null;
+  } catch {
+    return null;
+  }
+}
+function clearResidualEvidence(c, target, attempt) {
+  if (attempt) {
+    try {
+      if (readEvidence(c, target)?.attempt !== attempt) return;
+    } catch {
+      return;
+    }
+  }
+  fs10.rmSync(evidenceFile(c, target), { force: true });
+}
+function anotherRun(c, target) {
+  try {
+    const pid = readEvidence(c, target)?.pid;
+    if (!pid || pid === process.pid || Date.now() - fs10.statSync(evidenceFile(c, target)).mtimeMs > 36e5) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch (error62) {
+    return error62.code === "EPERM";
+  }
 }
 function recordRemovalOutcome(c, repo, evidence) {
   if (isRegistered(c, repo, evidence.target) || stat(evidence.admin)) return false;
   const file2 = evidenceFile(c, evidence.target);
-  if (readEvidence(c, evidence.target)?.attempt !== evidence.attempt) throw new Error("cleanup evidence changed during Git removal");
+  if (readEvidence(c, evidence.target)?.attempt !== evidence.attempt) throw new Error("another cleanup worked on the same folder");
   if (stat(evidence.target)) {
+    for (const entry of evidence.entries) {
+      if (!entry.file || entry.directory || entry.identity.endsWith(":*")) continue;
+      const info = stat(path10.join(evidence.target, entry.name));
+      if (info?.isFile() && identity(info, true) === entry.identity.replace(/[^:]+$/, "*")) entry.identity = identity(info, false);
+    }
     writeFileAtomic(file2, JSON.stringify({ ...evidence, state: "deregistered" }));
   } else {
-    fs8.unlinkSync(file2);
+    fs10.unlinkSync(file2);
   }
   return true;
+}
+function leftoverNote(c, target, noRecovery) {
+  let files = 0;
+  let first = "";
+  const walk = (dir) => {
+    let entries = [];
+    try {
+      entries = fs10.readdirSync(dir, { withFileTypes: true });
+    } catch {
+    }
+    for (const entry of entries) {
+      const file2 = path10.join(dir, entry.name);
+      if (entry.isDirectory()) walk(file2);
+      else if (!files++) first = path10.relative(target, file2).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ");
+    }
+  };
+  walk(target);
+  const stayed = files ? `${files} file${files === 1 ? "" : "s"} stayed in ${target}, the first is ${first}` : `empty folders stayed in ${target}`;
+  const windows = process.platform === "win32";
+  const why = windows ? noRecovery : "it is for Windows";
+  const rd = `$env:WT_LEFT = ${psQuote(path10.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
+  const next = !why ? `. ${TWICE}${recoverCommand(c, target)}` : `, then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
+  return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it${next}`;
 }
 function readEvidence(c, target) {
   const file2 = evidenceFile(c, target);
   const info = stat(file2);
   if (!info) return null;
-  if (!info.isFile() || info.size > 16000000n) throw new Error("unsupported recovery evidence file");
-  return evidenceSchema.parse(JSON.parse(fs8.readFileSync(file2, "utf8")));
+  if (!info.isFile() || info.size > 64000000n) throw new Error("the file list that cleanup saved can't be read");
+  return evidenceSchema.parse(JSON.parse(fs10.readFileSync(file2, "utf8")));
 }
-function assertDeregistered(c, evidence, repo) {
-  const common = gitDirectory(c, repo.base, "--git-common-dir");
-  if (!samePath(common, evidence.common) || !samePath(path8.dirname(evidence.admin), path8.join(common, "worktrees")) || identity(fs8.lstatSync(common, { bigint: true })) !== evidence.commonIdentity) {
-    throw new Error("recorded repository identity does not match the current profile");
+function assertCutOff(c, evidence, repo) {
+  const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
+  const entry = listed.code !== 0 ? void 0 : listed.stdout.split("\0\0").map((text) => text.split("\0")).find(([first]) => first?.startsWith("worktree ") && samePath(first.slice(9), evidence.target));
+  if (!entry || entry.some((field) => /^locked(?: |$)/.test(field)) || stat(path10.join(evidence.admin, "locked"))) {
+    throw new Error("Git has locked the worktree, or does not list it as before");
   }
-  if (isRegistered(c, repo, evidence.target) || stat(evidence.admin)) {
-    throw new Error("the worktree is still registered with Git");
+  const own2 = ["--git-dir", evidence.admin, "--work-tree", evidence.target];
+  if (!evidence.head || gitOut(repo.base, [...own2, "rev-parse", "--verify", "HEAD"], c.env) !== evidence.head) throw new Error("the worktree's commit changed since the removal");
+  if (git(repo.base, [...own2, "diff-index", "--cached", "--quiet", evidence.head], c.env).code !== 0) throw new Error("the worktree has staged changes");
+  const open2 = unfinished(evidence.admin);
+  if (open2) throw new Error(open2);
+}
+function assertRemoval(c, evidence, repo) {
+  assertSameRepository(c, evidence, repo);
+  const listed = isRegistered(c, repo, evidence.target) || stat(evidence.admin) !== null;
+  if (!listed) return false;
+  if (evidence.state !== "removing") throw new Error("Git still lists it as a worktree");
+  assertCutOff(c, evidence, repo);
+  return true;
+}
+function assertSameRepository(c, evidence, repo) {
+  const common = gitDirectory(c, repo.base, "--git-common-dir");
+  if (!samePath(common, evidence.common) || !samePath(path10.dirname(evidence.admin), path10.join(common, "worktrees")) || identity(fs10.lstatSync(common, { bigint: true }), false) !== evidence.commonIdentity) {
+    throw new Error("the repository in the profile is not the one that cleanup worked in");
   }
 }
 function assertIdle(c, target) {
   const overlaps = (dir2) => {
-    const real = stat(dir2) ? fs8.realpathSync.native(dir2) : dir2;
+    const real = stat(dir2) ? fs10.realpathSync.native(dir2) : dir2;
     return [dir2, real].some((p) => samePath(p, target) || under(p, target));
   };
   if (overlaps(process.cwd())) throw new Error("the current process is using this worktree");
   const dir = presenceDir(stateDirOf(c.home));
   if (!stat(dir)) return;
-  for (const name of fs8.readdirSync(dir).filter((name2) => name2.endsWith(".json"))) {
-    const rec = JSON.parse(fs8.readFileSync(path8.join(dir, name), "utf8"));
+  for (const name of fs10.readdirSync(dir).filter((name2) => name2.endsWith(".json"))) {
+    const rec = JSON.parse(fs10.readFileSync(path10.join(dir, name), "utf8"));
     if (typeof rec?.worktree !== "string" || rec.lastEvent === "stop") continue;
     const state = presenceState(rec, c.now().getTime());
     if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using this worktree");
@@ -28699,28 +29098,20 @@ function assertIdle(c, target) {
 }
 function verifiedInventory(target, evidence) {
   const previous2 = new Map(evidence.entries.map((entry) => [entry.name, entry]));
-  if (previous2.size !== evidence.entries.length) throw new Error("ambiguous recovery inventory");
-  const entries = inventory(target);
+  if (previous2.size !== evidence.entries.length) throw new Error("the file list that cleanup saved is damaged");
+  const entries = inventory(target, { previous: previous2 });
   for (const entry of entries) {
     const before = previous2.get(entry.name);
     if (!before || entry.directory !== before.directory || entry.identity !== before.identity) {
-      throw new Error("directory or entry is new, changed, or has a different filesystem identity");
+      throw new Error(`new or changed since the cleanup: ${shown(entry.name)}`);
     }
+    entry.file = before.file;
   }
   return entries;
 }
 async function removePinned(root, target, entries, confirm) {
-  const { SystemRoot, TEMP, TMP } = process.env;
-  if (!SystemRoot || !path8.isAbsolute(SystemRoot)) throw new Error("Windows backend unavailable");
-  const system = path8.join(SystemRoot, "System32");
-  const host = path8.join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
-  const helper = fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url));
-  const child = spawn(host, ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", helper], {
-    cwd: system,
-    windowsHide: true,
-    timeout: 12e4,
-    env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system }
-  });
+  const { host, args, options } = helper();
+  const child = spawn(host, args, { ...options, stdio: "pipe" });
   const closed = new Promise((resolve) => child.once("close", resolve));
   child.on("error", () => {
   });
@@ -28743,11 +29134,11 @@ async function removePinned(root, target, entries, confirm) {
       } else if (pinned && !removed && line === "removed") {
         removed = true;
       } else {
-        throw new Error("unexpected Windows backend response");
+        throw new Error("the Windows delete step answered something unexpected");
       }
     }
     if (await closed !== 0 || !removed) {
-      throw new Error(/^[a-zA-Z0-9 (),]{1,100}$/.test(reason.trim()) ? reason.trim() : "safe Windows deletion backend unavailable or interrupted");
+      throw new Error(refusal(reason));
     }
   } finally {
     lines.close();
@@ -28756,29 +29147,36 @@ async function removePinned(root, target, entries, confirm) {
   }
 }
 async function recoverResidual(c, requested, yes) {
-  const target = path8.resolve(requested);
+  const target = path10.resolve(requested);
   const result = (status2, message) => ({ path: target, dryRun: !yes, status: status2, message });
   try {
-    if (process.platform !== "win32") throw new Error("residual recovery is supported on Windows only");
+    if (process.platform !== "win32") throw new Error("--recover works on Windows only");
     const root = scope2(c, target);
-    canonicalDirectory(path8.dirname(target));
-    if (!stat(target)) return result("absent", "directory is already absent");
+    canonicalDirectory(path10.dirname(target));
+    if (!stat(target)) return result("absent", "the folder is already gone");
     canonicalDirectory(target);
     const evidence = readEvidence(c, target);
-    if (!evidence || evidence.state !== "deregistered") throw new Error("no persisted pre-removal identity with confirmed Git deregistration");
+    if (!evidence || evidence.state === "prepared") throw new Error("no cleanup has started to delete this folder, so nothing shows which files belong to it. If you don't need it, delete it by hand");
     const repo = c.profiles.repos.find((candidate) => candidate.name === evidence.repo && candidate.worktrees);
-    if (!repo || !samePath(evidence.target, target) || !samePath(evidence.root, root)) throw new Error("recorded recovery scope does not match");
-    assertDeregistered(c, evidence, repo);
+    if (!repo || !samePath(evidence.target, target) || !samePath(evidence.root, root)) throw new Error("the profile or the worktree root changed since the cleanup");
+    const listed = assertRemoval(c, evidence, repo);
     assertIdle(c, target);
-    const entries = verifiedInventory(target, evidence);
-    if (!yes) return result("ready", "verified residual inventory and Git deregistration (Windows file sharing checked on apply)");
-    await removePinned(root, target, entries, () => {
-      assertDeregistered(c, evidence, repo);
+    const entries = verifiedInventory(evidence.target, evidence);
+    if (listed && entries.length === evidence.entries.length) throw new Error("nothing is missing from the worktree: run cleanup again");
+    const files = entries.filter((entry) => !entry.directory).length;
+    const what = `the folder and the ${files} file${files === 1 ? "" : "s"} left in it`;
+    const branch = evidence.branch ? `The branch ${evidence.branch} stays.` : evidence.branch === null ? "It had no branch." : "Its branch stays.";
+    if (!yes) return result("ready", `with --yes this deletes ${what}. Every file is as the cleanup left it. ${branch}`);
+    await removePinned(root, evidence.target, entries, () => {
+      if (assertRemoval(c, evidence, repo) !== listed) throw new Error("Git's list of worktrees changed during recovery");
       assertIdle(c, target);
-      if (JSON.stringify(readEvidence(c, target)) !== JSON.stringify(evidence)) throw new Error("cleanup evidence changed during recovery");
+      if (JSON.stringify(readEvidence(c, target)) !== JSON.stringify(evidence)) throw new Error("another cleanup worked on the same folder");
     });
-    if (stat(target)) throw new Error("directory still present after handle disposition");
-    return result("removed", "verified residual directory removed by handle");
+    if (stat(target)) throw new Error("the folder is still there");
+    clearResidualEvidence(c, target, evidence.attempt);
+    appendRecord(c.home, { event: "remove", at: c.now().toISOString(), repo: repo.name, path: target });
+    if (listed && git(repo.base, ["worktree", "remove", target], c.env).code !== 0) return result("removed", `deleted ${what}. ${branch} Git still lists the worktree: git worktree prune`);
+    return result("removed", `deleted ${what}. ${branch}`);
   } catch (error62) {
     return result("refused", error62.message);
   }
@@ -28795,25 +29193,29 @@ function resolveHome(opts = {}) {
   const env = opts.env ?? process.env;
   const home = (opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME)?.trim();
   if (!home) throw new WtError("DODD_HOME is not set: wt needs the workspace (where profiles/ and .dodd/ live). Set DODD_HOME or pass --home.");
-  const abs = path9.resolve(home);
-  if (!fs9.existsSync(abs)) throw new WtError(`Workspace not found: ${abs}`);
+  const abs = path11.resolve(home);
+  if (!fs11.existsSync(abs)) throw new WtError(`Workspace not found: ${abs}`);
   return abs;
 }
+var GIT_PLACE = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"];
 function context(opts) {
   const home = resolveHome(opts);
+  const env = { ...opts.env ?? process.env };
+  for (const name of GIT_PLACE) delete env[name];
   return {
     home,
-    env: opts.env ?? process.env,
+    env,
     profiles: scopeProfiles(loadProfiles(home)),
     log: opts.log ?? (() => {
     }),
     now: opts.now ?? (() => /* @__PURE__ */ new Date())
   };
 }
+var LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 var SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 var TASK_RE = /^T-\d{4,}$/;
 function isGitRepo(dir, env) {
-  return fs9.existsSync(dir) && gitOut(dir, ["rev-parse", "--git-dir"], env) !== null;
+  return fs11.existsSync(dir) && gitOut(dir, ["rev-parse", "--git-dir"], env) !== null;
 }
 function checkCanonicalRemote(repo, dir, env, pushing = false) {
   if (!repo.canonical) return;
@@ -28829,14 +29231,14 @@ function checkCanonicalRemote(repo, dir, env, pushing = false) {
 function checkCanonicalBase(repo, env) {
   if (!repo.canonical) return;
   const top = gitOut(repo.base, ["rev-parse", "--show-toplevel"], env);
-  if (!top || !samePath(fs9.realpathSync(top), fs9.realpathSync(repo.base))) {
+  if (!top || !samePath(fs11.realpathSync(top), fs11.realpathSync(repo.base))) {
     throw new WtError(`The clone binding for ${repo.project}/${repo.name} must be the checkout root.`);
   }
   checkCanonicalRemote(repo, repo.base, env);
 }
 function checkCanonicalBindings(repo, home, taskId) {
   if (!repo.canonical) return;
-  const content = path9.join(home, "content");
+  const content = path11.join(home, "content");
   const settings = loadTaskSettings(content);
   if (settings.error) throw new WtError("Task project settings are invalid; fix them before creating a worktree.");
   if (taskId) {
@@ -28852,7 +29254,7 @@ function checkCanonicalBindings(repo, home, taskId) {
   }
   const physical = (dir) => {
     try {
-      return normPath(fs9.realpathSync(dir));
+      return normPath(fs11.realpathSync(dir));
     } catch {
       return normPath(dir);
     }
@@ -28880,8 +29282,8 @@ function transportIdentity(dir, repo, env) {
   const url2 = gitOut(dir, ["remote", "get-url", "--push", repo.remoteName], env) ?? "";
   const transport = /^https:\/\//i.test(url2) ? "https" : /^(?:ssh:\/\/|git@)/i.test(url2) ? "ssh" : "unknown";
   if (transport === "https") {
-    const helper = gitOut(dir, ["config", "--get-urlmatch", "credential.helper", url2], env) ?? "";
-    if (/gh(?:\.exe)?"?\s+auth\s+git-credential/.test(helper)) {
+    const helper2 = gitOut(dir, ["config", "--get-urlmatch", "credential.helper", url2], env) ?? "";
+    if (/gh(?:\.exe)?"?\s+auth\s+git-credential/.test(helper2)) {
       const user = gh(["api", "user", "--hostname", "github.com", "--jq", ".login"], { ...env, GH_HOST: "github.com" }, dir);
       const login = user?.code === 0 ? user.stdout.trim() : "";
       if (/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return { transport, verified: login, text: `Git push over HTTPS uses the GitHub CLI credential helper as @${login}` };
@@ -28895,14 +29297,14 @@ function isIgnored(worktree, rel, env) {
   return git(worktree, ["check-ignore", "-q", "--no-index", rel.replace(/\\/g, "/")], env).code === 0;
 }
 function wtPathFor(profiles, repo, slug) {
-  return path9.join(profiles.defaults.wtRoot, repo.name, slug);
+  return path11.join(profiles.defaults.wtRoot, repo.name, slug);
 }
 function validateProfiles(opts = {}) {
   const c = context(opts);
   const repos = c.profiles.repos.map((r) => {
     const problems = [];
     const notes = [];
-    if (!fs9.existsSync(r.base)) problems.push(`base not found: ${r.base}`);
+    if (!fs11.existsSync(r.base)) problems.push(`base not found: ${r.base}`);
     else if (!isGitRepo(r.base, c.env)) problems.push(`base is not a git repository: ${r.base}`);
     else {
       if (r.worktrees && gitOut(r.base, ["rev-parse", "--verify", "--quiet", `${r.baseRef}^{commit}`], c.env) === null)
@@ -28919,12 +29321,12 @@ function validateProfiles(opts = {}) {
       } else if (!url2) problems.push(`the base has no remote "${r.remoteName}"`);
       else if (want && have && want.toLowerCase() !== have.toLowerCase()) problems.push(`remote ${safeRemote(r.remote)} does not match the base's ${r.remoteName} (${have})`);
       for (const cp of r.copy) {
-        const src = path9.isAbsolute(cp.from) ? cp.from : path9.join(r.base, cp.from);
-        notes.push(`copy ${cp.from} -> ${cp.to}: ${fs9.existsSync(src) ? "present" : "missing (will be skipped)"}`);
+        const src = path11.isAbsolute(cp.from) ? cp.from : path11.join(r.base, cp.from);
+        notes.push(`copy ${cp.from} -> ${cp.to}: ${fs11.existsSync(src) ? "present" : "missing (will be skipped)"}`);
       }
-      if (r.setup === "link-node-modules") notes.push(`node_modules in base: ${fs9.existsSync(path9.join(r.base, "node_modules")) ? "present" : "missing"}`);
+      if (r.setup === "link-node-modules") notes.push(`node_modules in base: ${fs11.existsSync(path11.join(r.base, "node_modules")) ? "present" : "missing"}`);
     }
-    for (const p of r.protected) if (!fs9.existsSync(p)) notes.push(`protected path not found: ${p}`);
+    for (const p of r.protected) if (!fs11.existsSync(p)) notes.push(`protected path not found: ${p}`);
     if (!ownerRepo(r.remote)) notes.push(`remote "${safeRemote(r.remote)}" is not owner/name or a GitHub URL: gh calls will be skipped`);
     return { repo: r.name, project: r.project, base: r.base, ok: problems.length === 0, problems, notes };
   });
@@ -28942,7 +29344,7 @@ function create(args, opts = {}) {
   const warnings = [];
   const wtPath = wtPathFor(c.profiles, repo, args.slug);
   const branch = (args.fix ? repo.branchPrefix.fix : repo.branchPrefix.feature) + args.slug;
-  if (fs9.existsSync(wtPath)) throw new WtError(`Already exists: ${wtPath}`);
+  if (fs11.existsSync(wtPath)) throw new WtError(`Already exists: ${wtPath}`);
   if (gitOut(repo.base, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], c.env) !== null)
     throw new WtError(`Branch ${branch} already exists in ${repo.base}; pick another slug or use the existing branch.`);
   if (!args.noFetch) {
@@ -28953,21 +29355,47 @@ function create(args, opts = {}) {
   const from = args.from ?? repo.baseRef;
   if (gitOut(repo.base, ["rev-parse", "--verify", "--quiet", `${from}^{commit}`], c.env) === null)
     throw new WtError(`${from} does not resolve in ${repo.base}.`);
-  fs9.mkdirSync(path9.dirname(wtPath), { recursive: true });
+  fs11.mkdirSync(path11.dirname(wtPath), { recursive: true });
   c.log(`git -C ${repo.base} worktree add --no-track -b ${branch} ${wtPath} ${from}`);
   const add = git(repo.base, ["worktree", "add", "--no-track", "-b", branch, wtPath, from], c.env);
   if (add.code !== 0) throw new WtError(`git worktree add failed:
 ${tail(add.stderr || add.stdout, 10)}`);
+  let marker;
+  try {
+    marker = writeMarker(wtPath);
+  } catch (error62) {
+    warnings.push(`could not mark the worktree as made by dodd wt (${error62.message}); cleanup may keep it`);
+  }
+  try {
+    clearResidualEvidence(c, wtPath);
+  } catch (error62) {
+    warnings.push(`could not delete what an earlier cleanup saved for this path: ${error62.message}`);
+  }
+  const who = callerSession(c.env);
+  const at = c.now().toISOString();
+  const record2 = {
+    event: "create",
+    at,
+    repo: repo.name,
+    path: wtPath,
+    branch,
+    task: args.task ?? null,
+    session: who.session,
+    harness: who.harness,
+    created: at,
+    ...marker ? { marker } : {}
+  };
+  appendRecord(c.home, record2);
   const copied = [];
   for (const cp of repo.copy) {
-    const src = path9.isAbsolute(cp.from) ? cp.from : path9.join(repo.base, cp.from);
-    const dst = path9.join(wtPath, cp.to);
-    if (!fs9.existsSync(src)) {
+    const src = path11.isAbsolute(cp.from) ? cp.from : path11.join(repo.base, cp.from);
+    const dst = path11.join(wtPath, cp.to);
+    if (!fs11.existsSync(src)) {
       copied.push({ from: cp.from, to: cp.to, status: "missing" });
       warnings.push(`copy skipped: ${cp.from} not found`);
       continue;
     }
-    if (fs9.existsSync(dst)) {
+    if (fs11.existsSync(dst)) {
       copied.push({ from: cp.from, to: cp.to, status: "exists" });
       warnings.push(`copy skipped: ${cp.to} already exists in the worktree (tracked file?)`);
       continue;
@@ -28977,35 +29405,35 @@ ${tail(add.stderr || add.stdout, 10)}`);
       warnings.push(`copy refused: ${cp.to} is not gitignored in ${repo.name}, so it could be committed`);
       continue;
     }
-    fs9.mkdirSync(path9.dirname(dst), { recursive: true });
-    fs9.copyFileSync(src, dst);
+    fs11.mkdirSync(path11.dirname(dst), { recursive: true });
+    fs11.copyFileSync(src, dst);
     copied.push({ from: cp.from, to: cp.to, status: "copied" });
   }
   let setup = { kind: repo.setup, status: "skipped" };
   if (repo.setup === "link-node-modules") {
-    const target = path9.join(repo.base, "node_modules");
-    const link = path9.join(wtPath, "node_modules");
-    if (!fs9.existsSync(target)) {
+    const target = path11.join(repo.base, "node_modules");
+    const link = path11.join(wtPath, "node_modules");
+    if (!fs11.existsSync(target)) {
       setup = { kind: repo.setup, status: "skipped", detail: `no node_modules in ${repo.base}` };
       warnings.push(`setup skipped: no node_modules in the base; install there first`);
     } else if (!isIgnored(wtPath, "node_modules/", c.env)) {
       setup = { kind: repo.setup, status: "skipped", detail: "node_modules is not gitignored" };
       warnings.push("setup skipped: node_modules is not gitignored in this repo");
     } else {
-      fs9.symlinkSync(target, link, "junction");
+      fs11.symlinkSync(target, link, "junction");
       setup = { kind: repo.setup, status: "ok", detail: `junction ${link} -> ${target}` };
-      const shown = gitOut(wtPath, ["status", "--porcelain", "--", "node_modules"], c.env);
-      if (shown) {
+      const shown2 = gitOut(wtPath, ["status", "--porcelain", "--", "node_modules"], c.env);
+      if (shown2) {
         const exclude = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], c.env);
         if (exclude) {
-          fs9.mkdirSync(path9.dirname(exclude), { recursive: true });
-          const prev = fs9.existsSync(exclude) ? fs9.readFileSync(exclude, "utf8") : "";
-          fs9.appendFileSync(exclude, `${prev && !prev.endsWith("\n") ? "\n" : ""}/node_modules
+          fs11.mkdirSync(path11.dirname(exclude), { recursive: true });
+          const prev = fs11.existsSync(exclude) ? fs11.readFileSync(exclude, "utf8") : "";
+          fs11.appendFileSync(exclude, `${prev && !prev.endsWith("\n") ? "\n" : ""}/node_modules
 `, "utf8");
         }
         const still = gitOut(wtPath, ["status", "--porcelain", "--", "node_modules"], c.env);
         if (still) {
-          fs9.unlinkSync(link);
+          fs11.unlinkSync(link);
           setup = { kind: repo.setup, status: "failed", detail: "the node_modules link showed as untracked; link removed" };
           warnings.push("setup undone: git would track the node_modules link; install in the worktree instead");
         } else {
@@ -29021,20 +29449,6 @@ ${tail(add.stderr || add.stdout, 10)}`);
 ${tail(r.stdout + r.stderr, 15)}` };
     if (r.code !== 0) warnings.push(`setup command failed (exit ${r.code}); the worktree is there, fix and rerun it by hand`);
   }
-  const who = callerSession(c.env);
-  const at = c.now().toISOString();
-  const record2 = {
-    event: "create",
-    at,
-    repo: repo.name,
-    path: wtPath,
-    branch,
-    task: args.task ?? null,
-    session: who.session,
-    harness: who.harness,
-    created: at
-  };
-  appendRecord(c.home, record2);
   notePresence({ home: c.home, env: c.env, worktree: wtPath, branch, at });
   return { repo: repo.name, path: wtPath, branch, from, copied, setup, warnings, record: record2, addFolder: addFolderHint(wtPath) };
 }
@@ -29046,22 +29460,32 @@ function prStaleDays(pr, now = /* @__PURE__ */ new Date()) {
   const days = (now.getTime() - t) / 864e5;
   return days >= STALE_PR_DAYS ? Math.floor(days) : null;
 }
+function lockReason(raw) {
+  const quoted = /^"(.*)"$/.exec(raw);
+  const text = !quoted ? raw : quoted[1].replace(/((?:\\[0-7]{3})+)|\\(.)/g, (_, octal, char) => octal ? Buffer.from(octal.slice(1).split("\\").map((o) => parseInt(o, 8))).toString("utf8") : /[abfnrtv]/.test(char) ? " " : char);
+  return maskText(text).replace(/[\s\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200);
+}
 function worktreeList(base, env) {
   const out = gitOut(base, ["worktree", "list", "--porcelain"], env);
-  if (out === null) return [];
+  if (out === null) return null;
   const entries = [];
   let cur = null;
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith("worktree ")) {
       if (cur) entries.push(cur);
-      cur = { path: path9.resolve(line.slice(9)), head: null, branch: null, bare: false, prunable: false };
+      cur = { path: path11.resolve(line.slice(9)), head: null, branch: null, bare: false, prunable: false, locked: null };
     } else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5);
     else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
     else if (cur && line === "bare") cur.bare = true;
     else if (cur && line.startsWith("prunable")) cur.prunable = true;
+    else if (cur && /^locked(?: |$)/.test(line)) cur.locked = lockReason(line.slice(7));
   }
   if (cur) entries.push(cur);
   return entries;
+}
+function askGit(base, dir, env) {
+  const all = worktreeList(base, env);
+  return all?.length ? all.find((p) => samePath(p.path, dir)) ?? null : void 0;
 }
 function isUnder(child, parent) {
   const c = normPath(child);
@@ -29086,6 +29510,7 @@ var PrLookup = class {
   env;
   available = null;
   cache = /* @__PURE__ */ new Map();
+  commits = /* @__PURE__ */ new Map();
   get(repo, branch) {
     if (!branch) return void 0;
     const slug = ownerRepo(repo.remote);
@@ -29094,7 +29519,7 @@ var PrLookup = class {
     if (this.cache.has(key)) return this.cache.get(key);
     let result = void 0;
     if (this.available !== false) {
-      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt", "--limit", "5"], repoGhEnv(repo, this.env));
+      const r = gh(["pr", "list", "--repo", slug, "--state", "all", "--head", branch, "--json", "number,state,url,isDraft,updatedAt,headRefOid,baseRefName", "--limit", "5"], repoGhEnv(repo, this.env));
       if (r === null) this.available = false;
       else if (r.code === 0) {
         this.available = true;
@@ -29109,17 +29534,57 @@ var PrLookup = class {
     this.cache.set(key, result);
     return result;
   }
+  /** Whether a merged or closed PR holds `head`: it is the PR's last commit or came before it; null when that can't be told. */
+  holds(repo, pr, head) {
+    const last = pr.headRefOid;
+    if (!head || !last || !/^[0-9a-f]{40,64}$/i.test(last)) return null;
+    if (last === head) return true;
+    if (gitOut(repo.base, ["cat-file", "-e", `${last}^{commit}`], this.env) !== null) {
+      const code = git(repo.base, ["merge-base", "--is-ancestor", head, last], this.env).code;
+      return code === 0 ? true : code === 1 ? false : null;
+    }
+    const commits = this.commitsOf(repo, pr.number);
+    if (!commits) return null;
+    if (commits.includes(head)) return true;
+    return commits.length < 100 ? false : null;
+  }
+  commitsOf(repo, number4) {
+    const slug = ownerRepo(repo.remote);
+    if (!slug) return null;
+    const key = `${slug}#${number4}`;
+    const cached2 = this.commits.get(key);
+    if (cached2 !== void 0) return cached2;
+    let result = null;
+    try {
+      const r = gh(["pr", "view", String(number4), "--repo", slug, "--json", "commits"], repoGhEnv(repo, this.env));
+      const rows = r && r.code === 0 ? JSON.parse(r.stdout).commits : void 0;
+      if (Array.isArray(rows)) result = rows.map((c) => String(c?.oid));
+    } catch {
+      result = null;
+    }
+    this.commits.set(key, result);
+    return result;
+  }
 };
 function describe3(c, repo, p, wtPath, kind, records, prs) {
-  const exists = fs9.existsSync(wtPath);
-  const rec = records.get(normPath(wtPath));
+  let stat2 = null;
+  try {
+    stat2 = fs11.statSync(wtPath);
+  } catch (e) {
+    const code = e?.code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
+  }
+  const exists = stat2 !== null || pathState(wtPath) !== "missing";
+  const last = records?.get(normPath(wtPath));
+  const rec = last?.event === "remove" ? void 0 : last;
   const entry = {
     repo: repo.name,
     project: repo.project,
     path: wtPath,
     kind,
     exists,
-    prunable: p?.prunable ?? false,
+    // git calls a file in the folder's place prunable too.
+    prunable: (p?.prunable ?? false) && (stat2 ? stat2.isDirectory() : !exists),
     branch: p?.branch ?? null,
     head: p?.head ?? null,
     dirty: null,
@@ -29133,16 +29598,19 @@ function describe3(c, repo, p, wtPath, kind, records, prs) {
     harness: rec?.harness ?? null,
     created: rec?.created ?? null,
     ageDays: null,
-    isProtected: repo.protected.some((x) => samePath(x, wtPath))
+    isProtected: repo.protected.some((x) => samePath(x, wtPath)),
+    locked: p?.locked ?? null,
+    notMadeHere: notMadeHere(records, repo.name, wtPath)
   };
-  const createdMs = rec?.created ? Date.parse(rec.created) : exists ? fs9.statSync(wtPath).birthtimeMs || fs9.statSync(wtPath).mtimeMs : NaN;
+  const createdMs = rec?.created ? Date.parse(rec.created) : stat2 ? stat2.birthtimeMs || stat2.mtimeMs : NaN;
   if (!Number.isNaN(createdMs)) {
     entry.ageDays = Math.max(0, (c.now().getTime() - createdMs) / 864e5);
     if (!entry.created) entry.created = new Date(createdMs).toISOString();
   }
   if (!exists || kind === "unknown" || entry.prunable) return entry;
-  const status2 = gitOut(wtPath, ["status", "--porcelain"], c.env);
-  entry.dirty = status2 === null ? null : status2.split(/\r?\n/).filter(Boolean).length;
+  const status2 = gitStatus(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
+  if (status2.denied) entry.unreadable = status2.denied;
+  entry.dirty = status2.out === null ? null : status2.out.split(/\r?\n/).filter(Boolean).length;
   const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
   entry.unpushed = unpushed === null ? null : Number(unpushed);
   if (entry.branch) {
@@ -29152,7 +29620,11 @@ function describe3(c, repo, p, wtPath, kind, records, prs) {
   }
   if (gitOut(wtPath, ["rev-parse", "--verify", "--quiet", `${repo.baseRef}^{commit}`], c.env) !== null)
     entry.mergedIntoBase = git(wtPath, ["merge-base", "--is-ancestor", "HEAD", repo.baseRef], c.env).code === 0;
-  if (kind !== "base") entry.pr = prs.get(repo, entry.branch);
+  if (kind !== "base") {
+    entry.pr = prs.get(repo, entry.branch);
+    if (entry.pr && (entry.pr.state === "MERGED" || entry.pr.state === "CLOSED")) entry.prHasHead = prs.holds(repo, entry.pr, entry.head);
+    if (entry.pr?.state === "MERGED") entry.prIntoBase = entry.pr.baseRefName ? entry.pr.baseRefName === repo.baseBranch : null;
+  }
   return entry;
 }
 function list(args = {}, opts = {}) {
@@ -29161,7 +29633,6 @@ function list(args = {}, opts = {}) {
 }
 var volumeFolders = /* @__PURE__ */ new Set(["system volume information", "$recycle.bin", "_devdrive-check"]);
 function listWith(c, args) {
-  const records = readRecords(c.home);
   const prs = new PrLookup(args.noPr ? { ...c.env, DODD_WT_GH: "off" } : c.env);
   const wtRoot = c.profiles.defaults.wtRoot;
   const out = [];
@@ -29175,16 +29646,24 @@ function listWith(c, args) {
     if (code !== "EPERM" && code !== "EACCES") throw error62;
     skip(name, code);
   };
+  const records = loadRecords(c.home, (gap) => skip("worktree records", `records ${gap}`));
   const add = (repo, p, dir, kind) => {
     try {
-      out.push(describe3(c, repo, p, dir, kind, records, prs));
+      const entry = describe3(c, repo, p, dir, kind, records, prs);
+      out.push(entry);
+      if (kind !== "unknown" && entry.exists && entry.dirty === null) skip(path11.basename(dir), "worktree folder unreadable");
     } catch (error62) {
-      denied(path9.basename(dir), error62);
+      denied(path11.basename(dir), error62);
     }
   };
   for (const repo of c.profiles.repos) {
-    if (!isGitRepo(repo.base, c.env)) continue;
-    for (const p of worktreeList(repo.base, c.env)) {
+    const clone2 = pathState(repo.base);
+    const listed = clone2 === "dir" && isGitRepo(repo.base, c.env) ? worktreeList(repo.base, c.env) : null;
+    if (!listed) {
+      skip(repo.name, `base clone ${clone2 === "missing" ? "not found" : clone2 === "denied" ? "not allowed" : "unreadable"}`);
+      continue;
+    }
+    for (const p of listed) {
       if (p.bare) continue;
       known.add(normPath(p.path));
       const kind = samePath(p.path, repo.base) ? "base" : isUnder(p.path, wtRoot) ? "wt" : "other";
@@ -29192,8 +29671,8 @@ function listWith(c, args) {
       add(repo, p, p.path, kind);
     }
   }
-  if (fs9.existsSync(wtRoot)) {
-    for (const repoDir of fs9.readdirSync(wtRoot, { withFileTypes: true })) {
+  if (pathState(wtRoot) !== "missing") {
+    for (const repoDir of fs11.readdirSync(wtRoot, { withFileTypes: true })) {
       if (!repoDir.isDirectory()) continue;
       const repo = c.profiles.repos.find((r) => r.name.toLowerCase() === repoDir.name.toLowerCase());
       if (!repo && projectScope()) continue;
@@ -29204,14 +29683,14 @@ function listWith(c, args) {
       }
       let children;
       try {
-        children = fs9.readdirSync(path9.join(wtRoot, repoDir.name), { withFileTypes: true });
+        children = fs11.readdirSync(path11.join(wtRoot, repoDir.name), { withFileTypes: true });
       } catch (error62) {
         denied(repoDir.name, error62);
         continue;
       }
       for (const d of children) {
         if (!d.isDirectory()) continue;
-        const p = path9.join(wtRoot, repoDir.name, d.name);
+        const p = path11.join(wtRoot, repoDir.name, d.name);
         if (known.has(normPath(p))) continue;
         const stub = repo ?? { name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" };
         add(stub, null, p, "unknown");
@@ -29223,19 +29702,19 @@ function listWith(c, args) {
 function repoForPath(c, wtPath) {
   const common = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"], c.env);
   if (common === null) throw new WtError(`Not a git worktree: ${wtPath}`);
-  const base = path9.dirname(path9.resolve(common));
+  const base = path11.dirname(path11.resolve(common));
   const repo = c.profiles.repos.find((r) => samePath(r.base, base));
   if (!repo) throw new WtError(`${wtPath} belongs to ${base}, which no profile lists as a base.`);
   return repo;
 }
 function status(wtPath, opts = {}) {
   const c = context(opts);
-  const abs = path9.resolve(wtPath);
+  const abs = path11.resolve(wtPath);
   const repo = repoForPath(c, abs);
-  const p = worktreeList(repo.base, c.env).find((x) => samePath(x.path, abs)) ?? null;
+  const p = (worktreeList(repo.base, c.env) ?? []).find((x) => samePath(x.path, abs)) ?? null;
   if (!p) throw new WtError(`${abs} is not registered as a worktree of ${repo.base}`);
   const kind = samePath(abs, repo.base) ? "base" : isUnder(abs, c.profiles.defaults.wtRoot) ? "wt" : "other";
-  const e = describe3(c, repo, p, abs, kind, readRecords(c.home), new PrLookup(c.env));
+  const e = describe3(c, repo, p, abs, kind, loadRecords(c.home), new PrLookup(c.env));
   const counts = gitOut(abs, ["rev-list", "--left-right", "--count", `HEAD...${repo.baseRef}`], c.env);
   const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null];
   return { ...e, aheadOfBase: ahead ?? null, behindBase: behind ?? null, baseRef: repo.baseRef, verify: repo.verify, landing: repo.landing };
@@ -29313,7 +29792,7 @@ function land(args, opts = {}) {
   return r;
 }
 function landInner(c, args, opts) {
-  const abs = path9.resolve(args.path);
+  const abs = path11.resolve(args.path);
   const repo = repoForPath(c, abs);
   if (samePath(abs, repo.base) || repo.protected.some((p) => samePath(p, abs))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
   if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
@@ -29419,19 +29898,19 @@ function landInner(c, args, opts) {
     };
   }
   const head = gitOut(abs, ["log", "-1", "--format=%s"], c.env) ?? branch;
-  const intro = args.bodyFile ? fs9.readFileSync(args.bodyFile, "utf8").trim() + "\n\n" : "";
+  const intro = args.bodyFile ? fs11.readFileSync(args.bodyFile, "utf8").trim() + "\n\n" : "";
   const body = redactLocal(
     maskText(intro + (rec?.task ? `Task: ${rec.task}
 
 ` : "") + (review ? reviewMarkdown(review, reviewer) + "\n" : "") + `## Verification (verify.quick, after rebase onto ${repo.baseRef})
 
 ` + evidenceMarkdown(verify2) + landEvidenceMarkdown(evidence) + `
-Opened by \`dodd wt land\` from the worktree \`${path9.basename(abs)}\`.
+Opened by \`dodd wt land\` from the worktree \`${path11.basename(abs)}\`.
 `),
     { roots: [[abs, "<worktree>"], [c.home, "<workspace>"]] }
   );
-  const bodyFile = path9.join(stateDirOf(c.home), "wt", "pr-bodies", `${repo.name}--${branch.replace(/[\\/]/g, "-")}.md`);
-  fs9.mkdirSync(path9.dirname(bodyFile), { recursive: true });
+  const bodyFile = path11.join(stateDirOf(c.home), "wt", "pr-bodies", `${repo.name}--${branch.replace(/[\\/]/g, "-")}.md`);
+  fs11.mkdirSync(path11.dirname(bodyFile), { recursive: true });
   writeFileAtomic(bodyFile, body);
   const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", maskText(args.title ?? head), "--body-file", bodyFile, "--assignee", assignee];
   const draft = Boolean(args.draft) || t4;
@@ -29439,8 +29918,8 @@ Opened by \`dodd wt land\` from the worktree \`${path9.basename(abs)}\`.
   const r = gh(prArgs, ghEnv, abs);
   if (r === null) return { ...base, stage: "pr", ok: false, bodyFile, message: `Pushed, but gh is unavailable; open the PR by hand with --body-file ${bodyFile}${t4 ? " --draft (T4)" : ""}` };
   if (r.code !== 0) return { ...base, stage: "pr", ok: false, bodyFile, message: `gh pr create failed: ${tail(r.stderr || r.stdout, 5)}` };
-  const shown = maskText(r.stdout);
-  const url2 = (shown.match(/https?:\/\/\S+/g) ?? []).pop() ?? shown.trim();
+  const shown2 = maskText(r.stdout);
+  const url2 = (shown2.match(/https?:\/\/\S+/g) ?? []).pop() ?? shown2.trim();
   appendRecord(c.home, { event: "land", at: c.now().toISOString(), repo: repo.name, path: abs, pr: url2 });
   if (t4) {
     const decision = askForReview(c, repo.name, branch, url2, review, rec);
@@ -29462,13 +29941,21 @@ function cleanupReasons(e, minAgeDays, now = /* @__PURE__ */ new Date()) {
   if (e.kind === "base") return ["base clone"];
   if (e.isProtected) return ["protected checkout"];
   if (e.kind === "unknown") return ["not a registered worktree of any profiled repo"];
-  if (!e.exists || e.prunable) return [`registered but its folder is missing (git worktree prune)`];
-  if (e.dirty === null || e.unpushed === null) r.push("git state unreadable");
+  if (e.locked !== null) r.push(e.locked ? `locked in Git: ${e.locked}` : "locked in Git, no reason given");
+  if (!e.exists) return [...r, `registered but its folder is missing (git worktree prune)`];
+  if (e.prunable) return [...r, "registered but its .git file is missing: a damaged folder, or a removal that was cut off"];
+  if (e.notMadeHere !== null) r.push(e.notMadeHere.startsWith(CANT_TELL) ? e.notMadeHere : `not made by dodd wt: ${e.notMadeHere}`);
+  if (e.dirty === null || e.unpushed === null) r.push(e.unreadable ? `can't be read: ${e.unreadable}` : "git state unreadable");
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
   const prDone = e.pr && (e.pr.state === "MERGED" || e.pr.state === "CLOSED");
-  if (!e.mergedIntoBase && !prDone) {
-    if (e.pr && e.pr.state === "OPEN") {
+  const elsewhere = e.pr?.state === "MERGED" && e.prIntoBase !== true;
+  if (!e.mergedIntoBase && !(prDone && e.prHasHead === true && !elsewhere)) {
+    if (e.pr && prDone && e.prHasHead === true) {
+      r.push(e.prIntoBase === false ? `PR #${e.pr.number} was merged into ${e.pr.baseRefName}, not into the base branch` : `can't tell which branch PR #${e.pr.number} was merged into`);
+    } else if (e.pr && prDone) {
+      r.push(e.prHasHead === false ? `new commits after PR #${e.pr.number} was ${e.pr.state.toLowerCase()}` : `can't tell whether PR #${e.pr.number} holds the last commit`);
+    } else if (e.pr && e.pr.state === "OPEN") {
       const stale = prStaleDays(e.pr, now);
       r.push(`pushed, PR open (#${e.pr.number})${stale === null ? "" : `, stale ${stale}d`}`);
     } else if (e.pr === null) r.push(e.upstream || e.upstreamGone ? "pushed, not merged, no PR" : "not merged, no PR");
@@ -29477,10 +29964,64 @@ function cleanupReasons(e, minAgeDays, now = /* @__PURE__ */ new Date()) {
   if (e.ageDays !== null && e.ageDays < minAgeDays) r.push(`younger than ${minAgeDays} day${minAgeDays === 1 ? "" : "s"}`);
   return r;
 }
-function remoteBranchExists(base, remote, branch, env) {
+function indexReason(dir, env) {
+  const r = git(dir, ["ls-files", "--stage", "-v", "-z"], env);
+  if (r.code !== 0) return "git state unreadable";
+  const files = r.stdout.split("\0");
+  if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => fs11.existsSync(path11.join(dir, f)));
+  return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
+}
+function insideReason(e, repo, env, others = []) {
+  const outside = placeReason(e, repo, env, others) ?? indexReason(e.path, env);
+  if (outside) return { reason: outside, links: [], rebuilt: [] };
+  const found = findLinks(e.path, { env });
+  if (found.error) return { reason: found.error.startsWith("can't be read") ? found.error : `could not scan for links: ${found.error}`, links: [], rebuilt: [] };
+  const twins = found.twins.length ? `names that differ only in upper and lower case, so Git sees one of them only: ${found.twins.slice(0, 3).join(", ")}` : null;
+  const held = holdsRepos(found.repos) ?? twins;
+  return { ...held ? { reason: held, rebuilt: [] } : unsavedReason(repo, e, found.links, LONG_NAMES, env), links: found.links };
+}
+function placeReason(e, repo, env, others) {
+  const real = (dir) => fs11.realpathSync.native(dir);
+  try {
+    if (isLinkedFolder(e.path)) return "the worktree's folder is itself a link";
+    const [top, common] = (gitOut(e.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], env) ?? "").split(/\r?\n/);
+    const own2 = gitOut(repo.base, ["rev-parse", "--path-format=absolute", "--git-common-dir"], env);
+    if (!top || !common || !own2) return "git state unreadable";
+    if (!samePath(real(top), real(e.path))) return `Git's answers are about another folder: ${top}`;
+    if (!samePath(real(common), real(own2))) return `its .git file belongs to another repository: ${common}`;
+  } catch (error62) {
+    return `can't be read: the worktree's folder (${error62.code ?? "unknown error"})`;
+  }
+  const listed = worktreeList(repo.base, env);
+  if (!listed?.length) return "Git could not list its worktrees";
+  const inner = [...listed.map((p) => p.path), ...others].filter((p) => isUnder(p, e.path)).map((p) => path11.relative(e.path, p).split(path11.sep).join("/"));
+  return holdsRepos([...new Set(inner)].sort());
+}
+function changedSince(e, base, env) {
+  const now = askGit(base, e.path, env);
+  if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
+  if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
+  return now.head === e.head && now.branch === e.branch ? null : "its branch or commit changed since the check";
+}
+function remoteHead(base, remote, branch, env) {
   if (!branch) return null;
-  const r = git(base, ["ls-remote", "--heads", remote, branch], env);
-  if (r.code === 0) return r.stdout.trim().length > 0;
+  const ref = `refs/heads/${branch}`;
+  const r = git(base, ["ls-remote", remote, ref], env);
+  if (r.code !== 0) return null;
+  return r.stdout.split(/\r?\n/).map((line) => line.split("	")).find(([, name]) => name === ref)?.[0] ?? "";
+}
+var mergedAsIs = (e) => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.prIntoBase === true && e.pr.headRefOid === e.head;
+function branchStays(e, repo) {
+  if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
+  const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
+  return `${pr}the branch's own commits are not in ${repo.baseRef}`;
+}
+function deleteMerged(base, branch, head, env) {
+  const listed = worktreeList(base, env);
+  if (!listed || listed.some((p) => p.branch === branch)) return listed ? "another worktree uses it" : "Git could not list its worktrees";
+  if (git(base, ["update-ref", "-d", `refs/heads/${branch}`, head], env).code !== 0) return "it no longer points to that commit";
+  git(base, ["config", "--local", "--remove-section", `branch.${branch}`], env);
   return null;
 }
 function recoverCleanup(target, yes, opts = {}) {
@@ -29490,27 +30031,35 @@ function cleanup(args = {}, opts = {}) {
   const c = context(opts);
   const minAgeDays = args.minAgeDays ?? c.profiles.defaults.cleanupMinAgeDays;
   const dryRun = !args.yes;
-  const entries = listWith(c, { all: args.all }).filter((e) => e.kind !== "base");
-  const result = { dryRun, minAgeDays, removable: [], attention: [] };
+  const skipped = [];
+  const onSkip = (name, reason) => {
+    skipped.push({ name, reason });
+    c.log(`skipped ${name} (${reason})`);
+  };
+  const entries = listWith(c, { all: args.all, onSkip }).filter((e) => e.kind !== "base");
+  const others = entries.filter((e) => e.kind !== "unknown").map((e) => e.path);
+  const result = { dryRun, minAgeDays, removable: [], attention: [], skipped };
   for (const e of entries) {
     const reasons = cleanupReasons(e, minAgeDays, c.now());
     if (reasons.length) {
-      result.attention.push({ entry: e, reasons });
+      const cutOff = cutOffReason(c, e.path);
+      result.attention.push({ entry: e, reasons: cutOff ? [...reasons, cutOff] : reasons });
       continue;
     }
     const repo = findRepo(c.profiles, e.repo);
-    const found = findLinks(e.path, { env: c.env });
-    if (found.error) {
-      result.attention.push({ entry: e, reasons: [`could not scan for links: ${found.error}`] });
+    const found = insideReason(e, repo, c.env, others);
+    if (found.reason) {
+      result.attention.push({ entry: e, reasons: [found.reason] });
       continue;
     }
+    const onRemote = remoteHead(repo.base, repo.remoteName, e.branch, c.env);
     const ledger = {
       time: c.now().toISOString(),
       repo: e.repo,
       path: e.path,
       branch: e.branch,
       head: e.head,
-      remoteBranchExists: remoteBranchExists(repo.base, repo.remoteName, e.branch, c.env),
+      remoteBranchExists: onRemote === null ? null : onRemote !== "",
       pr: e.pr ? e.pr.url : null,
       reason: e.mergedIntoBase ? `merged into ${repo.baseRef}` : `PR ${e.pr?.state.toLowerCase()}`,
       undo: e.head ? `git -C ${repo.base} worktree add ${e.path} ${e.head}` : "(no head recorded)"
@@ -29518,60 +30067,83 @@ function cleanup(args = {}, opts = {}) {
     const removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
+    const stays = branchStays(e, repo);
+    const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr.number} was merged with exactly this commit. To bring it back: git -C ${repo.base} branch ${e.branch} ${e.head}` : null;
+    if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
+    if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;
     appendLedger(c.home, ledger);
     c.log(`ledger: ${JSON.stringify(ledger)}`);
     let evidence;
+    let noRecovery = "it is outside the worktree root";
     if (process.platform === "win32") {
-      try {
-        clearResidualEvidence(c, e.path);
-      } catch (error62) {
-        removal.notes.push(`cannot clear earlier residual evidence: ${error62.message}`);
+      if (anotherRun(c, e.path)) {
+        removal.notes.push("kept: another cleanup is working on it right now");
         continue;
       }
     }
     if (process.platform === "win32" && e.kind === "wt") {
       try {
-        evidence = prepareResidual(c, repo, e);
+        evidence = prepareResidual(c, repo, e, found.links);
       } catch (error62) {
-        removal.notes.push(`residual recovery evidence unavailable: ${error62.message}`);
+        noRecovery = error62.message;
       }
     }
-    const nm = path9.join(e.path, "node_modules");
-    try {
-      if (fs9.lstatSync(nm).isSymbolicLink()) {
-        fs9.unlinkSync(nm);
-        removal.notes.push("removed the node_modules link (target untouched)");
-      }
-    } catch {
-    }
-    const gone = removeLinks(e.path, { env: c.env });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
+    const attempt = evidence?.attempt;
     if (!gone.ok) {
-      removal.notes.push(`kept: could not remove every link without following it (${gone.problems.join("; ")})`);
+      if (attempt) clearResidualEvidence(c, e.path, attempt);
+      if (!fs11.existsSync(e.path)) {
+        removal.notes.push("already gone: another run removed it");
+        continue;
+      }
+      const without = gone.stopped && gone.removed.length ? ` (${gone.removed.length} link${gone.removed.length === 1 ? " is" : "s are"} already removed: ${gone.removed.slice(0, 5).join(", ")})` : "";
+      removal.notes.push(gone.stopped ? `kept: ${gone.stopped}${without}` : `kept: could not remove every link without following it (${gone.problems.join("; ")})`);
+      continue;
+    }
+    if (evidence) {
+      try {
+        markRemoving(c, evidence);
+      } catch (error62) {
+        evidence = void 0;
+        noRecovery = error62.message;
+      }
+    }
+    const late = ignoredFiles(repo, e.path, [], LONG_NAMES, c.env).reason;
+    if (late) {
+      if (attempt) clearResidualEvidence(c, e.path, attempt);
+      removal.notes.push(`kept: ${late}${gone.removed.length ? ` (its links are already removed: ${gone.removed.slice(0, 5).join(", ")})` : ""}`);
       continue;
     }
     if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
-    const rm = git(repo.base, ["worktree", "remove", e.path], c.env);
-    let deregistered = rm.code === 0;
-    let recoverable = false;
-    const residual = fs9.existsSync(e.path);
+    const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], { ...c.env, LC_ALL: "C" });
+    let deregistered = askGit(repo.base, e.path, c.env) === null;
+    const residual = fs11.existsSync(e.path);
     if (evidence) {
       try {
         deregistered = recordRemovalOutcome(c, repo, evidence);
-        recoverable = deregistered && residual;
+        noRecovery = "";
       } catch (error62) {
-        removal.notes.push(`could not confirm residual recovery evidence: ${error62.message}`);
+        noRecovery = error62.message;
       }
     }
-    if (rm.code !== 0) removal.notes.push(`git worktree remove failed: ${tail(rm.stderr, 3)}`);
-    if (residual) {
-      removal.notes.push(recoverable ? "Git deregistered the worktree but files remain. Preview with wt cleanup --recover <path>." : "The directory remains. Supported recovery requires persisted identity and verified Git deregistration.");
-    }
+    const halfway = evidence && !deregistered && residual && !/--force|remove -f/.test(rm.stderr) && someGone(evidence);
+    if (evidence && !halfway && !deregistered && fs11.existsSync(path11.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
+    const said = tail(rm.stderr, 3).replace(/\s+/g, " ").trim();
+    const failed = rm.code === 0 ? "" : said ? `git worktree remove failed: ${said}. ` : "git worktree remove failed and gave no reason. ";
+    if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
+    else if (halfway) removal.notes.push(`${failed}Git was stopped halfway, so files are missing from the worktree: ${cutOffReason(c, e.path) ?? "look at it before you delete it"}`);
+    else if (failed) removal.notes.push(`${failed}The worktree is kept.`);
     if (!deregistered || residual) {
       continue;
     }
     removal.removed = true;
-    if (e.branch) {
+    if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
+    else if (proven) {
+      const why = deleteMerged(repo.base, e.branch, e.head, c.env);
+      removal.notes.push(why ? `kept the local branch ${e.branch}: ${why}` : `deleted local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
+    } else if (e.branch) {
       const del = git(repo.base, ["branch", "-d", e.branch], c.env);
       removal.notes.push(del.code === 0 ? `deleted local branch ${e.branch} (head ${e.head?.slice(0, 12)})` : `kept local branch ${e.branch} (git branch -d refused)`);
     }
@@ -29759,7 +30331,7 @@ evidence: ${r.evidenceFile}`);
         if (p.flags.has("yes") && p.flags.has("dry-run")) throw new WtError("--yes and --dry-run together make no sense");
         if (p.flags.has("recover")) {
           const target = str(p, "recover");
-          if (!target || !path10.isAbsolute(target) || rest.length || p.flags.has("all") || p.flags.has("min-age")) {
+          if (!target || !path12.isAbsolute(target) || rest.length || p.flags.has("all") || p.flags.has("min-age")) {
             throw new WtError("usage: wt cleanup --recover <absolute-path> [--dry-run | --yes] [--json]");
           }
           if (str(p, "yes") !== void 0 || str(p, "dry-run") !== void 0) throw new WtError("--yes and --dry-run take no value");
@@ -29806,14 +30378,14 @@ ${HELP}`);
 }
 
 // src/scan.ts
-import fs10 from "node:fs";
-import path12 from "node:path";
+import fs12 from "node:fs";
+import path14 from "node:path";
 
 // src/contract.ts
-import path11 from "node:path";
+import path13 from "node:path";
 function readTasks(home) {
   try {
-    const store = openTaskStore({ contentDir: path11.join(home, "content"), stateDir: stateDirOf(home) });
+    const store = openTaskStore({ contentDir: path13.join(home, "content"), stateDir: stateDirOf(home) });
     return store.list().filter((t) => inProjectScope(t.project)).map((t) => ({ id: t.id, worktree: t.worktree, branch: t.branch, repo: t.repo }));
   } catch {
     return [];
@@ -29851,7 +30423,7 @@ function landQuestionOpen(contexts, url2) {
 }
 function scanRows(opts = {}) {
   const env = opts.env ?? process.env;
-  const home = path11.resolve((opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME ?? "").trim());
+  const home = path13.resolve((opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME ?? "").trim());
   const now = opts.now?.() ?? /* @__PURE__ */ new Date();
   const profiles = loadProfiles(home);
   const stateDir = stateDirOf(home);
@@ -29880,6 +30452,7 @@ function scanRows(opts = {}) {
   })();
   const started = Date.now();
   const budget = opts.fingerprintBudgetMs ?? 6e4;
+  const others = entries.filter((e) => e.kind !== "unknown").map((e) => e.path);
   const rows = entries.map((e) => {
     const missing = !e.exists || e.prunable;
     const repo = profiles.repos.find((r) => r.name === e.repo);
@@ -29893,6 +30466,8 @@ function scanRows(opts = {}) {
       }
     }
     const reasons = cleanupReasons(e, profiles.defaults.cleanupMinAgeDays, now);
+    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason : null;
+    if (inside) reasons.push(inside);
     const open2 = e.pr?.state === "OPEN";
     let tier = null;
     let tierReasons = [];
@@ -29910,12 +30485,12 @@ function scanRows(opts = {}) {
     return {
       ...e,
       task: recorded,
-      managed: e.kind === "wt" && e.created !== null,
+      managed: e.kind === "wt" && e.notMadeHere === null,
       missing,
       verify: sidecar ? { level: sidecar.level, at: sidecar.at, ok: sidecar.ok } : null,
       proofStale,
-      // `wt cleanup` acts on worktrees under the root; an external one is never offered for removal here.
-      cleanup: e.kind === "wt" ? { eligible: reasons.length === 0, reasons } : { eligible: false, reasons: ["external: not made by dodd wt under the worktree root"] },
+      // `wt cleanup` acts on worktrees under the root; one outside it is never offered for removal here.
+      cleanup: { eligible: e.kind === "wt" && !reasons.length, reasons: e.kind === "wt" || reasons.length ? reasons : ["outside the worktree root: only cleanup --all removes it"] },
       tier,
       tierReasons,
       reviewDecision: open2 && repo && !opts.noPr && !prError && e.pr ? prReviewDecision(repo, e.pr.number, env2) : void 0,
@@ -29931,11 +30506,11 @@ function scanRows(opts = {}) {
 var PACK_ID = "worktree-monitoring";
 var SCAN_VERSION = 1;
 function scanFile(home) {
-  return path12.join(stateDirOf(home), "packs", PACK_ID, "scan.json");
+  return path14.join(stateDirOf(home), "packs", PACK_ID, "scan.json");
 }
 function previous(file2) {
   try {
-    const s = JSON.parse(fs10.readFileSync(file2, "utf8"));
+    const s = JSON.parse(fs12.readFileSync(file2, "utf8"));
     return s?.version === SCAN_VERSION && Array.isArray(s.rows) ? s : null;
   } catch {
     return null;

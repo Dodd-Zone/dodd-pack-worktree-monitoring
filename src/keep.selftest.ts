@@ -1,0 +1,417 @@
+// What `wt cleanup` keeps when something is not certain: a folder that may not be read, files in an ignored
+// folder with an everyday name, a worktree whose Git answers are about another place, commits that only a log
+// knows, and the branch of a pull request that was closed without a merge. Everything lives in a temp folder
+// made here: its own workspace, records, worktree root and repositories.
+import assert from "node:assert/strict";
+import child, { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { stringify } from "yaml";
+import { findLinks, removeLinks } from "./links.ts";
+import { normPath } from "./profiles.ts";
+import { recordsFile } from "./records.ts";
+import { cleanup, create, type CleanupResult } from "./wt.ts";
+
+const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "dodd-wt-keep-")));
+const windows = process.platform === "win32";
+const home = path.join(tmp, "ws");
+const wtRoot = path.join(tmp, "wt");
+const remote = path.join(tmp, "remote.git");
+const base = path.join(tmp, "app");
+const env: NodeJS.ProcessEnv = {
+  ...process.env, DODD_HOME: home, DODD_WT_GH: "off", GIT_TERMINAL_PROMPT: "0",
+  GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(tmp, "empty.gitconfig"),
+  GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
+};
+for (const k of ["DODD_GH_ACCOUNTS", "GH_TOKEN", "JARVIS_HOME"]) delete env[k];
+
+// `node src/keep.selftest.ts <text>` runs only the tests whose name holds the text.
+const only = process.argv[2];
+let count = 0;
+const failed: string[] = [];
+const test = async (name: string, run: () => void | Promise<void>) => {
+  if (only && !name.includes(only)) return;
+  try {
+    await run();
+    process.stdout.write(`ok ${++count}: ${name}\n`);
+  } catch (error) {
+    // The next tests still run, so that one run shows every rule that does not hold.
+    failed.push(name);
+    process.stdout.write(`NOT OK: ${name}\n   ${String((error as Error).message).split("\n").slice(0, 6).join("\n   ")}\n`);
+  } finally {
+    clear();
+  }
+};
+const put = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+const sh = (cwd: string, ...args: string[]) => {
+  const r = spawnSync("git", ["-C", cwd, ...args], { env, encoding: "utf8", windowsHide: true });
+  assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+const make = (slug: string) => create({ repo: "app", slug, noFetch: true }, { env }).path;
+const run = (args: { yes?: boolean; all?: boolean } = {}, log?: (line: string) => void, more: NodeJS.ProcessEnv = {}) => cleanup({ minAgeDays: 0, ...args }, { env: { ...env, ...more }, log });
+const same = (a: string, b: string) => path.resolve(a) === path.resolve(b);
+const reasons = (r: CleanupResult, dir: string) => r.attention.find((x) => same(x.entry.path, dir))?.reasons.join("; ") ?? "(not kept)";
+const removal = (r: CleanupResult, dir: string) => r.removable.find((x) => same(x.entry.path, dir));
+const notes = (r: CleanupResult, dir: string) => removal(r, dir)?.notes.join("\n") ?? "(not removable)";
+/** Everything a test left behind goes, whether it passed or not. */
+function clear(): void {
+  for (const dir of [wtRoot, path.join(tmp, "elsewhere")]) if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  spawnSync("git", ["-C", base, "worktree", "prune"], { env });
+  for (const branch of sh(base, "for-each-ref", "--format=%(refname:short)", "refs/heads").split(/\r?\n/)) if (branch !== "main") spawnSync("git", ["-C", base, "branch", "-D", branch], { env });
+  spawnSync("git", ["-C", base, "stash", "clear"], { env });
+}
+/** The dry run and the real run both keep the worktree with this reason, and the file is still there. */
+function kept(dir: string, why: string | RegExp, ...files: string[]): void {
+  for (const args of [{}, { yes: true }]) {
+    const got = reasons(run(args), dir);
+    if (typeof why === "string") assert.equal(got, why); else assert.match(got, why);
+  }
+  for (const file of files) assert(fs.existsSync(file), `${file} is still there`);
+}
+
+try {
+  put(env.GIT_CONFIG_GLOBAL!, "");
+  put(path.join(home, "content", "tasks", "settings.yaml"), stringify({ projects: [{ key: "AA", name: "A" }] }));
+  put(path.join(home, "profiles", "_defaults.yaml"), stringify({ wtRoot, cleanupMinAgeDays: 0 }));
+  put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [{ name: "app", base, remote: "owner/app" }] }));
+  spawnSync("git", ["init", "--bare", "-b", "main", remote], { env, windowsHide: true });
+  sh(tmp, "clone", remote, base);
+  sh(base, "checkout", "-b", "main");
+  put(path.join(base, ".gitignore"), "private\nmine/*\ndist/\n[Bb]uild/\nnode_modules\n");
+  put(path.join(base, "README.md"), "one\n");
+  put(path.join(base, "src", "b.txt"), "one\n");
+  sh(base, "add", "-A");
+  sh(base, "commit", "-m", "init");
+  sh(base, "push", "-u", "origin", "main");
+
+  await test("an everyday folder name inside another ignored folder is not taken for a build folder, and its file is named", () => {
+    const cases: [string, string][] = [["out", "private/out/plan.md"], ["target", "private/target/plan.md"], ["deep", "private/x/Build/notes.txt"], ["venv", "private/.venv/a.md"], ["star", "mine/out/plan.md"], ["both", "mine/dist/plan.md"]];
+    const dirs = cases.map(([slug, file]) => { const dir = make(`name-${slug}`); put(path.join(dir, file), "work\n"); return dir; });
+    for (const args of [{}, { yes: true }]) {
+      const r = run(args);
+      cases.forEach(([, file], i) => assert.equal(reasons(r, dirs[i]!), `ignored files that would be lost (1): ${file}`));
+    }
+    cases.forEach(([, file], i) => assert(fs.existsSync(path.join(dirs[i]!, file))));
+  });
+
+  await test("an ignored build folder goes when the ignore rule names it, and the dry run lists it", () => {
+    const dir = make("rebuilt");
+    for (const file of ["dist/a.js", "web/dist/b.js", "build/c.o", "node_modules/m/i.js", "private/node_modules/n.js"]) put(path.join(dir, file), "x\n");
+    assert.match(notes(run(), dir), /will delete 5 ignored folders that tools can fill again: build, dist, node_modules, private\/node_modules, web\/dist/);
+    assert.equal(removal(run({ yes: true }), dir)?.removed, true);
+    assert(!fs.existsSync(dir));
+  });
+
+  await test("a folder that may not be read keeps the whole worktree, and the reason names it", () => {
+    const dir = make("closed");
+    const src = path.join(dir, "src");
+    if (windows) put(path.join(src, "work.txt"), "new\n"); else put(path.join(src, "b.txt"), "changed\n");
+    // Windows: no right to list the folder. Elsewhere: it can be listed, but nothing in it can be looked at.
+    const who = "*S-1-1-0";
+    if (windows) assert.equal(spawnSync("icacls", [src, "/deny", `${who}:(RD)`], { windowsHide: true }).status, 0); else fs.chmodSync(src, 0o444);
+    try {
+      if (!windows && process.getuid?.() === 0) return; // root may read everything
+      assert.equal(sh(dir, "status", "--porcelain"), "", "Git itself calls it clean");
+      kept(dir, /^can't be read: .*src/, path.join(dir, "README.md"), path.join(dir, ".git"));
+      assert.equal(sh(base, "worktree", "list", "--porcelain").includes("closed"), true);
+    } finally {
+      if (windows) spawnSync("icacls", [src, "/remove:d", who], { windowsHide: true }); else fs.chmodSync(src, 0o755);
+    }
+    assert.equal(fs.readFileSync(path.join(src, windows ? "work.txt" : "b.txt"), "utf8"), windows ? "new\n" : "changed\n");
+  });
+
+  await test("a worktree whose Git setting points to another folder stays, with its ignored file", () => {
+    const dir = make("setting");
+    const other = path.join(tmp, "elsewhere", "copy");
+    sh(base, "worktree", "add", "--detach", other, "origin/main");
+    sh(base, "config", "extensions.worktreeConfig", "true");
+    try {
+      sh(dir, "config", "--worktree", "core.worktree", other);
+      put(path.join(dir, "private", "n.md"), "work\n");
+      kept(dir, /^Git's answers are about another folder: .*copy$/, path.join(dir, "private", "n.md"));
+    } finally { sh(base, "config", "--unset", "extensions.worktreeConfig"); }
+  });
+
+  await test("a worktree whose .git file belongs to a copy of the repository stays with its links", () => {
+    const dir = make("copied-main");
+    const target = path.join(tmp, "elsewhere", "target");
+    put(path.join(target, "keep.txt"), "keep\n");
+    fs.symlinkSync(target, path.join(dir, "node_modules"), "junction");
+    const copy = path.join(tmp, "elsewhere", "app-copy");
+    fs.cpSync(base, copy, { recursive: true });
+    const pointer = fs.readFileSync(path.join(dir, ".git"), "utf8").replace(base.replace(/\\/g, "/"), copy.replace(/\\/g, "/"));
+    fs.rmSync(path.join(dir, ".git")); // hidden on Windows, where a hidden file cannot be overwritten
+    fs.writeFileSync(path.join(dir, ".git"), pointer);
+    kept(dir, /^its \.git file belongs to another repository: /, path.join(dir, "node_modules", "keep.txt"));
+  });
+
+  await test("another worktree inside keeps the outer one, also when the .git file of the inner one is gone", () => {
+    const outer = make("outer");
+    const inner = path.join(outer, "dist", "inner");
+    sh(base, "worktree", "add", "--detach", inner, "origin/main");
+    put(path.join(inner, "work.txt"), "work\n");
+    fs.rmSync(path.join(inner, ".git"));
+    kept(outer, "another repository or worktree lies inside: dist/inner", path.join(inner, "work.txt"));
+  });
+
+  await test("a worktree folder that is itself a link stays, and so does the place it points to", () => {
+    const dir = make("moved");
+    const place = path.join(tmp, "elsewhere", "moved");
+    fs.mkdirSync(path.dirname(place), { recursive: true });
+    fs.cpSync(dir, place, { recursive: true });
+    fs.rmSync(dir, { recursive: true });
+    fs.symlinkSync(place, dir, "junction");
+    sh(place, "status"); // Git finds it through the link
+    kept(dir, "the worktree's folder is itself a link", path.join(place, "README.md"));
+    fs.unlinkSync(dir);
+  });
+
+  await test("a stash that cannot be read keeps the worktree", () => {
+    const dir = make("stash");
+    put(path.join(dir, "README.md"), "half done\n");
+    sh(dir, "stash");
+    const log = path.join(base, ".git", "logs", "refs", "stash");
+    const text = fs.readFileSync(log, "utf8");
+    fs.rmSync(log);
+    try {
+      assert.equal(sh(dir, "stash", "list"), "", "Git itself says there is none");
+      kept(dir, "can't be read: the stash");
+    } finally { fs.writeFileSync(log, text); }
+    assert.match(reasons(run(), dir), /^stashed work from this branch \(1\)/);
+  });
+
+  await test("a commit that only the worktree's own log knows keeps it; an amended or rebased one does not", () => {
+    const [lost, usual] = ["log-lost", "log-usual"].map(make) as [string, string];
+    sh(lost, "checkout", "--detach");
+    put(path.join(lost, "idea.txt"), "work\n");
+    sh(lost, "add", "-A");
+    sh(lost, "commit", "-m", "idea");
+    const idea = sh(lost, "rev-parse", "HEAD");
+    sh(lost, "checkout", "feat/log-lost");
+    for (const n of ["one", "two"]) { put(path.join(usual, `${n}.txt`), n); sh(usual, "add", "-A"); sh(usual, "commit", "-m", n); }
+    sh(usual, "commit", "--amend", "-m", "two again");
+    const r = spawnSync("git", ["-C", usual, "rebase", "-i", "origin/main"], { env: { ...env, GIT_SEQUENCE_EDITOR: "sed -i 2s/pick/fixup/" }, encoding: "utf8", windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    const before = sh(base, "rev-parse", "origin/main");
+    sh(usual, "push", "origin", "HEAD:main");
+    try {
+      kept(lost, `commits that only this worktree's log knows (1): keep them with git branch <name> ${idea.slice(0, 12)}`);
+      assert(!fs.existsSync(usual), "the other one went");
+    } finally { sh(base, "push", "--force", "origin", `${before}:refs/heads/main`); }
+  });
+
+  await test("a real file that takes the place of a link while the links go is not deleted", () => {
+    const dir = make("swap");
+    const target = path.join(tmp, "elsewhere", "target");
+    put(path.join(target, "keep.txt"), "keep\n");
+    for (const name of ["a", "b"]) fs.symlinkSync(target, path.join(dir, name), "junction");
+    const unlink = fs.unlinkSync;
+    let done;
+    fs.unlinkSync = (file) => { unlink(file); if (path.basename(String(file)) === "a") { fs.rmSync(path.join(dir, "b")); fs.writeFileSync(path.join(dir, "b"), "work\n"); } };
+    try { done = removeLinks(dir, { env }); } finally { fs.unlinkSync = unlink; }
+    assert.equal(done.ok, false);
+    assert.equal(fs.readFileSync(path.join(dir, "b"), "utf8"), "work\n");
+    assert(fs.existsSync(path.join(target, "keep.txt")));
+  });
+
+  await test("two names that differ only in case are seen (Windows)", () => {
+    const dir = make("case");
+    if (!windows) put(path.join(dir, "src", "B.txt"), "work\n");
+    const read = fs.readdirSync;
+    // Not every Windows volume has case-sensitive folders, so there the second name is made up.
+    if (windows) {
+      fs.readdirSync = ((at: string, options: { withFileTypes: true }) => {
+        const list = read(at, options);
+        return path.basename(String(at)) === "src" ? [...list, Object.create(list[0]!, { name: { value: "B.TXT" } })] : list;
+      }) as typeof fs.readdirSync;
+    }
+    try {
+      if (!windows && fs.readdirSync(path.join(dir, "src")).length === 1) return; // macOS: one file
+      assert.deepEqual(findLinks(dir, { env, platform: "win32" }).twins.map((x) => x.toLowerCase()), ["src/b.txt"]);
+      if (windows) assert.match(reasons(run(), dir), /^names that differ only in upper and lower case/);
+    } finally { fs.readdirSync = read; }
+  });
+
+  await test("a worktree made by hand where a recorded one used to be stays, also right after it", () => {
+    const dir = make("again");
+    sh(base, "worktree", "remove", dir);
+    sh(base, "worktree", "add", "-b", "hand/again", dir, "origin/main");
+    kept(dir, "not made by dodd wt: another worktree was made at this path since its creation record", path.join(dir, "README.md"));
+    assert.equal(sh(base, "branch", "--list", "hand/again").replace(/^\+ /, ""), "hand/again");
+  });
+
+  await test("without a marker, on a disk without creation times, it can't be told who made a worktree: it stays", () => {
+    const [none, change] = ["old-none", "old-change"].map((slug) => {
+      const dir = path.join(wtRoot, "app", slug);
+      sh(base, "worktree", "add", "-b", `feat/${slug}`, dir, "origin/main");
+      fs.appendFileSync(recordsFile(home), `${JSON.stringify({ event: "create", at: new Date().toISOString(), repo: "app", path: dir, created: new Date().toISOString() })}\n`);
+      return dir;
+    }) as [string, string];
+    const stat = fs.statSync;
+    const files = fs as { statSync: unknown };
+    files.statSync = (at: string, options: undefined) => {
+      const info = stat(at, options);
+      if (info && same(String(at), none)) info.birthtimeMs = 0;
+      if (info && same(String(at), change)) info.birthtimeMs = info.ctimeMs;
+      return info;
+    };
+    try {
+      for (const dir of [none, change]) kept(dir, "can't tell whether dodd wt made it: it has no marker, and this disk keeps no creation times", path.join(dir, "README.md"));
+    } finally { files.statSync = stat; }
+    assert(removal(run(), none), "with creation times a worktree from before the marker still counts");
+  });
+
+  await test("a local branch goes when GitHub merged exactly its tip, and stays after a close, with another tip or without an answer", () => {
+    const state = path.join(tmp, "prs.json");
+    const fake = path.join(tmp, "fake-gh.mjs");
+    put(fake, `import fs from "node:fs"; const a = process.argv.slice(2); const head = a[a.indexOf("--head") + 1]; if (head === "feat/pr-mute") process.exit(1); console.log(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8")).filter((p) => p.head === head)));`);
+    const slugs = ["pr-closed", "pr-same", "pr-behind", "pr-ahead", "pr-mute"];
+    const [closed, exact, behind, ahead, mute] = slugs.map(make) as [string, string, string, string, string];
+    const work = (dir: string, name: string) => { put(path.join(dir, name), `${path.basename(dir)}\n`); sh(dir, "add", "-A"); sh(dir, "commit", "-m", name); sh(dir, "push", "-u", "origin", "HEAD"); return sh(dir, "rev-parse", "HEAD"); };
+    const heads = [closed, exact, behind, ahead, mute].map((dir) => work(dir, "work.txt"));
+    // The pull request got one commit more than this clone's branch has, and the other way round.
+    const more = work(behind, "more.txt");
+    sh(behind, "reset", "--hard", "HEAD~1");
+    const newer = work(ahead, "more.txt");
+    put(state, JSON.stringify(slugs.map((slug, i) => ({ number: i + 1, state: i ? "MERGED" : "CLOSED", url: `u${i}`, head: `feat/${slug}`, headRefOid: i === 2 ? more : heads[i], baseRefName: "main" }))));
+    // Deleted on the remote; this clone has not heard of it, so its remote-tracking branches still hold the commits.
+    for (const slug of slugs) sh(remote, "update-ref", "-d", `refs/heads/feat/${slug}`);
+    const gh = { DODD_WT_GH: fake };
+    const dry = run({}, undefined, gh);
+    assert.match(notes(dry, closed), /^will keep the local branch feat\/pr-closed: PR #1 was closed without a merge, but the branch's own commits are not in origin\/main$/m);
+    assert.match(notes(dry, exact), /^will delete local branch feat\/pr-same /m);
+    const r = run({ yes: true }, undefined, gh);
+    for (const dir of [closed, exact, behind]) assert.equal(removal(r, dir)?.removed, true, notes(r, dir));
+    assert.match(notes(r, closed), /^kept the local branch feat\/pr-closed \(head [0-9a-f]{12}\): PR #1 was closed without a merge/m);
+    assert.match(notes(r, behind), /^kept the local branch feat\/pr-behind .*: PR #3 was merged with another last commit, but/m);
+    assert.equal(reasons(r, ahead), "new commits after PR #4 was merged");
+    assert.equal(reasons(r, mute), "not merged; PR state unknown");
+    assert.deepEqual(["pr-closed", "pr-behind", "pr-ahead", "pr-mute"].map((slug) => sh(base, "rev-parse", `feat/${slug}`)), [heads[0], heads[2], newer, heads[4]]);
+    // The merged one is gone, and the command in the note brings it back.
+    assert.equal(sh(base, "branch", "--list", "feat/pr-same"), "");
+    const back = /^deleted local branch feat\/pr-same .*PR #2 was merged with exactly this commit\. To bring it back: git -C (.+) branch (\S+) ([0-9a-f]{40})$/m.exec(notes(r, exact));
+    assert(back, notes(r, exact));
+    sh(back[1]!, "branch", back[2]!, back[3]!);
+    assert.equal(sh(base, "rev-parse", "feat/pr-same"), heads[1]);
+  });
+
+  await test("merged counts only into the base branch: into another one, or without an answer about it, worktree and branch stay; a stack goes once its lower branch is in the base", () => {
+    const state = path.join(tmp, "prs.json");
+    const fake = path.join(tmp, "fake-gh.mjs");
+    put(fake, `import fs from "node:fs"; const a = process.argv.slice(2); if (!a.join().includes("baseRefName")) process.exit(1); console.log(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8")).filter((p) => p.head === a[a.indexOf("--head") + 1])));`);
+    const gh = { DODD_WT_GH: fake };
+    const slugs = ["into-base", "into-other", "into-unknown", "upper"];
+    const dirs = slugs.map(make) as [string, string, string, string];
+    const heads = dirs.map((dir) => { put(path.join(dir, `${path.basename(dir)}.txt`), "work\n"); sh(dir, "add", "-A"); sh(dir, "commit", "-m", "work"); sh(dir, "push", "-u", "origin", "HEAD"); return sh(dir, "rev-parse", "HEAD"); });
+    const into = ["main", "feat/lower", undefined, "feat/lower"];
+    put(state, JSON.stringify(slugs.map((slug, i) => ({ number: i + 1, state: "MERGED", url: `u${i}`, head: `feat/${slug}`, headRefOid: heads[i], baseRefName: into[i] }))));
+    const [good, other, unknown, upper] = dirs;
+    const r = run({ yes: true }, undefined, gh);
+    assert.equal(removal(r, good)?.removed, true, notes(r, good));
+    assert.equal(sh(base, "branch", "--list", "feat/into-base"), "");
+    assert.equal(reasons(r, other), "PR #2 was merged into feat/lower, not into the base branch");
+    assert.equal(reasons(r, unknown), "can't tell which branch PR #3 was merged into");
+    assert.equal(reasons(r, upper), "PR #4 was merged into feat/lower, not into the base branch");
+    for (const [i, dir] of dirs.entries()) if (i) assert.equal(sh(dir, "rev-parse", `feat/${slugs[i]}`), heads[i]);
+    // The lower branch, with the upper one's commits in it, is merged into the base: Git itself then has them there.
+    // A squash of the lower branch leaves no such trace (into-other), so that one stays.
+    const before = sh(base, "rev-parse", "origin/main");
+    const lower = path.join(tmp, "elsewhere", "lower");
+    sh(base, "worktree", "add", "-b", "feat/lower", lower, "origin/main");
+    sh(lower, "merge", "--no-ff", "-m", "upper into lower", heads[3]!);
+    sh(lower, "checkout", "--detach", "origin/main");
+    sh(lower, "merge", "--squash", heads[1]!);
+    sh(lower, "commit", "-m", "squash of the other stack");
+    sh(lower, "merge", "--no-ff", "-m", "lower into main", "feat/lower");
+    sh(lower, "push", "origin", "HEAD:main");
+    try {
+      const later = run({ yes: true }, undefined, gh);
+      assert.equal(removal(later, upper)?.removed, true, reasons(later, upper));
+      assert.equal(reasons(later, other), "PR #2 was merged into feat/lower, not into the base branch");
+      assert.equal(sh(base, "rev-parse", "feat/into-other"), heads[1]);
+    } finally { sh(base, "push", "--force", "origin", `${before}:refs/heads/main`); }
+  });
+
+  await test("an ignored file saved after the last look at the links is still seen before Git starts", () => {
+    const dir = make("last-moment");
+    const spawnNow = child.spawnSync;
+    let looks = 0;
+    child.spawnSync = ((cmd: string, args: string[], options: object) => {
+      const r = spawnNow(cmd, args, options);
+      if (args.includes("--ignored=matching") && ++looks === 3) put(path.join(dir, "private", "late.md"), "work\n");
+      return r;
+    }) as typeof child.spawnSync;
+    syncBuiltinESMExports();
+    let r: CleanupResult;
+    try { r = run({ yes: true }); } finally { child.spawnSync = spawnNow; syncBuiltinESMExports(); }
+    assert.equal(removal(r, dir)?.removed, false, notes(r, dir));
+    assert.match(notes(r, dir), /^kept: ignored files that would be lost \(1\): private\/late\.md/m);
+    assert.equal(fs.readFileSync(path.join(dir, "private", "late.md"), "utf8"), "work\n");
+  });
+
+  await test("a clone that is not there is named in the result, so --json and the MCP tool name it too", () => {
+    const profile = path.join(home, "profiles", "AA.yaml");
+    const saved = fs.readFileSync(profile, "utf8");
+    put(profile, stringify({ repos: [{ name: "app", base, remote: "owner/app" }, { name: "away", base: path.join(tmp, "away"), remote: "owner/away" }] }));
+    try { assert.deepEqual(run().skipped, [{ name: "away", reason: "base clone not found" }]); } finally { put(profile, saved); }
+  });
+
+  if (windows) {
+    const saved = (dir: string) => path.join(home, ".dodd", "wt", "residual", `${createHash("sha256").update(normPath(dir)).digest("hex")}.json`);
+    const evidence = (dir: string, pid: number) => put(saved(dir), JSON.stringify({
+      version: 1, attempt: "11111111-1111-4111-8111-111111111111", state: "removing", pid, target: dir, root: wtRoot, repo: "app",
+      common: base, commonIdentity: "x", admin: base, entries: [{ name: "", directory: true, identity: "x" }],
+    }));
+    await test("what another running cleanup saved is not deleted, and its worktree is left to it (Windows)", () => {
+      const dir = make("two-runs");
+      const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { windowsHide: true });
+      try {
+        evidence(dir, other.pid!);
+        const before = fs.readFileSync(saved(dir), "utf8");
+        const r = run({ yes: true });
+        assert.match(notes(r, dir), /^kept: another cleanup is working on it right now$/m);
+        assert.equal(fs.readFileSync(saved(dir), "utf8"), before);
+        assert(fs.existsSync(path.join(dir, "README.md")));
+      } finally { other.kill(); }
+      fs.rmSync(saved(dir));
+      assert.equal(removal(run({ yes: true }), dir)?.removed, true);
+    });
+
+    await test("when only Git is stopped halfway, the note and the next run name the command, and it finishes the removal (Windows)", async () => {
+      const dir = make("git-stopped");
+      const spawnNow = child.spawnSync;
+      child.spawnSync = ((cmd: string, args: string[], options: object) => {
+        if (!args.includes("remove") || !args.includes("worktree")) return spawnNow(cmd, args, options);
+        fs.rmSync(path.join(dir, "README.md"));
+        return { status: null, signal: "SIGTERM", stdout: "", stderr: "" };
+      }) as typeof child.spawnSync;
+      syncBuiltinESMExports();
+      let r: CleanupResult;
+      try { r = run({ yes: true }); } finally { child.spawnSync = spawnNow; syncBuiltinESMExports(); }
+      assert.match(notes(r, dir), /^git worktree remove failed and gave no reason\. Git was stopped halfway, .* Add --yes to delete it: dodd wt cleanup --recover /);
+      assert.match(reasons(run(), dir), /^uncommitted \(1\); an earlier removal was cut off\. .*--recover /);
+      const { recoverCleanup } = await import("./wt.ts");
+      const done = await recoverCleanup(dir, true, { env });
+      assert.equal(done.status, "removed", done.message);
+      assert(!fs.existsSync(dir));
+      assert.equal(sh(base, "branch", "--list", "feat/git-stopped").trim(), "feat/git-stopped");
+    });
+
+    await test("a new worktree does not inherit what a cut-off cleanup saved for its path (Windows)", () => {
+      evidence(path.join(wtRoot, "app", "same-name"), 1);
+      const dir = make("same-name");
+      assert(!fs.existsSync(saved(dir)));
+      put(path.join(dir, "work.txt"), "work\n");
+      assert.equal(reasons(run(), dir), "uncommitted (1)");
+    });
+  }
+
+  process.stdout.write(`keep: ${count} checks passed\n`);
+  assert.deepEqual(failed, []);
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+}
