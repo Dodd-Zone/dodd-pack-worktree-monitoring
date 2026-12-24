@@ -229,6 +229,9 @@ export function markRemoving(c: Ctx, evidence: Evidence): void {
   writeFileAtomic(evidenceFile(c, evidence.target), JSON.stringify(evidence));
 }
 
+/** Whether anything that was there before Git's removal is gone. */
+export const someGone = (evidence: Evidence): boolean => evidence.entries.some((entry) => !stat(path.join(evidence.target, entry.name)));
+
 const homeFlag = (c: Ctx) => (c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`);
 const recoverCommand = (c: Ctx, target: string) => `dodd wt cleanup --recover ${quotePath(target)}${homeFlag(c)}`;
 /** Before the command: without --yes it only shows what would go. */

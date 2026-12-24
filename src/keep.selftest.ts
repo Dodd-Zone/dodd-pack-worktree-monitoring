@@ -265,25 +265,38 @@ try {
     assert(removal(run(), none), "with creation times a worktree from before the marker still counts");
   });
 
-  await test("after a pull request that was closed without a merge the folder goes and the branch stays, by name", () => {
+  await test("a local branch goes when GitHub merged exactly its tip, and stays after a close, with another tip or without an answer", () => {
     const state = path.join(tmp, "prs.json");
     const fake = path.join(tmp, "fake-gh.mjs");
-    put(fake, `import fs from "node:fs"; const a = process.argv.slice(2); console.log(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8")).filter((p) => p.head === a[a.indexOf("--head") + 1])));`);
-    const slugs = ["pr-closed", "pr-merged", "pr-kept"];
-    const dirs = slugs.map(make);
-    const heads = dirs.map((dir, i) => { put(path.join(dir, "work.txt"), `${i}\n`); sh(dir, "add", "-A"); sh(dir, "commit", "-m", "work"); sh(dir, "push", "-u", "origin", "HEAD"); return sh(dir, "rev-parse", "HEAD"); });
-    put(state, JSON.stringify(slugs.map((slug, i) => ({ number: i + 1, state: i ? "MERGED" : "CLOSED", url: `u${i}`, head: `feat/${slug}`, headRefOid: heads[i] }))));
-    // Deleted on the remote; this clone has not heard of it, so its remote-tracking branch still holds the commit.
-    for (const slug of slugs.slice(0, 2)) sh(remote, "update-ref", "-d", `refs/heads/feat/${slug}`);
+    put(fake, `import fs from "node:fs"; const a = process.argv.slice(2); const head = a[a.indexOf("--head") + 1]; if (head === "feat/pr-mute") process.exit(1); console.log(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8")).filter((p) => p.head === head)));`);
+    const slugs = ["pr-closed", "pr-same", "pr-behind", "pr-ahead", "pr-mute"];
+    const [closed, exact, behind, ahead, mute] = slugs.map(make) as [string, string, string, string, string];
+    const work = (dir: string, name: string) => { put(path.join(dir, name), `${path.basename(dir)}\n`); sh(dir, "add", "-A"); sh(dir, "commit", "-m", name); sh(dir, "push", "-u", "origin", "HEAD"); return sh(dir, "rev-parse", "HEAD"); };
+    const heads = [closed, exact, behind, ahead, mute].map((dir) => work(dir, "work.txt"));
+    // The pull request got one commit more than this clone's branch has, and the other way round.
+    const more = work(behind, "more.txt");
+    sh(behind, "reset", "--hard", "HEAD~1");
+    const newer = work(ahead, "more.txt");
+    put(state, JSON.stringify(slugs.map((slug, i) => ({ number: i + 1, state: i ? "MERGED" : "CLOSED", url: `u${i}`, head: `feat/${slug}`, headRefOid: i === 2 ? more : heads[i] }))));
+    // Deleted on the remote; this clone has not heard of it, so its remote-tracking branches still hold the commits.
+    for (const slug of slugs) sh(remote, "update-ref", "-d", `refs/heads/feat/${slug}`);
     const gh = { DODD_WT_GH: fake };
-    assert.match(notes(run({}, undefined, gh), dirs[0]!), /^will keep the local branch feat\/pr-closed: PR #1 was closed without a merge, but the branch's own commits are not in origin\/main$/m);
+    const dry = run({}, undefined, gh);
+    assert.match(notes(dry, closed), /^will keep the local branch feat\/pr-closed: PR #1 was closed without a merge, but the branch's own commits are not in origin\/main$/m);
+    assert.match(notes(dry, exact), /^will delete local branch feat\/pr-same /m);
     const r = run({ yes: true }, undefined, gh);
-    for (const dir of dirs) assert.equal(removal(r, dir)?.removed, true, notes(r, dir));
-    assert.match(notes(r, dirs[0]!), /^kept the local branch feat\/pr-closed \(head [0-9a-f]{12}\): PR #1 was closed without a merge/m);
-    assert.match(notes(r, dirs[1]!), /^kept the local branch feat\/pr-merged .*: PR #2 was merged, but/m);
-    assert.match(notes(r, dirs[2]!), /^deleted local branch feat\/pr-kept/m, "the remote still has this one");
-    assert.equal(sh(base, "rev-parse", "feat/pr-closed"), heads[0]);
-    assert.equal(sh(base, "rev-parse", "feat/pr-merged"), heads[1]);
+    for (const dir of [closed, exact, behind]) assert.equal(removal(r, dir)?.removed, true, notes(r, dir));
+    assert.match(notes(r, closed), /^kept the local branch feat\/pr-closed \(head [0-9a-f]{12}\): PR #1 was closed without a merge/m);
+    assert.match(notes(r, behind), /^kept the local branch feat\/pr-behind .*: PR #3 was merged with another last commit, but/m);
+    assert.equal(reasons(r, ahead), "new commits after PR #4 was merged");
+    assert.equal(reasons(r, mute), "not merged; PR state unknown");
+    assert.deepEqual(["pr-closed", "pr-behind", "pr-ahead", "pr-mute"].map((slug) => sh(base, "rev-parse", `feat/${slug}`)), [heads[0], heads[2], newer, heads[4]]);
+    // The merged one is gone, and the command in the note brings it back.
+    assert.equal(sh(base, "branch", "--list", "feat/pr-same"), "");
+    const back = /^deleted local branch feat\/pr-same .*PR #2 was merged with exactly this commit\. To bring it back: git -C (.+) branch (\S+) ([0-9a-f]{40})$/m.exec(notes(r, exact));
+    assert(back, notes(r, exact));
+    sh(back[1]!, "branch", back[2]!, back[3]!);
+    assert.equal(sh(base, "rev-parse", "feat/pr-same"), heads[1]);
   });
 
   await test("an ignored file saved after the last look at the links is still seen before Git starts", () => {
@@ -329,6 +342,26 @@ try {
       } finally { other.kill(); }
       fs.rmSync(saved(dir));
       assert.equal(removal(run({ yes: true }), dir)?.removed, true);
+    });
+
+    await test("when only Git is stopped halfway, the note and the next run name the command, and it finishes the removal (Windows)", async () => {
+      const dir = make("git-stopped");
+      const spawnNow = child.spawnSync;
+      child.spawnSync = ((cmd: string, args: string[], options: object) => {
+        if (!args.includes("remove") || !args.includes("worktree")) return spawnNow(cmd, args, options);
+        fs.rmSync(path.join(dir, "README.md"));
+        return { status: null, signal: "SIGTERM", stdout: "", stderr: "" };
+      }) as typeof child.spawnSync;
+      syncBuiltinESMExports();
+      let r: CleanupResult;
+      try { r = run({ yes: true }); } finally { child.spawnSync = spawnNow; syncBuiltinESMExports(); }
+      assert.match(notes(r, dir), /Git was stopped halfway, .* again with --yes: dodd wt cleanup --recover /);
+      assert.match(reasons(run(), dir), /^uncommitted \(1\); an earlier removal was cut off; .*--recover /);
+      const { recoverCleanup } = await import("./wt.ts");
+      const done = await recoverCleanup(dir, true, { env });
+      assert.equal(done.status, "removed", done.message);
+      assert(!fs.existsSync(dir));
+      assert.equal(sh(base, "branch", "--list", "feat/git-stopped").trim(), "feat/git-stopped");
     });
 
     await test("a new worktree does not inherit what a cut-off cleanup saved for its path (Windows)", () => {

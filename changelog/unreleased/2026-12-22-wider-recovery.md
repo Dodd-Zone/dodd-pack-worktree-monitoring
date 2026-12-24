@@ -8,7 +8,7 @@ summary: "Cleanup keeps more kinds of unsaved work, and a removal that stopped h
 - A worktree with commits made after its pull request was merged or closed is kept. Before, the finished pull request alone was enough.
 - Ignored files that would be lost keep the worktree and are named. Folders that tools fill again (`node_modules`, `dist`, `.next` and the like) and unchanged files from the profile's `copy` list don't count.
 - An everyday folder name (`out`, `build`, `dist`) counts as one that tools fill only when the ignore rule names that folder: `private/out/plan.md` keeps the worktree. The dry run lists the ignored folders that would go.
-- After a pull request that was closed without a merge, the local branch stays and is named. A branch is no longer deleted because an outdated copy of the remote branch still holds its commits, so after a squash merge it often stays too.
+- After a pull request that was closed without a merge, the local branch stays and is named. A branch is no longer deleted because an outdated copy of the remote branch still holds its commits. After a squash merge it goes when GitHub says that the pull request was merged with exactly its last commit, and cleanup names the command that brings it back.
 - What can't be read keeps the whole worktree: a folder without the rights, or a stash. So does a worktree whose Git answers are about another folder or repository, one whose folder is itself a link, and one with a commit that only its own log knows.
 - Another worktree inside keeps the outer one also when its `.git` file is gone.
 - `wt create` marks each worktree in its own Git folder. One made by hand later at the same path is never taken for it.

@@ -25,7 +25,7 @@ import { reviewMarkdown, reviewTier, type ReviewTierResult, type Tier } from "./
 import { freshEvidence, verify as verifyLevel, type VerifyMode } from "./verify.ts";
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { notePresence } from "./presence.ts";
-import { anotherRun, clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, type RecoveryResult } from "./residual.ts";
+import { anotherRun, clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
 import { ignoredFiles, unsavedReason } from "./unsaved.ts";
 
 export class WtError extends Error {
@@ -1181,14 +1181,29 @@ function remoteHead(base: string, remote: string, branch: string | null, env: No
 }
 
 /**
- * Why the local branch outlives its worktree, or null when it may go too. `git branch -d` asks the last fetched state
- * of the remote branch, which can be long gone: so the commits must be in the base branch, or, after a merged pull
- * request, on the remote right now.
+ * Whether GitHub says that the branch's pull request was merged with exactly this commit as its last one. After a squash
+ * merge that is the only proof: the base branch has the work, but not the commits.
  */
-function branchStays(e: WtEntry, repo: RepoProfile, onRemote: string | null): string | null {
-  if (!e.branch || e.mergedIntoBase || (e.pr?.state === "MERGED" && e.head && onRemote === e.head)) return null;
-  const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged"}, but ` : "";
+const mergedAsIs = (e: WtEntry): boolean => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.pr.headRefOid === e.head;
+
+/**
+ * Why the local branch outlives its worktree, or null when it may go too: its commits are in the base branch, or its
+ * pull request was merged as it is. What `git branch -d` goes by is no proof: the last fetched state of the remote
+ * branch, which can be long gone.
+ */
+function branchStays(e: WtEntry, repo: RepoProfile): string | null {
+  if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
+  const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
+}
+
+/** Deletes a branch whose pull request was merged as it is, only while it still points to that commit. Null when done, else why not. */
+function deleteMerged(base: string, branch: string, head: string, env: NodeJS.ProcessEnv): string | null {
+  const listed = worktreeList(base, env);
+  if (!listed || listed.some((p) => p.branch === branch)) return listed ? "another worktree uses it" : "Git could not list its worktrees";
+  if (git(base, ["update-ref", "-d", `refs/heads/${branch}`, head], env).code !== 0) return "it no longer points to that commit";
+  git(base, ["config", "--local", "--remove-section", `branch.${branch}`], env); // its upstream setting; often there is none
+  return null;
 }
 
 export function recoverCleanup(target: string, yes: boolean, opts: WtOptions = {}): Promise<RecoveryResult> {
@@ -1238,8 +1253,10 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
     if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo, onRemote);
+    const stays = branchStays(e, repo);
+    const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr!.number} was merged with exactly this commit. To bring it back: git -C ${repo.base} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
+    if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;
 
     // Ledger line first (rule L1), then the removal.
@@ -1292,7 +1309,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     }
     if (gone.removed.length && !found.links.length) removal.notes.push(`removed ${gone.removed.length} link${gone.removed.length === 1 ? "" : "s"} that appeared after the scan: ${gone.removed.slice(0, 5).join(", ")}`);
     // Git looks for new files itself, also where the user's settings hide them.
-    const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], c.env);
+    const rm = git(repo.base, [...LONG_NAMES, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", e.path], { ...c.env, LC_ALL: "C" });
     // Git takes the worktree off its list even when it could not delete every file.
     let deregistered = askGit(repo.base, e.path, c.env) === null;
     const residual = fs.existsSync(e.path);
@@ -1304,10 +1321,13 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
         noRecovery = (error as Error).message;
       }
     }
-    // Git refused and touched nothing: what was saved for a recovery must not outlive that.
-    if (evidence && !deregistered && fs.existsSync(path.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
+    // Git was stopped while it deleted files, and still lists the worktree: the saved list can finish that. A refusal
+    // ("use --force") comes before the first file: what was saved must not outlive it.
+    const halfway = evidence && !deregistered && residual && !/--force|remove -f/.test(rm.stderr) && someGone(evidence);
+    if (evidence && !halfway && !deregistered && fs.existsSync(path.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
     const failed = rm.code === 0 ? "" : `git worktree remove failed: ${tail(rm.stderr, 3).replace(/\s+/g, " ")}. `;
     if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
+    else if (halfway) removal.notes.push(`${failed}Git was stopped halfway, so files are missing from the worktree. ${cutOffReason(c, e.path) ?? ""}`.trim());
     else if (failed) removal.notes.push(`${failed}The worktree is kept.`);
     // Keep the branch and normal remove record on failed or partial removal.
     if (!deregistered || residual) {
@@ -1315,7 +1335,10 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     }
     removal.removed = true;
     if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
-    else if (e.branch) {
+    else if (proven) {
+      const why = deleteMerged(repo.base, e.branch!, e.head!, c.env);
+      removal.notes.push(why ? `kept the local branch ${e.branch}: ${why}` : `deleted local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
+    } else if (e.branch) {
       const del = git(repo.base, ["branch", "-d", e.branch], c.env);
       removal.notes.push(del.code === 0 ? `deleted local branch ${e.branch} (head ${e.head?.slice(0, 12)})` : `kept local branch ${e.branch} (git branch -d refused)`);
     }

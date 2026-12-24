@@ -567,9 +567,11 @@ Removal never uses `--force`. For each worktree, in order:
    delete the folder by hand where the recovery cannot work. The run goes on with the next worktree.
 4. `git branch -d <branch>` (the safe delete: it refuses a branch git does not
    see as merged, and says so). This runs only after complete regular removal, and only when the branch's commits are
-   in `baseRef`, or its PR was merged and the remote still has the branch with the same last commit. Otherwise the
-   local branch **stays** and is named: always after a PR that was closed without a merge, and after a squash merge
-   whose branch is gone from the remote. Delete it yourself with `git branch -D <branch>` when you don't need it.
+   in `baseRef`, or GitHub says that its PR was merged and the PR's last commit is exactly the tip of the local branch.
+   That covers a squash merge: the branch is then deleted without `git branch -d`, only while it still has that tip,
+   and its commit and the command that brings it back are named. Otherwise the local branch **stays** and is named: after
+   a PR that was closed without a merge, with another last commit, or when GitHub gives no answer. Delete it yourself
+   with `git branch -D <branch>` when you don't need it.
 
 Two cleanups at once: the second one leaves a worktree alone while the first works on it (Windows), and never deletes
 the file list the first one saved. A clone, a folder or records that could not be looked at are named: `skipped ...`
@@ -583,7 +585,7 @@ node <core>/ops/scripts/wt.mjs cleanup --home <workspace> --recover <absolute-pa
 ```
 
 Use this when Git deregistered a worktree but left files behind, or when a cleanup was cut off (a closed
-terminal, a crash, the time limit of an MCP call) while Git deleted the files. The command that cleanup names has no
+terminal, a crash, Git stopped on its own, the time limit of an MCP call) while Git deleted the files. The command that cleanup names has no
 `--yes`: it says which folder would be deleted, how many files are left in it, and that the branch stays. Read that,
 then run it again with `--yes`. This CLI mode checks one path under the
 canonical configured `wtRoot`, verifies that the owning Git repository still
