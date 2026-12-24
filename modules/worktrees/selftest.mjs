@@ -39,6 +39,8 @@ const cases = [
   ["no-pr", { mergedIntoBase: false, pr: null }],
   ["no-pr", { mergedIntoBase: false, pr: null, upstream: null }],
   ["pr-unknown", { mergedIntoBase: false, pr: undefined }],
+  ["after-pr", { mergedIntoBase: false, prHasHead: true, prIntoBase: false, pr: { number: 4, state: "MERGED", url: "u", baseRefName: "feat/lower" } }],
+  ["after-pr", { mergedIntoBase: false, prHasHead: true, prIntoBase: null, pr: { number: 4, state: "MERGED", url: "u" } }],
   ["missing", { exists: false }],
   ["unregistered", { kind: "unknown" }],
   ["locked", { locked: "" }],

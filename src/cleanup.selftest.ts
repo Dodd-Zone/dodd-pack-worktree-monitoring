@@ -303,7 +303,7 @@ try {
       'import fs from "node:fs";',
       "const a = process.argv.slice(2);",
       `const prs = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));`,
-      'if (a[1] === "list") console.log(JSON.stringify(prs.filter((p) => p.head === a[a.indexOf("--head") + 1])));',
+      'if (a[1] === "list") console.log(JSON.stringify(prs.filter((p) => p.head === a[a.indexOf("--head") + 1]).map((p) => ({ baseRefName: "main", ...p }))));',
       'else { const p = prs.find((x) => String(x.number) === a[2]); if (!p?.commits) process.exit(1); console.log(JSON.stringify({ commits: p.commits.map((oid) => ({ oid })) })); }',
     ].join("\n"));
     const work = (dir: string, file: string) => { put(path.join(dir, file), "work\n"); sh(dir, "add", "-A"); sh(dir, "commit", "-m", file); sh(dir, "push", "origin", "HEAD"); return sh(dir, "rev-parse", "HEAD"); };
@@ -382,11 +382,11 @@ try {
     assert(!note.includes("\n"), "one line");
     assert(fs.existsSync(file));
     assert(fs.readFileSync(ledgerFile(home), "utf8").includes("a-stuck"), "its undo line was written before the removal");
-    const command = / (?:run: dodd wt|in PowerShell:|by hand .*: (?=rm )) ?(.*)$/.exec(note)?.[1];
+    const command = / (?:Add --yes to delete it: dodd wt|in PowerShell:|by hand .*: (?=rm )) ?(.*)$/.exec(note)?.[1];
     assert(command, note);
     process.stdout.write(`   ${note.slice(note.indexOf("Close"))}\n`);
     const shell = (line: string) => spawnSync(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", line] : ["-c", line], { env: { ...env, WT_NODE: process.execPath, WT_CLI: fileURLToPath(new URL("../bin/wt.mjs", import.meta.url)) }, encoding: "utf8", windowsHide: true });
-    const done = shell(command.startsWith("cleanup ") ? `& $env:WT_NODE $env:WT_CLI ${command}` : command);
+    const done = shell(command.startsWith("cleanup ") ? `& $env:WT_NODE $env:WT_CLI ${command} --yes` : command);
     assert(!fs.existsSync(stuck), `${command}\n${done.stdout}${done.stderr}`);
     // The by-hand command on its own, for names a shell could cut off or change, beside the folder it would then hit.
     const cut = path.join(tmp, "odd", "it's");

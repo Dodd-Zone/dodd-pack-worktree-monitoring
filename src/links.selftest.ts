@@ -109,7 +109,7 @@ try {
     assert(!found.links.some((l) => l.includes("keep.txt") || l.includes("also.txt")));
     assert.equal(isLink(path.join(probe, "cache")), true);
     assert.equal(isLink(path.join(probe, "real")), false);
-    assert.equal(isLink(path.join(probe, "missing")), false);
+    assert.throws(() => isLink(path.join(probe, "missing")), { code: "ENOENT" }, "a failed look is an error, not \"no link\"");
   });
 
   test("removeLinks removes every link as a link and rescans: nothing is left, the targets survive", () => {

@@ -1,5 +1,5 @@
 // The Worktrees dashboard provider (dist/provider.cjs): the register and its
-// inspector, the Today rows and the task chips, all drawn from the scan file
+// inspector, the brief rows and the task chips, all drawn from the scan file
 // the `worktree-scan` job writes. It reads that file and nothing else: no git,
 // no gh, no core module, so it is cheap and safe in the dashboard's render path.
 // Wording follows contract-worktrees.md: a state is a word with an icon, "clean"
@@ -9,6 +9,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { pathState } from "./fsstate.ts";
 import type { DashboardCell, DashboardDetail, DashboardTable, DashboardTaskChip } from "@dodd/core-lib/dashboard-table";
 import type { WtRow } from "./contract.ts";
 import type { ScanFile } from "./scan.ts";
@@ -17,13 +18,36 @@ export const SOURCE = "worktrees";
 export const PAGE_HREF = "/packs/worktree-monitoring/worktrees";
 /** A scan older than this is labelled stale (the job runs every 30 minutes). */
 export const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
-/** Today rows and task chips are dropped when the scan is older than this. */
+/** Brief rows and a task's worktree words are dropped when the scan is older than this. */
 export const DROP_AFTER_MS = 24 * 60 * 60 * 1000;
 /** A larger scan file is not read (about 10,000 worktrees). */
 export const MAX_SCAN_BYTES = 5 * 1024 * 1024;
 
-interface Row { key: string; type: string; source: string; srcLabel: string; title?: string; url?: string; age_iso?: string }
-interface Result { rows: Row[]; cached: boolean; fetchedAt?: string; stale?: boolean; error?: string; hint?: string; table?: DashboardTable }
+/** The facts of one worktree, for a page of the core. A core that does not know them ignores them. */
+export interface WorktreeFact {
+  repo: string;
+  /** The project key of the repo's profile; null for a folder no profile lists. */
+  project: string | null;
+  branch: string | null;
+  path: string;
+  /** Uncommitted files, and commits on no remote; null when unknown. */
+  changed: number | null;
+  unpushed: number | null;
+  /** Nothing is left to land. */
+  merged: boolean;
+  /** The cleanup policy would remove it. */
+  removable: boolean;
+  missing: boolean;
+  task: string | null;
+  session: string | null;
+  /** The last commit; null while the scan does not record it. */
+  changedAt: string | null;
+}
+/** Its presence on a source result says the rows carry `worktree` facts; `unread` names what the scan could not give. */
+export interface WorktreeFactsNote { unread: string[] }
+
+interface Row { key: string; type: string; source: string; srcLabel: string; title?: string; url?: string; age_iso?: string; worktree?: WorktreeFact }
+interface Result { rows: Row[]; cached: boolean; fetchedAt?: string; stale?: boolean; error?: string; hint?: string; table?: DashboardTable; worktreeFacts?: WorktreeFactsNote }
 type Severity = "critical" | "attention" | "notice";
 interface Attention { key: string; severity: Severity; title: string; reason: string; href: string; external?: boolean }
 
@@ -93,7 +117,10 @@ export function shortPath(p: string, max = PATH_COLUMN_CHARS): string {
  * unknown count (null) keeps "Land it".
  */
 const nothingToLand = (r: WtRow) =>
-  r.pr?.state !== "OPEN" && (r.pr?.state === "MERGED" || r.mergedIntoBase === true) && r.dirty === 0 && r.unpushed === 0;
+  r.pr?.state !== "OPEN" && (mergedByPr(r) || r.mergedIntoBase === true) && r.dirty === 0 && r.unpushed === 0;
+/** A merged PR speaks for the worktree only when it holds HEAD and the base branch got it. An older scan has no answer and reads as before. */
+const mergedByPr = (r: WtRow) => r.pr?.state === "MERGED" && r.prHasHead !== false && r.prHasHead !== null
+  && r.prIntoBase !== false && r.prIntoBase !== null;
 const keyOf = (s: string) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
 
 /**
@@ -210,7 +237,7 @@ function freshness(scan: ScanFile, now: number): { note: string } | null {
   return { note: age > STALE_AFTER_MS ? ` (From a scan ${agoText(scan.at, now)}; it may be out of date.)` : "" };
 }
 
-/** Every Today row, each with its own key. None from a scan older than DROP_AFTER_MS. */
+/** Every brief row, each with its own key. None from a scan older than DROP_AFTER_MS. */
 export function attentionOf(scan: ScanFile | null, now = Date.now()): Attention[] {
   const fresh = scan ? freshness(scan, now) : null;
   if (!scan || !fresh) return [];
@@ -298,32 +325,109 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
  *  first scheduled scan can be up to 30 minutes away. */
 export const NO_SCAN = "No worktree scan yet. The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
 
-export function resultOf(scan: ScanFile | null, now = Date.now()): Result {
-  if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now." };
-  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...(r.created ? { age_iso: r.created } : {}) }));
-  const stale = now - Date.parse(scan.at) > STALE_AFTER_MS;
-  return { rows, cached: true, fetchedAt: scan.at, stale, ...(scan.error && !scan.rows.length ? { error: scan.error } : {}), table: tableOf(scan, now) };
+export function factOf(r: WtRow): WorktreeFact {
+  return {
+    repo: r.repo,
+    project: r.project && r.project !== "?" ? r.project : null,
+    branch: r.branch ?? null,
+    path: r.path,
+    changed: r.dirty ?? null,
+    unpushed: r.unpushed ?? null,
+    merged: nothingToLand(r),
+    removable: r.cleanup.eligible === true && r.dirty === 0 && r.unpushed === 0,
+    // A folder without its .git file is there: Git calls it prunable, a page must not call it gone.
+    missing: r.missing === true && r.exists !== true,
+    task: r.linkedTask ?? null,
+    session: r.session ?? null,
+    changedAt: null,
+  };
+}
+
+/**
+ * A branch that is not in the base, and no word on its pull request: gh did not answer, or whether a finished
+ * PR holds the last commit, or which branch got it, can't be told (an older scan never says). A missing folder is not looked up.
+ */
+const prNotKnown = (r: WtRow) =>
+  !!r.branch && r.missing !== true && r.mergedIntoBase !== true
+  && (r.pr === undefined || ((r.pr?.state === "MERGED" || r.pr?.state === "CLOSED") && typeof r.prHasHead !== "boolean")
+    || (r.pr?.state === "MERGED" && typeof r.prIntoBase !== "boolean"));
+
+/** What a scan that was read could not give. Fixed words: an error text or a folder name may hold a path. */
+function gapsOf(scan: ScanFile): string[] {
+  const out: string[] = [];
+  if (scan.error) out.push(scan.rows.length ? "The last scan failed; these rows are from an earlier one." : "The last scan failed.");
+  if (scan.prError) out.push("Pull request states could not be read.");
+  const skipped = Array.isArray(scan.skipped) ? scan.skipped : [];
+  const count = (...reasons: string[]) => skipped.filter((s) => reasons.includes(s?.reason)).length;
+  const many = (n: number, one: string, more: string) => (n === 1 ? one : more).replace("#", String(n));
+  const denied = count("EACCES", "EPERM");
+  if (denied) out.push(`Not allowed to read worktree folders: ${denied}.`);
+  const unreadFolders = count("worktree folder unreadable");
+  if (unreadFolders) out.push(many(unreadFolders, "# worktree folder couldn't be read.", "# worktree folders couldn't be read."));
+  const gone = count("base clone not found");
+  if (gone) out.push(many(gone, "# repository wasn't found, so its worktrees may be missing.", "# repositories weren't found, so their worktrees may be missing."));
+  const shut = count("base clone not allowed");
+  if (shut) out.push(many(shut, "Not allowed to read # repository, so its worktrees may be missing.", "Not allowed to read # repositories, so their worktrees may be missing."));
+  const broken = count("base clone unreadable");
+  if (broken) out.push(many(broken, "# repository couldn't be read, so its worktrees may be missing.", "# repositories couldn't be read, so their worktrees may be missing."));
+  if (count("records denied")) out.push("Not allowed to read the worktree records, so sessions and tasks may be missing.");
+  if (count("records unreadable", "records damaged")) out.push("The worktree records can't be read in full, so sessions and tasks may be missing.");
+  const unknown = scan.rows.filter(prNotKnown).length;
+  if (unknown) out.push(many(unknown, "The pull request of # worktree isn't known.", "The pull request of # worktrees isn't known."));
+  return out;
+}
+
+export function resultOf(scan: ScanFile | null, now = Date.now(), unread: string[] = []): Result {
+  const at = scan ? Date.parse(scan.at) : NaN;
+  const worktreeFacts = { unread: scan ? [...unread, ...gapsOf(scan), ...(Number.isNaN(at) ? ["The time of the scan can't be read."] : [])] : unread };
+  if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now.", worktreeFacts };
+  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...(r.created ? { age_iso: r.created } : {}), worktree: factOf(r) }));
+  // A time that can't be read is no proof the scan is fresh.
+  const stale = Number.isNaN(at) || now - at > STALE_AFTER_MS;
+  return { rows, cached: true, ...(Number.isNaN(at) ? {} : { fetchedAt: scan.at }), stale, ...(scan.error && !scan.rows.length ? { error: scan.error } : {}), table: tableOf(scan, now), worktreeFacts };
+}
+
+/** The scan file, and why it (or part of it) could not be read. A scan that is not there yet has no reason. */
+export function readScanFile(file: string): { scan: ScanFile | null; unread: string[] } {
+  const failed = (reason: string) => ({ scan: null, unread: [reason] });
+  let text: string;
+  try {
+    if (fs.statSync(file).size > MAX_SCAN_BYTES) return failed("The scan file is too large to read.");
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    const denied = "Not allowed to read the scan file.";
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      const state = pathState(file);
+      if (state === "missing") return { scan: null, unread: [] };
+      if (state === "blocked") return failed("A file stands where the scan's folder should be.");
+      if (state === "denied") return failed(denied);
+    }
+    return failed(code === "EACCES" || code === "EPERM" ? denied : "The scan file could not be opened.");
+  }
+  try {
+    const scan = JSON.parse(text) as ScanFile;
+    if (scan?.version !== 1 || !Array.isArray(scan.rows) || typeof scan.at !== "string") return failed("The scan file is damaged.");
+    const rows = scan.rows.filter((r) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string"
+      && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons));
+    const left = scan.rows.length - rows.length;
+    return { scan: { ...scan, rows }, unread: left ? [`Damaged rows left out of the scan: ${left}.`] : [] };
+  } catch {
+    return failed("The scan file is damaged.");
+  }
 }
 
 /** The scan file, or null. A file over MAX_SCAN_BYTES is not read; rows without a path are left out. */
-export function readScan(file: string): ScanFile | null {
-  try {
-    if (fs.statSync(file).size > MAX_SCAN_BYTES) return null;
-    const scan = JSON.parse(fs.readFileSync(file, "utf8")) as ScanFile;
-    if (scan?.version !== 1 || !Array.isArray(scan.rows) || typeof scan.at !== "string") return null;
-    const rows = scan.rows.filter((r) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string"
-      && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons));
-    return { ...scan, rows };
-  } catch {
-    return null;
-  }
-}
+export const readScan = (file: string): ScanFile | null => readScanFile(file).scan;
 
 export const version = 1;
 
 export function createDashboardProvider(context: { workspace: string; cacheDir: string }) {
   const file = path.join(path.dirname(context.cacheDir), "packs", "worktree-monitoring", "scan.json");
-  const result = () => resultOf(readScan(file));
+  const result = () => {
+    const read = readScanFile(file);
+    return resultOf(read.scan, Date.now(), read.unread);
+  };
   return {
     readSource: async (_id: string) => result(),
     cachedSource: (_id: string) => result(),

@@ -38,8 +38,8 @@ dashboard with its branch, linked task, pull request, verify evidence and cleanu
 </td>
 <td width="33%" valign="top">
 <img src="docs/assets/icons/pulse.svg" width="40" alt=""><br>
-<b>Brief rows and task chips</b><br>
-<sub>A T4 PR waiting for review, stale proof on an open PR, or a missing worktree; the branch and PR state on tasks.</sub>
+<b>In the brief and on tasks</b><br>
+<sub>A T4 PR waiting for review, stale proof on an open PR, or a missing worktree; the branch and PR state in an open task.</sub>
 </td>
 </tr>
 <tr>
@@ -107,7 +107,7 @@ The core must be in the supported range; the pack has no dependencies of its own
 
 ## How it plugs in
 
-<img src="docs/assets/pack-dark.png" width="100%" alt="Worktrees pack: dodd packs install worktree-monitoring --yes, the core's gate, then each contribution and where it shows: worktrees (page and provider) → the Worktrees register, rows in the brief and task chips; wt (command) → dodd wt; worktree-scan (job every 30 minutes) → scan.json; remote-heads (job every 10 minutes) → stage.moved notices; worktree-health (weekly job, off by default) → a cleanup dry-run report; wt_* MCP tools (granted) → agent sessions.">
+<img src="docs/assets/pack-dark.png" width="100%" alt="Worktrees pack: dodd packs install worktree-monitoring --yes, the core's gate, then each contribution and where it shows: worktrees (page and provider) → the Worktrees register, rows in the brief, the worktree's state on its task and a project's worktrees; wt (command) → dodd wt; worktree-scan (job every 30 minutes) → scan.json; remote-heads (job every 10 minutes) → stage.moved notices; worktree-health (weekly job, off by default) → a cleanup dry-run report; wt_* MCP tools (granted) → agent sessions.">
 
 `dodd.pack.yaml` declares every part the host runs:
 
@@ -117,8 +117,9 @@ The core must be in the supported range; the pack has no dependencies of its own
 | Stop hook | through `wt hook-stop` | `verify --quick` on the session's changed worktrees when it stops; the core's Stop hook calls it |
 | Register page | `page` `worktrees` (source "Worktree scan") and `provider` | a register of every worktree: the branch with the end of its path and its linked task, the state words and the PR; an inspector with the whole path, session, age, the latest verify evidence, the cleanup answer and the commands to copy |
 | Brief rows | the provider's `attention` | only a T4 PR waiting for review (when `wt land` has not already asked), proof stale on an open PR, or a worktree missing on disk |
-| Task chips | the provider's `taskChips` | the branch, PR state and most pressing state word of a task's worktree, on the open task and, up to 0.65, on Work rows |
-| `worktree-scan` | `job`, every 30 minutes | writes `.dodd/packs/worktree-monitoring/scan.json`, which the page, the brief and the chips read |
+| State on a task | the provider's `taskChips` | the branch, PR state and most pressing state word of a task's worktree, in the open task (up to core 0.65 on Work rows too) |
+| Project page | the provider's worktree facts | from core 0.66 on: each worktree of the project with its branch, uncommitted files, unpushed commits and whether cleanup would remove it. Older cores ignore the facts |
+| `worktree-scan` | `job`, every 30 minutes | writes `.dodd/packs/worktree-monitoring/scan.json`, which the page, the brief, tasks and project pages read |
 | `worktree-health` | `job`, weekly, off by default | a cleanup dry-run report |
 | `remote-heads` | `job`, every 10 minutes | a `stage.moved` notice when a profiled repo's stage head moves |
 
@@ -240,7 +241,8 @@ node bin/wt.mjs help             # the command from source
 ```
 
 `src/` holds the worktree engine, which started as a copy of the core's `services/wt`; the pack owns
-it now. CI runs the same steps against core v0.60.0 on Linux and Windows with Node 24 and 26.
+it now. The pack supports the cores in `host.core` of [`dodd.pack.yaml`](dodd.pack.yaml), now
+0.60 up to 0.66. CI runs the same steps against core v0.60.0, v0.61.0 and v0.66.0 on Linux and Windows with Node 24 and 26.
 
 Changes go to the `stage` branch through pull requests. Each PR adds a changelog fragment,
 `changelog/unreleased/<YYYY-MM-DD>-<slug>.md` (see `changelog/unreleased/README.md`), and never

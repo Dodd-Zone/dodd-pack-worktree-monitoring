@@ -92,7 +92,7 @@ try {
       "const val = (n) => a[a.indexOf(n) + 1];",
       'if (a[0] === "auth" && a[1] === "token") { console.log("fixture-token"); process.exit(0); }',
       'if (a[0] === "api" && a[1] === "user") { console.log(process.env.GH_TOKEN ? process.env.FAKE_GH_LOGIN : (process.env.FAKE_GH_DEFAULT_LOGIN ?? process.env.FAKE_GH_LOGIN)); process.exit(0); }',
-      'if (a[0] === "pr" && a[1] === "list") { console.log(JSON.stringify(prs.filter((p) => p.head === val("--head")).map(({ number, state, url, headRefOid }) => ({ number, state, url, headRefOid })))); process.exit(0); }',
+      'if (a[0] === "pr" && a[1] === "list") { console.log(JSON.stringify(prs.filter((p) => p.head === val("--head")).map(({ number, state, url, headRefOid, baseRefName = "main" }) => ({ number, state, url, headRefOid, baseRefName })))); process.exit(0); }',
       'if (a[0] === "pr" && a[1] === "create") {',
       '  const n = prs.length + 1; const url = "https://github.com/" + val("--repo") + "/pull/" + n;',
       '  prs.push({ number: n, state: "OPEN", url, head: val("--head"), assignee: val("--assignee"), body: fs.readFileSync(val("--body-file"), "utf8") });',

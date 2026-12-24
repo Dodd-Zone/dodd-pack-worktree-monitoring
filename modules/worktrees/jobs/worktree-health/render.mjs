@@ -12,10 +12,10 @@ import path from "node:path";
 export const GROUPS = [
   { id: "uncommitted", title: "Uncommitted changes" },
   { id: "unpushed", title: "Unpushed commits" },
-  { id: "unreadable", title: "Git state unreadable" },
+  { id: "unreadable", title: "Can't be read" },
   { id: "pr-stale", title: "PR open, stale (no activity for {days} days or more)" },
   { id: "no-pr", title: "Not merged, no PR" },
-  { id: "after-pr", title: "Merged or closed PR that may not hold the last commit" },
+  { id: "after-pr", title: "Merged or closed PR that may not hold the last commit, or was merged into another branch" },
   { id: "pr-unknown", title: "Not merged, PR state unknown (gh unavailable)" },
   { id: "missing", title: "Registered but missing on disk (git worktree prune)" },
   { id: "unregistered", title: "Folders under wtRoot that are not registered worktrees" },
@@ -40,16 +40,17 @@ export function reasonGroup(reason) {
   const r = String(reason);
   if (r.startsWith("uncommitted")) return "uncommitted";
   if (r.startsWith("unpushed")) return "unpushed";
-  if (r.startsWith("git state unreadable")) return "unreadable";
+  if (r.startsWith("git state unreadable") || r.startsWith("can't be read")) return "unreadable";
   // wt marks an open PR idle for STALE_PR_DAYS: "pushed, PR open (#4), stale 9d".
   if (r.startsWith("pushed, PR open")) return /, stale \d+d\b/.test(r) ? "pr-stale" : "pr-active";
   if (/^(pushed, )?not merged, no PR/.test(r)) return "no-pr";
   if (r.startsWith("not merged; PR state unknown")) return "pr-unknown";
-  if (r.startsWith("new commits after PR #") || r.startsWith("can't tell whether PR #")) return "after-pr";
+  if (r.startsWith("new commits after PR #") || r.startsWith("can't tell whether PR #")
+    || r.startsWith("can't tell which branch PR #") || /^PR #\d+ was merged into /.test(r)) return "after-pr";
   if (r.startsWith("registered but its folder is missing")) return "missing";
   if (r.startsWith("not a registered worktree")) return "unregistered";
   if (r.startsWith("locked in Git")) return "locked";
-  if (r.startsWith("not made by dodd wt")) return "external";
+  if (r.startsWith("not made by dodd wt") || r.startsWith("can't tell whether dodd wt")) return "external";
   if (r.startsWith("younger than")) return "young";
   return "other";
 }

@@ -500,9 +500,14 @@ activation (core 0.51) the working profile runs as before (0.3.0) and the eviden
 
 A worktree is removed only when **all** of these hold:
 
-- it is clean (`git status --porcelain` empty);
+- it is clean (`git status --porcelain` empty), and everything in it can be read. A folder without the rights to
+  list it or to look into it keeps the whole worktree (`can't be read: ...`);
+- Git's answers are about this folder: a worktree whose Git setting (`core.worktree`) points to another folder, whose
+  `.git` file belongs to another repository, or whose folder is itself a link is kept;
 - it has no unpushed commits (every commit is on some remote ref);
-- its branch is merged into `baseRef`, or its PR is merged or closed (squash merges count through the PR)
+- its branch is merged into `baseRef`, or its PR is merged **into the base branch** or closed (squash merges count
+  through the PR; a PR of a stack that was merged into another branch keeps the worktree and its branch, until Git finds the
+  commits in `baseRef`, and so does one where GitHub does not say which branch got it)
   **and holds HEAD**: HEAD is the PR's last commit or came before it. Work committed after the merge, pushed
   or not, keeps the worktree (`new commits after PR #n was merged`). When the PR's last commit is not in the
   clone, `gh pr view` is asked for the PR's commits; when that can't be told either, the worktree is kept
@@ -512,9 +517,17 @@ A worktree is removed only when **all** of these hold:
 - it is not locked (`git worktree lock`);
 - Dodd made it: its path has a creation record from `wt create` for this repository;
 - it has no submodule, because Git does not remove such a worktree;
-- no other worktree or repository lies inside it, also not in an ignored folder, and no bare repository: Git would delete that one too, locked or not;
-- it holds no **ignored files** that would be lost, because Git deletes them without asking. Three kinds don't count: whole folders that tools fill again (`node_modules`, `dist`, `build`, `out`, `target`, `coverage`, `.cache`, `.next`, `.turbo`, `.venv`, `__pycache__` and the like), files such as `*.tsbuildinfo`, and a file from the profile's `copy` list that still equals its original. Move or delete the named files, then run cleanup again;
-- no **stash** was made on its branch. Git keeps a stash when the worktree goes, but it says that work is not done;
+- no other worktree or repository lies inside it, also not in an ignored folder, and no bare repository: Git would delete that one too, locked or not. A worktree that Git lists there counts also when its `.git` file is gone;
+- it holds no **ignored files** that would be lost, because Git deletes them without asking. Three kinds don't count: whole folders that tools fill again (`node_modules`, `dist`, `build`, `out`, `target`, `coverage`, `.cache`, `.next`, `.turbo`, `.venv`, `__pycache__` and the like), files such as `*.tsbuildinfo`, and a file from the profile's `copy` list that still equals its original. Move or delete the named files, then run cleanup again.
+  A folder counts as one that tools fill only when the ignore rule names it: `out/` does, but with `private` ignored
+  `private/out` is kept like any other work, and with `mine/*` ignored so is `mine/out`. Only `node_modules` and `__pycache__` count at any depth. The dry run
+  lists every ignored folder that would go;
+- no **stash** was made on its branch. Git keeps a stash when the worktree goes, but it says that work is not done. Stashes that can't be read keep it too;
+- every commit in the worktree's own log is known elsewhere too. A commit made without a branch, before going back to
+  the branch, is only in that log, and Git deletes the log with the worktree. Amended and rebased commits don't count, and neither do
+  commits taken back with `git reset --hard`: they are in the log of the branch, and go with that log when the
+  branch is deleted;
+- on Windows, no folder in it has two names that differ only in upper and lower case, because Git sees one of them only;
 - no rebase, merge, cherry-pick, revert or bisect in it is unfinished;
 - no file in it is marked `skip-worktree` or `assume-unchanged`, because Git does not show changes in such a file.
 
@@ -530,7 +543,10 @@ registered worktree. A folder that an earlier removal left half deleted also sho
 (Windows, see below). The dry run asks the same questions as the real run, so both list the same worktrees.
 
 **Who made a worktree.** `wt create` writes the creation record as soon as Git has made the worktree,
-before the setup command. A worktree made with `git worktree add` or by another program has no record:
+before the setup command. It also writes a marker, a file named `dodd-wt`, into the worktree's own Git folder, and
+the record repeats its text. Git deletes that folder with the worktree, so a later one at the same path has no such
+marker. A worktree from before the marker counts when its folder is not newer than the record; on a disk that keeps
+no creation times that can't be told, and it is kept. A worktree made with `git worktree add` or by another program has no record:
 cleanup lists it and never removes it. The same goes for a record of another repository or path (a
 worktree moved with `git worktree move`), for a worktree made by hand where a recorded one used to be,
 and for every worktree when `.dodd/worktrees.jsonl` cannot be read. Remove those with `git worktree remove`.
@@ -544,7 +560,9 @@ Removal never uses `--force`. For each worktree, in order:
    repository, worktree or unsaved work has appeared inside it, it is kept and
    nothing in it is touched. The same is asked once more after the last link is gone; then the note names the
    links that are already removed. Every link in it, such as `node_modules`, is removed **as a link**, never
-   followed, so what it points to is untouched (KI-031, Windows junctions).
+   followed: what a link points to is never touched, the link itself goes with the worktree (KI-031, Windows
+   junctions). Ignored files are looked for once more right before Git starts. One saved in the moment after that
+   would be deleted with the folder.
 3. `git worktree remove <path>`, on Windows with `core.longpaths` on for this one command, so paths over
    260 characters are removed too. For eligible Windows paths, cleanup saves file identities
    and repository ownership before step 2 and records confirmed Git deregistration even if Git exited with an
@@ -552,7 +570,16 @@ Removal never uses `--force`. For each worktree, in order:
    line says how many, names the first one and gives the next command: the recovery below, or a command to
    delete the folder by hand where the recovery cannot work. The run goes on with the next worktree.
 4. `git branch -d <branch>` (the safe delete: it refuses a branch git does not
-   see as merged, and says so). This runs only after complete regular removal.
+   see as merged, and says so). This runs only after complete regular removal, and only when the branch's commits are
+   in `baseRef`, or GitHub says that its PR was merged into the base branch and the PR's last commit is exactly the tip of the local branch.
+   That covers a squash merge: the branch is then deleted without `git branch -d`, only while it still has that tip,
+   and its commit and the command that brings it back are named. Otherwise the local branch **stays** and is named: after
+   a PR that was closed without a merge, with another last commit, or when GitHub gives no answer. Delete it yourself
+   with `git branch -D <branch>` when you don't need it.
+
+Two cleanups at once: the second one leaves a worktree alone while the first works on it (Windows), and never deletes
+the file list the first one saved. A clone, a folder or records that could not be looked at are named: `skipped ...`
+in the text, `skipped` with `--json` and in the MCP answer.
 
 ### Recover a Windows residual
 
@@ -562,8 +589,9 @@ node <core>/ops/scripts/wt.mjs cleanup --home <workspace> --recover <absolute-pa
 ```
 
 Use this when Git deregistered a worktree but left files behind, or when a cleanup was cut off (a closed
-terminal, a crash, the time limit of an MCP call) while Git deleted the files. Review the
-dry run before running with `--yes`. This CLI mode checks one path under the
+terminal, a crash, Git stopped on its own, the time limit of an MCP call) while Git deleted the files. The command that cleanup names has no
+`--yes`: it says which folder would be deleted, how many files are left in it, and that the branch stays. Read that,
+then run it again with `--yes`. This CLI mode checks one path under the
 canonical configured `wtRoot`, verifies that the owning Git repository still
 matches the saved identity and that Git no longer registers the checkout,
 and checks recorded session presence and the current working directory.
@@ -581,9 +609,9 @@ in the inventory, because cleanup removes them itself; one that is there during 
 makes it refuse. The inventory is capped at 100,000 entries and
 64 levels, and records metadata without reading file contents.
 
-A file with several names (a package store hard links its files into `node_modules`) and a
-read-only file can be recovered. Only the name in the worktree goes: the other names keep
-the content. For these files the change time and the number of names are not compared,
+A file with several names (a package store hard links its files into `node_modules`), a
+read-only file and a read-only folder can be recovered. Only the name in the worktree goes: the other names keep
+the content. For files with several names and read-only files the change time and the number of names are not compared,
 because deleting another name changes both. File ID, creation time, size and write time are.
 
 Apply requires a local fixed NTFS or ReFS volume, which can be mounted as a folder, a
@@ -600,14 +628,15 @@ under its last name, then opened and checked again for each earlier one.
 It enumerates the pinned directories to verify their contents. With the handles
 held, the CLI rechecks Git deregistration, session presence and the persisted
 evidence before it authorizes removal.
-Unsupported filesystems, read-only folders, conflicting opens and unavailable
+Unsupported filesystems, conflicting opens and unavailable
 native calls cause refusal. A successful preview does not acquire these handles.
 
 Removal works from children to parents. Each disposition uses the handle that
 identified the object. Windows requires each directory to be empty. A late
 arrival survives, and an interruption or refusal during removal can leave a
 partially removed tree. Run the preview again to inspect it. Once the directory
-is gone, repeating recovery reports it absent. The branch remains available.
+is gone, its saved file list is deleted, and repeating recovery reports it absent. `wt create` deletes an old list for
+its path too. The branch remains available.
 See Microsoft's [CreateFileW sharing rules](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
 [handle identity fields](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information)
 and [handle disposition](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info).
@@ -625,9 +654,9 @@ writes `content/ops-runs/worktree-health/YYYY-MM/YYYY-MM-DD-worktree-health.md`:
   `undo` command from its would-be ledger line;
 - **Needs attention**: every kept worktree that needs a person, listed once
   under its most serious reason (uncommitted, unpushed, an open PR with no
-  activity for `STALE_PR_DAYS` (7) days, not merged with no PR, PR state
-  unknown, missing on disk, not registered, other), with all its reasons on the
-  line;
+  activity for `STALE_PR_DAYS` (7) days, not merged with no PR, a merged or
+  closed PR that may not hold the last commit, PR state unknown, missing on
+  disk, not registered, other), with all its reasons on the line;
 - **Information only**: the kept worktrees with nothing to do yet: an open PR
   with activity in the last 7 days (or no `updatedAt`), and the ones that are
   only locked in Git, not made by dodd wt, or younger than the minimum age. This is the attention report's open-PR
@@ -679,7 +708,7 @@ an **action** (something to do) or information:
 | unpushed (n) | commits on no remote ref | yes |
 | folder missing / not a registered worktree | prunable entry, or a folder under `wtRoot` git does not know | yes |
 | not pushed / pushed, no PR | commits ahead of `baseRef`, not merged, `gh` finds no PR | yes |
-| merged: cleanup can remove it | PR merged or closed, or merged into `baseRef` with the branch on the remote | yes, when clean and pushed |
+| merged: cleanup can remove it | PR merged or closed and holding HEAD, or merged into `baseRef` with the branch on the remote | yes, when clean and pushed |
 | no commits yet | HEAD has nothing beyond `baseRef`, no remote branch, no PR | only when older than `cleanupMinAgeDays` |
 | PR open, stale Nd | an open PR with no activity for `STALE_PR_DAYS` (7) days or more: gh's `updatedAt` (commits, comments, reviews, edits) | yes |
 | pushed, PR open, not merged | an open PR with activity in the last 7 days, or no `updatedAt` (an older scan) | no |
@@ -740,11 +769,27 @@ Scans run git with `GIT_OPTIONAL_LOCKS=0`, so `git status` never takes
 `index.lock` and a scan cannot make another session's commit in the same
 worktree fail.
 
+## Facts for a project's page
+
+Besides its table, the dashboard provider puts `worktree` on each row of its source:
+`repo`, `project`, `branch`, `path`, `changed` (uncommitted files), `unpushed`, `merged`
+(nothing is left to land: a merged PR that holds HEAD, or HEAD already in the base, with
+nothing uncommitted or unpushed, also a new worktree without a commit), `removable` (the
+cleanup policy would remove it, a look into the folder included, and `changed` and `unpushed` are 0), `missing` (only when
+the folder is not there), `task`, `session` (the one that made it) and `changedAt` (null: the
+scan does not record the last commit). `worktreeFacts.unread` on the result says what could
+not be read, without paths: a damaged, too large or not allowed scan file, or a file where its
+folder should be; rows left out; an unreadable time of the scan; a failed scan; repositories
+and worktree folders that were not found or could not be read; worktree records that could not
+be read; and how many worktrees have a pull request that isn't known (`gh` failing or not
+installed, or a scan made before the pack recorded which commit a PR holds). A core that does
+not know these fields ignores them. Nothing else in the answer changes.
+
 ## State files
 
 | Path (in the workspace) | What |
 |---|---|
-| `.dodd/worktrees.jsonl` | One line per `create`, `land` and `remove`: `{event, at, repo, path, branch, task, session, harness, created, pr}`. Append-only; the latest line for a path wins. `session` is `CLAUDE_CODE_SESSION_ID` (harness `claude`), else a Codex thread id (harness `codex`), else empty (harness from `DODD_WT_HARNESS`, default `manual`). |
+| `.dodd/worktrees.jsonl` | One line per `create`, `land` and `remove`: `{event, at, repo, path, branch, task, session, harness, created, pr, marker}`. Append-only; the latest line for a path wins. `session` is `CLAUDE_CODE_SESSION_ID` (harness `claude`), else a Codex thread id (harness `codex`), else empty (harness from `DODD_WT_HARNESS`, default `manual`). |
 | `.dodd/wt-ledger.jsonl` | One line per cleanup removal, written before it. |
 | `.dodd/wt/residual/` | Per-path Windows pre-removal metadata inventory and Git deregistration outcome used by `cleanup --recover`. |
 | `.dodd/wt/pr-bodies/` | PR bodies written by `wt land`. |

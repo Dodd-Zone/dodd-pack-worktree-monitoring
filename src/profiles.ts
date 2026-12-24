@@ -9,6 +9,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { readMachineRegistry, readProjectDocuments } from "./core.ts";
+import { pathState } from "./fsstate.ts";
 import { maskText, withoutUserInfo } from "./mask.ts";
 
 export const PROFILES_DIR = "profiles";
@@ -227,8 +228,14 @@ export function loadProfiles(home: string): Profiles {
   } catch (error) { throw new ProfileError((error as Error).message); }
   const errors: string[] = [];
   const warnings: string[] = [];
+  // Only "not there" reads as no file: what may not be read, or stands in a folder's place, stops the load.
+  const stateAt = (target: string) => {
+    const state = pathState(target);
+    if (state === "denied" || state === "blocked") errors.push(`${target}: ${state === "denied" ? "not allowed to read it" : "cannot be read"}`);
+    return state;
+  };
 
-  const defaultsFile = fs.existsSync(newDefaults) ? newDefaults : path.join(dir, DEFAULTS_FILE);
+  const defaultsFile = stateAt(newDefaults) !== "missing" ? newDefaults : path.join(dir, DEFAULTS_FILE);
   let defaults: Defaults | null = null;
   const privateDefaults = machine?.registry.packs?.worktrees;
   if (privateDefaults) {
@@ -250,7 +257,9 @@ export function loadProfiles(home: string): Profiles {
   const keys = projectKeys(home);
   for (const { manifest } of documents.canonical) keys?.add(manifest.key);
   const repos: RepoProfile[] = [];
-  const files: { file: string; key: string; data?: unknown }[] = fs.existsSync(dir)
+  const dirState = stateAt(dir);
+  if (dirState === "file") errors.push(`${dir}: a file stands where the profiles folder should be`);
+  const files: { file: string; key: string; data?: unknown }[] = dirState === "dir"
     ? fs.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f) && f !== DEFAULTS_FILE).sort().map((f) => ({ file: path.join(dir, f), key: f.replace(/\.ya?ml$/i, "") }))
     : [];
   for (const { directory, data } of documents.legacy) {
