@@ -143,6 +143,7 @@ export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: s
   })();
   const started = Date.now();
   const budget = opts.fingerprintBudgetMs ?? 60_000;
+  const others = entries.filter((e) => e.kind !== "unknown").map((e) => e.path);
   const rows = entries.map((e): WtRow => {
     const missing = !e.exists || e.prunable;
     const repo = profiles.repos.find((r) => r.name === e.repo);
@@ -157,7 +158,7 @@ export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: s
     }
     const reasons = cleanupReasons(e, profiles.defaults.cleanupMinAgeDays, now);
     // The same look into the folder as `wt cleanup` takes, so that nothing is called removable that it would keep.
-    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2).reason : null;
+    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason : null;
     if (inside) reasons.push(inside);
     const open = e.pr?.state === "OPEN";
     let tier: Tier | null = null;

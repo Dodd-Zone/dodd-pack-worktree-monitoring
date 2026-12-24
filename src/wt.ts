@@ -9,11 +9,11 @@ import { writeFileAtomic } from "./core.ts";
 import { stateDirOf } from "./core.ts";
 import { activeHold } from "./core.ts";
 import { listPresence } from "./core.ts";
-import { findLinks, holdsRepos, removeLinks } from "./links.ts";
+import { findLinks, holdsRepos, isLinkedFolder, removeLinks } from "./links.ts";
 import { redactLocal } from "./core.ts";
 import { parseGhAccounts } from "./core.ts";
 import { readMachineRegistry } from "./core.ts";
-import { gh, ghDisabled, ghTokenFor, git, gitOut, runShell, tail } from "./exec.ts";
+import { gh, ghDisabled, ghTokenFor, git, gitOut, gitStatus, runShell, tail } from "./exec.ts";
 import { maskText, safeRemote } from "./mask.ts";
 import { findRepo, loadProfiles, normPath, ownerRepo, ProfileError, samePath, type Profiles, type RepoProfile } from "./profiles.ts";
 import { projectScope, scopeProfiles } from "./scope.ts";
@@ -404,6 +404,8 @@ export interface WtEntry {
   branch: string | null;
   head: string | null;
   dirty: number | null;
+  /** What `git status` said it may not read; then `dirty` is null. */
+  unreadable?: string;
   unpushed: number | null;
   upstream: string | null;
   upstreamGone: boolean;
@@ -604,8 +606,9 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
   }
   if (!exists || kind === "unknown" || entry.prunable) return entry;
   // Asked for by name: with status.showUntrackedFiles=no in the user's settings, new files would not count.
-  const status = gitOut(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
-  entry.dirty = status === null ? null : status.split(/\r?\n/).filter(Boolean).length;
+  const status = gitStatus(wtPath, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], c.env);
+  if (status.denied) entry.unreadable = status.denied;
+  entry.dirty = status.out === null ? null : status.out.split(/\r?\n/).filter(Boolean).length;
   const unpushed = gitOut(wtPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"], c.env);
   entry.unpushed = unpushed === null ? null : Number(unpushed);
   if (entry.branch) {
@@ -1074,7 +1077,7 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   if (!e.exists) return [...r, `registered but its folder is missing (git worktree prune)`];
   if (e.prunable) return [...r, "registered but its .git file is missing: a damaged folder, or a removal that was cut off"];
   if (e.notMadeHere !== null) r.push(`not made by dodd wt: ${e.notMadeHere}`);
-  if (e.dirty === null || e.unpushed === null) r.push("git state unreadable");
+  if (e.dirty === null || e.unpushed === null) r.push(e.unreadable ? `can't be read: ${e.unreadable}` : "git state unreadable");
   if (e.dirty) r.push(`uncommitted (${e.dirty})`);
   if (e.unpushed) r.push(`unpushed (${e.unpushed} commit${e.unpushed === 1 ? "" : "s"})`);
   const prDone = e.pr && (e.pr.state === "MERGED" || e.pr.state === "CLOSED");
@@ -1110,12 +1113,36 @@ function indexReason(dir: string, env: NodeJS.ProcessEnv): string | null {
  * Why to keep a worktree that `cleanupReasons` lets go, from a look into its folder, and the links in it. Git asks
  * nothing about an ignored folder, and deletes a locked or unsaved worktree in it with the rest. Reads only.
  */
-export function insideReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv): { reason: string | null; links: string[] } {
-  const indexed = indexReason(e.path, env);
-  if (indexed) return { reason: indexed, links: [] };
+export function insideReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv, others: string[] = []): { reason: string | null; links: string[]; rebuilt: string[] } {
+  const outside = placeReason(e, repo, env, others) ?? indexReason(e.path, env);
+  if (outside) return { reason: outside, links: [], rebuilt: [] };
   const found = findLinks(e.path, { env });
-  if (found.error) return { reason: `could not scan for links: ${found.error}`, links: [] };
-  return { reason: holdsRepos(found.repos) ?? unsavedReason(repo, e, found.links, LONG_NAMES, env), links: found.links };
+  if (found.error) return { reason: found.error.startsWith("can't be read") ? found.error : `could not scan for links: ${found.error}`, links: [], rebuilt: [] };
+  const twins = found.twins.length ? `names that differ only in upper and lower case, so Git sees one of them only: ${found.twins.slice(0, 3).join(", ")}` : null;
+  const held = holdsRepos(found.repos) ?? twins;
+  return { ...(held ? { reason: held, rebuilt: [] } : unsavedReason(repo, e, found.links, LONG_NAMES, env)), links: found.links };
+}
+
+/**
+ * Whether Git's answers are about this folder and it is this repository's own: else what Git calls clean is another
+ * folder. And whether Git lists a worktree inside it, also one whose `.git` file is gone (`others`: from other clones).
+ */
+function placeReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv, others: string[]): string | null {
+  const real = (dir: string) => fs.realpathSync.native(dir);
+  try {
+    if (isLinkedFolder(e.path)) return "the worktree's folder is itself a link";
+    const [top, common] = (gitOut(e.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], env) ?? "").split(/\r?\n/);
+    const own = gitOut(repo.base, ["rev-parse", "--path-format=absolute", "--git-common-dir"], env);
+    if (!top || !common || !own) return "git state unreadable";
+    if (!samePath(real(top), real(e.path))) return `Git's answers are about another folder: ${top}`;
+    if (!samePath(real(common), real(own))) return `its .git file belongs to another repository: ${common}`;
+  } catch (error) {
+    return `can't be read: the worktree's folder (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`;
+  }
+  const listed = worktreeList(repo.base, env);
+  if (!listed?.length) return "Git could not list its worktrees";
+  const inner = [...listed.map((p) => p.path), ...others].filter((p) => isUnder(p, e.path)).map((p) => path.relative(e.path, p).split(path.sep).join("/"));
+  return holdsRepos([...new Set(inner)].sort());
 }
 
 /** The last question to Git before cleanup touches a folder: why to keep it after all, or null. */
@@ -1142,6 +1169,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
   const minAgeDays = args.minAgeDays ?? c.profiles.defaults.cleanupMinAgeDays;
   const dryRun = !args.yes;
   const entries = listWith(c, { all: args.all }).filter((e) => e.kind !== "base");
+  const others = entries.filter((e) => e.kind !== "unknown").map((e) => e.path);
   const result: CleanupResult = { dryRun, minAgeDays, removable: [], attention: [] };
   for (const e of entries) {
     const reasons = cleanupReasons(e, minAgeDays, c.now());
@@ -1153,7 +1181,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     const repo = findRepo(c.profiles, e.repo);
     // Asked in the dry run too, so that both list the same. Links (ignored and untracked included) are removed as links
     // before Git removes the worktree: Git for Windows follows them.
-    const found = insideReason(e, repo, c.env);
+    const found = insideReason(e, repo, c.env, others);
     if (found.reason) {
       result.attention.push({ entry: e, reasons: [found.reason] });
       continue;
@@ -1172,6 +1200,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     const removal: Removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
     if (dryRun) continue;
 
     // Ledger line first (rule L1), then the removal.
@@ -1196,7 +1225,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     }
     // Last step before Git removes the worktree: scan again, ask Git again, then remove every link as a link (also when
     // the first scan found none). Nothing in the folder is touched before Git's answer, and it is asked again after the last link.
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env).reason });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
     if (!gone.ok) {
       if (evidence) clearResidualEvidence(c, e.path);
       const without = gone.stopped && gone.removed.length ? ` (${gone.removed.length} link${gone.removed.length === 1 ? " is" : "s are"} already removed: ${gone.removed.slice(0, 5).join(", ")})` : "";

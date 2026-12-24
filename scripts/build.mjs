@@ -43,6 +43,7 @@ const SELFTESTS = [
   ["tsx", "src/pin.selftest.ts"],
   ["tsx", "src/links.selftest.ts"],
   ["tsx", "src/cleanup.selftest.ts"],
+  ["tsx", "src/keep.selftest.ts"],
   ["tsx", "src/worktrees.selftest.ts"],
   ["tsx", "src/gaps.selftest.ts"],
   ["node", "scripts/command.selftest.mjs"],

@@ -12,7 +12,7 @@ import path from "node:path";
 export const GROUPS = [
   { id: "uncommitted", title: "Uncommitted changes" },
   { id: "unpushed", title: "Unpushed commits" },
-  { id: "unreadable", title: "Git state unreadable" },
+  { id: "unreadable", title: "Can't be read" },
   { id: "pr-stale", title: "PR open, stale (no activity for {days} days or more)" },
   { id: "no-pr", title: "Not merged, no PR" },
   { id: "after-pr", title: "Merged or closed PR that may not hold the last commit" },
@@ -40,7 +40,7 @@ export function reasonGroup(reason) {
   const r = String(reason);
   if (r.startsWith("uncommitted")) return "uncommitted";
   if (r.startsWith("unpushed")) return "unpushed";
-  if (r.startsWith("git state unreadable")) return "unreadable";
+  if (r.startsWith("git state unreadable") || r.startsWith("can't be read")) return "unreadable";
   // wt marks an open PR idle for STALE_PR_DAYS: "pushed, PR open (#4), stale 9d".
   if (r.startsWith("pushed, PR open")) return /, stale \d+d\b/.test(r) ? "pr-stale" : "pr-active";
   if (/^(pushed, )?not merged, no PR/.test(r)) return "no-pr";
