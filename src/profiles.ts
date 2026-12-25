@@ -214,6 +214,23 @@ export function normPath(p: string): string {
 }
 
 /**
+ * False when nothing in the workspace sets up Worktrees: no defaults, no profile file and no
+ * repository that opts in. What cannot be read counts as set up, so that loadProfiles names it.
+ */
+export function usesWorktrees(home: string): boolean {
+  try {
+    const dir = path.join(home, PROFILES_DIR);
+    const state = pathState(dir);
+    if (state === "dir" ? fs.readdirSync(dir).some((f) => /\.ya?ml$/i.test(f)) : state !== "missing") return true;
+    if (pathState(path.join(home, "content", "projects", DEFAULTS_FILE)) !== "missing") return true;
+    const { canonical, legacy } = readProjectDocuments(home);
+    return legacy.length > 0 || canonical.some(({ manifest }) => manifest.repos?.some((r) => r.packs?.worktrees));
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Reads and validates every profile under <home>/profiles. Throws ProfileError
  * listing every problem found (all files are checked before it throws).
  */

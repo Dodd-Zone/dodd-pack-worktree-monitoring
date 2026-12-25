@@ -112,17 +112,17 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dodd-wt-health-"));
   const sample = path.join(tmp, "project-layout");
   const project = path.join(sample, "content", "projects", "sample");
   fs.mkdirSync(project, { recursive: true });
-  fs.writeFileSync(path.join(sample, "content", "projects", "_defaults.yaml"), "baseRef: origin/stage\n");
+  fs.writeFileSync(path.join(sample, "content", "projects", "_defaults.yaml"), `wtRoot: ${JSON.stringify(path.join(tmp, "wt"))}\nbaseRef: origin/stage\n`);
   fs.writeFileSync(path.join(project, "project.yaml"), "project: APP\nrepos:\n  - name: app\n    base: /tmp/app\n    remote: example/app\n");
   const repos = watchedRepos(sample);
   check("remote-head watcher reads repository configuration from project folders", repos.length === 1 && repos[0].repo === "example/app" && repos[0].branch === "stage");
   const legacy = path.join(tmp, "legacy-layout", "profiles");
   fs.mkdirSync(legacy, { recursive: true });
-  fs.writeFileSync(path.join(legacy, "_defaults.yaml"), "baseRef: origin/stage\n");
+  fs.writeFileSync(path.join(legacy, "_defaults.yaml"), `wtRoot: ${JSON.stringify(path.join(tmp, "wt"))}\nbaseRef: origin/stage\n`);
   fs.writeFileSync(path.join(legacy, "APP.yaml"), "repos:\n  - name: app\n    base: /tmp/app\n    remote: example/app\n");
   check("remote-head watcher retains legacy profile support", watchedRepos(path.dirname(legacy)).length === 1);
   const entry = (name, remote) => `  - name: ${name}\n    base: /tmp/${name}\n    remote: ${remote}\n`;
-  fs.writeFileSync(path.join(legacy, "APP.yaml"), `repos:\n${entry("app", ["https://user:x", "github.com/example/app.git"].join("@"))}${entry("long", `https://github.com/example/${"a".repeat(2048)}`)}${entry("none", '""')}`);
+  fs.writeFileSync(path.join(legacy, "APP.yaml"), `repos:\n${entry("app", ["https://user:x", "github.com/example/app.git"].join("@"))}${entry("long", `https://github.com/example/${"a".repeat(2048)}`)}${entry("none", "not-a-repository")}`);
   check("remote-head watcher reads owner/name by the engine's rule", JSON.stringify(watchedRepos(path.dirname(legacy)).map((r) => r.repo)) === '["example/app"]');
 }
 try {

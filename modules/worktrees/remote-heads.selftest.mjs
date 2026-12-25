@@ -32,6 +32,7 @@ try {
   const ws = path.join(tmp, "ws");
   fs.mkdirSync(path.join(ws, "content"), { recursive: true });
   fs.mkdirSync(path.join(ws, "profiles"));
+  fs.writeFileSync(path.join(ws, "profiles", "_defaults.yaml"), `wtRoot: ${JSON.stringify(path.join(tmp, "wt"))}\n`);
   fs.writeFileSync(path.join(ws, "profiles", "P.yaml"), `repos:\n  - name: x\n    base: ${JSON.stringify(repo)}\n    remote: o/x\n    baseRef: origin/stage\n  - name: y\n    base: ${JSON.stringify(repo)}\n    remote: o/y\n`);
   const run = () => {
     const result = spawnSync(process.execPath, [job], { encoding: "utf8", env: { ...env, DODD_HOME: ws, DODD_WORKSPACE_ROOT: ws, DODD_CORE_ROOT: core }, timeout: 60000 });
@@ -52,6 +53,50 @@ try {
   moved = readNotices(state).filter(n => n.kind === "stage.moved");
   assert.equal(moved.length, 1);
   console.log("remote-heads: first observation, movement and deduplication passed");
+
+  // The current layout: a version 1 project.yaml, its clone and the defaults in .dodd/machine.yaml.
+  const workspace = (name, files) => {
+    const root = path.join(tmp, name);
+    fs.mkdirSync(path.join(root, "content"), { recursive: true });
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), text);
+    }
+    return root;
+  };
+  const exec = (root) => spawnSync(process.execPath, [job], { encoding: "utf8", env: { ...env, DODD_HOME: root, DODD_WORKSPACE_ROOT: root, DODD_CORE_ROOT: core }, timeout: 60000 });
+  const manifest = "version: 1\nkey: APP\nname: Sample\nrepos:\n  - id: app\n    remote: example/app\n";
+  const optedIn = `${manifest}    packs:\n      worktrees:\n        baseRef: origin/stage\n  - id: unbound\n    remote: example/unbound\n    packs:\n      worktrees: {}\n`;
+  const current = workspace("current", {
+    "content/projects/sample/project.yaml": optedIn,
+    ".dodd/machine.yaml": `version: 1\nprojects:\n  APP:\n    repos:\n      app:\n        base: ${JSON.stringify(repo)}\npacks:\n  worktrees:\n    wtRoot: ${JSON.stringify(path.join(tmp, "wt"))}\n`,
+  });
+  let result = exec(current);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /1\/1 repo\(s\) checked/);
+  assert.match(result.stdout, /APP\/unbound has no local clone binding/);
+  assert.equal(readHeads(path.join(current, ".dodd")).heads["example/app#stage"].sha, second);
+
+  // A project file that cannot be read fails the run, without a stack.
+  const broken = [
+    ["bad-yaml", "content/projects/sample/project.yaml", "project: APP\nrepos: [\n", /content\/projects\/sample\/project\.yaml is invalid/],
+    ["bad-manifest", "content/projects/sample/project.yaml", "version: 1\nkey: APP\n", /content\/projects\/sample\/project\.yaml is invalid/],
+    ["bad-profile", "profiles/APP.yaml", "repos: [\n", /APP\.yaml: not valid YAML/],
+  ];
+  for (const [name, file, text, message] of broken) {
+    result = exec(workspace(name, { [file]: text }));
+    assert.equal(result.status, 1, `${name}: ${result.stdout}`);
+    assert.match(result.stderr, message);
+    assert.doesNotMatch(result.stderr, /\n\s+at /);
+  }
+
+  // A workspace that never set up Worktrees stays quiet.
+  for (const [name, files] of [["fresh", {}], ["not-opted-in", { "content/projects/sample/project.yaml": manifest }]]) {
+    result = exec(workspace(name, files));
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    assert.match(result.stdout, /nothing to watch/);
+  }
+  console.log("remote-heads: project manifests, unreadable files and unconfigured workspaces passed");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

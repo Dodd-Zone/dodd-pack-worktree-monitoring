@@ -10,7 +10,6 @@
 //   node watch.mjs            (the scheduler sets DODD_WORKSPACE_ROOT; DODD_HOME works by hand)
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { pathToFileURL as coreFileURL } from "node:url";
 
@@ -22,51 +21,28 @@ const { isMainModule } = await fromCore("packages/core-lib/src/is-main.mjs");
 const { stateDirOf } = await fromCore("ops/scripts/lib/legacy-names.mjs");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// owner/name of a profile's remote, by the engine's own rule.
-const { ownerRepo } = await import(coreFileURL(path.join(HERE, '..', '..', '..', '..', 'dist', 'index.mjs')).href);
+// The engine's own profile loader: the job watches the repos every other part of the pack sees.
+const { loadProfiles, ownerRepo, usesWorktrees } = await import(coreFileURL(path.join(HERE, '..', '..', '..', '..', 'dist', 'index.mjs')).href);
 
-/** The repos to watch: { name, base, remote, branch, repo } for each profile repo on <remote>/stage. */
-export function watchedRepos(ws) {
-  const yaml = createRequire(path.join(CORE, 'packages', 'lessons', 'package.json'))('yaml');
-  const dir = path.join(ws, 'profiles');
-  const projectsDir = path.join(ws, 'content', 'projects');
-  let files = [];
-  try {
-    files = fs.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f) && f !== '_defaults.yaml').map((f) => path.join(dir, f));
-  } catch {
-    // A workspace using the project layout has no legacy profile directory.
-  }
-  try {
-    for (const entry of fs.readdirSync(projectsDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith('_') || entry.name.startsWith('.')) continue;
-      const file = path.join(projectsDir, entry.name, 'project.yaml');
-      if (fs.existsSync(file)) files.push(file);
-    }
-  } catch {
-    // A legacy workspace may not have a projects directory yet.
-  }
-  const read = (f) => {
-    try {
-      return yaml.parse(fs.readFileSync(f, 'utf8')) ?? {};
-    } catch {
-      return {};
-    }
-  };
-  const newDefaults = path.join(projectsDir, '_defaults.yaml');
-  const defaults = read(fs.existsSync(newDefaults) ? newDefaults : path.join(dir, '_defaults.yaml'));
+/**
+ * The repos to watch: { name, base, remote, branch, repo } for each profile repo on <remote>/stage.
+ * Throws the loader's ProfileError, which names what cannot be read or is invalid.
+ */
+export function watchedRepos(ws, note = console.log) {
+  // Without this a workspace that never set up Worktrees would fail for a missing wtRoot.
+  if (!usesWorktrees(ws)) return [];
+  const { repos, warnings } = loadProfiles(ws);
+  for (const warning of warnings) note(`remote-heads: ${warning}`);
   const out = [];
-  for (const f of files) {
-    const profile = read(f);
-    for (const r of Array.isArray(profile.repos) ? profile.repos : []) {
-      const baseRef = String(r?.baseRef ?? defaults.baseRef ?? 'origin/main');
-      const slash = baseRef.indexOf('/');
-      const remote = slash > 0 ? baseRef.slice(0, slash) : 'origin';
-      const branch = slash > 0 ? baseRef.slice(slash + 1) : baseRef;
-      const repo = ownerRepo(String(r?.remote ?? ''));
-      if (branch !== 'stage' || !repo || !r?.base) continue;
-      if (out.some((o) => o.repo.toLowerCase() === repo.toLowerCase())) continue;
-      out.push({ name: String(r.name ?? repo), base: String(r.base), remote, branch, repo });
+  for (const r of repos) {
+    if (r.baseBranch !== 'stage') continue;
+    const repo = ownerRepo(r.remote);
+    if (!repo) {
+      note(`remote-heads: ${r.name}: its remote is not an owner/name; skipped`);
+      continue;
     }
+    if (out.some((o) => o.repo.toLowerCase() === repo.toLowerCase())) continue;
+    out.push({ name: r.name, base: r.base, remote: r.remoteName, branch: r.baseBranch, repo });
   }
   return out;
 }
@@ -105,7 +81,8 @@ async function main() {
 
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
-    console.error(`remote-heads: ${e?.stack ?? e}`);
+    // A profile problem is the workspace's to fix: its message says where, a stack adds nothing.
+    console.error(`remote-heads: ${e?.name === 'ProfileError' ? e.message : (e?.stack ?? e)}`);
     process.exit(1);
   });
 }

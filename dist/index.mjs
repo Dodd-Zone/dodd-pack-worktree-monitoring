@@ -27458,6 +27458,18 @@ function normPath(p) {
   const r = path3.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "");
   return process.platform === "win32" ? r.toLowerCase() : r;
 }
+function usesWorktrees(home) {
+  try {
+    const dir = path3.join(home, PROFILES_DIR);
+    const state = pathState(dir);
+    if (state === "dir" ? fs3.readdirSync(dir).some((f) => /\.ya?ml$/i.test(f)) : state !== "missing") return true;
+    if (pathState(path3.join(home, "content", "projects", DEFAULTS_FILE)) !== "missing") return true;
+    const { canonical, legacy } = readProjectDocuments(home);
+    return legacy.length > 0 || canonical.some(({ manifest }) => manifest.repos?.some((r) => r.packs?.worktrees));
+  } catch {
+    return true;
+  }
+}
 function loadProfiles(home) {
   const dir = path3.join(home, PROFILES_DIR);
   const projectsDir = path3.join(home, "content", "projects");
@@ -30062,6 +30074,7 @@ export {
   runVerify,
   samePath,
   status,
+  usesWorktrees,
   validateProfiles,
   verify,
   verifyMarkdown,
