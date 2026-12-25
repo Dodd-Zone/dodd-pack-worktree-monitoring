@@ -27425,6 +27425,7 @@ function formatZod(file2, err) {
   return `${file2}:
 ${lines2.join("\n")}`;
 }
+var QUIET = { logLevel: "error" };
 function readYaml(file2) {
   let text;
   try {
@@ -27433,7 +27434,7 @@ function readYaml(file2) {
     throw new ProfileError(`${file2}: cannot be read (${e.message})`);
   }
   try {
-    return (0, import_yaml.parse)(text) ?? {};
+    return (0, import_yaml.parse)(text, QUIET) ?? {};
   } catch (e) {
     throw new ProfileError(`${file2}: not valid YAML (${e.message.split("\n")[0]})`);
   }
@@ -27442,7 +27443,7 @@ function projectKeys(home) {
   const file2 = path3.join(home, "content", "tasks", "settings.yaml");
   if (!fs3.existsSync(file2)) return null;
   try {
-    const data = (0, import_yaml.parse)(fs3.readFileSync(file2, "utf8"));
+    const data = (0, import_yaml.parse)(fs3.readFileSync(file2, "utf8"), QUIET);
     const keys = (data?.projects ?? []).map((p) => p?.key).filter((k) => typeof k === "string");
     return keys.length ? new Set(keys) : null;
   } catch {
@@ -27476,45 +27477,72 @@ function isLinked(home, relative) {
   return false;
 }
 var errorCode = (e) => e.code ?? "unknown error";
-function refusal(home, relative, isPrivate = false) {
-  if (isLinked(home, relative)) return `${relative}: cannot be read (a symbolic link in the path)`;
+function readAsCore(home, relative, isPrivate = false) {
+  const why = (text2) => ({ why: `${relative}: ${text2}` });
+  if (isLinked(home, relative)) return why("cannot be read (a symbolic link in the path)");
   let text;
   try {
+    const stat2 = fs3.lstatSync(path3.join(home, relative));
+    if (!stat2.isFile()) return why("cannot be read (not a regular file)");
+    if (stat2.size > 256 * 1024) return why("too large (over 256 KB)");
     const bytes = fs3.readFileSync(path3.join(home, relative));
-    if (bytes.length > 256 * 1024) return `${relative}: too large (over 256 KB)`;
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch (e) {
-    return `${relative}: cannot be read (${e instanceof TypeError ? "not UTF-8" : errorCode(e)})`;
+    return why(`cannot be read (${e instanceof TypeError ? "not UTF-8" : errorCode(e)})`);
   }
   let data;
   let legacy = false;
-  const doc = (0, import_yaml.parseDocument)(text);
+  const doc = (0, import_yaml.parseDocument)(text, QUIET);
   const broken = doc.errors[0];
   if (broken) {
-    const why = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
-    return `${relative}: not valid YAML (${why})`;
+    const at = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
+    return why(`not valid YAML (${at})`);
   }
   try {
     legacy = !isPrivate && !doc.has("version") && doc.has("project") && !doc.has("key");
     data = doc.toJS({ maxAliasCount: legacy ? 100 : 0 });
   } catch {
-    return `${relative}: not valid YAML (aliases are not allowed here)`;
+    return why("not valid YAML (aliases are not allowed here)");
   }
+  if (legacy) return { data, legacy };
   const folder = path3.posix.basename(path3.posix.dirname(relative));
-  if (!isPrivate && !legacy && !/^[a-z0-9][a-z0-9-]*$/.test(folder)) {
-    return `${relative}: the folder name "${folder}" must be lower-case letters, digits and "-"`;
+  if (!isPrivate && !/^[a-z0-9][a-z0-9-]*$/.test(folder)) {
+    return why(`the folder name "${folder}" must be lower-case letters, digits and "-"`);
   }
   const schema = isPrivate ? MachineRegistrySchema : ProjectManifestSchema;
   if (isPrivate && data && typeof data === "object") data = Object.fromEntries(Object.entries(data).filter(([k]) => k in MachineRegistrySchema.shape));
   const parsed = schema.safeParse(data);
-  if (parsed.success) return `${relative}: refused by the core`;
-  if (!isPrivate) return formatZod(relative, parsed.error);
+  if (parsed.success) return { data: parsed.data, legacy };
+  if (!isPrivate) return { why: formatZod(relative, parsed.error) };
   const fields = parsed.error.issues.flatMap((i) => {
     const at = i.path.map(String);
     const keys = i.keys;
     return keys ? keys.map((k) => [...at, k].join(".")) : [at.join(".") || "(top level)"];
   });
-  return `${relative}: not a valid machine registry; check ${[...new Set(fields)].join(", ")}`;
+  return why(`not a valid machine registry; check ${[...new Set(fields)].join(", ")}`);
+}
+function refusal(home, relative, isPrivate = false) {
+  const read = readAsCore(home, relative, isPrivate);
+  return "why" in read ? read.why : `${relative}: refused by the core`;
+}
+function readEachProject(home, errors) {
+  const found = { canonical: [], legacy: [] };
+  const folders = fs3.readdirSync(path3.join(home, PROJECTS_PATH), { withFileTypes: true }).filter((e) => e.isDirectory() && !/^[_.]/.test(e.name)).map((e) => e.name).sort((a, b) => a.localeCompare(b));
+  for (const folder of folders) {
+    const directory = `${PROJECTS_PATH}/${folder}`;
+    const file2 = `${directory}/project.yaml`;
+    if (pathState(path3.join(home, file2)) === "missing" && !isLinked(home, file2)) continue;
+    const read = readAsCore(home, file2);
+    if ("why" in read) errors.push(read.why);
+    else if (read.legacy) found.legacy.push({ directory, data: read.data });
+    else {
+      const manifest = read.data;
+      const first = found.canonical.find((c) => c.manifest.key === manifest.key);
+      if (first) errors.push(`${file2}: project key ${manifest.key} is also used in ${first.directory}/project.yaml`);
+      else found.canonical.push({ directory, manifest, revision: "" });
+    }
+  }
+  return found;
 }
 function readProfiles(home) {
   const dir = path3.join(home, PROFILES_DIR);
@@ -27527,10 +27555,12 @@ function readProfiles(home) {
   let machine;
   const invalid = [];
   let linked = false;
+  let refused = false;
   try {
     documents = readProjectDocuments(home, ({ file: file2 }) => invalid.push(file2));
   } catch (error62) {
     let why = error62.message;
+    refused = true;
     linked = isLinked(home, PROJECTS_PATH);
     if (linked) why = `${PROJECTS_PATH}: cannot be read (a symbolic link in the path)`;
     else {
@@ -27541,9 +27571,13 @@ function readProfiles(home) {
       }
     }
     errors.push(why);
+    if (!linked && error62.code === "conflict") {
+      invalid.length = 0;
+      documents = readEachProject(home, errors);
+    }
   }
   for (const file2 of invalid) errors.push(refusal(home, file2));
-  if (documents.canonical.length || invalid.length) {
+  if (documents.canonical.length || invalid.length || refused) {
     try {
       machine = readMachineRegistry(home);
     } catch {

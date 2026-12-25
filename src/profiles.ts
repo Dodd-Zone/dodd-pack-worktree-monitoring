@@ -170,6 +170,9 @@ function formatZod(file: string, err: z.ZodError): string {
   return `${file}:\n${lines.join("\n")}`;
 }
 
+/** Problems are reported by this file, masked; the parser prints nothing itself. */
+const QUIET = { logLevel: "error" } as const;
+
 function readYaml(file: string): unknown {
   let text: string;
   try {
@@ -178,7 +181,7 @@ function readYaml(file: string): unknown {
     throw new ProfileError(`${file}: cannot be read (${(e as Error).message})`);
   }
   try {
-    return parseYaml(text) ?? {};
+    return parseYaml(text, QUIET) ?? {};
   } catch (e) {
     throw new ProfileError(`${file}: not valid YAML (${(e as Error).message.split("\n")[0]})`);
   }
@@ -189,7 +192,7 @@ export function projectKeys(home: string): Set<string> | null {
   const file = path.join(home, "content", "tasks", "settings.yaml");
   if (!fs.existsSync(file)) return null;
   try {
-    const data = parseYaml(fs.readFileSync(file, "utf8")) as { projects?: Array<{ key?: unknown }> } | null;
+    const data = parseYaml(fs.readFileSync(file, "utf8"), QUIET) as { projects?: Array<{ key?: unknown }> } | null;
     const keys = (data?.projects ?? []).map((p) => p?.key).filter((k): k is string => typeof k === "string");
     return keys.length ? new Set(keys) : null;
   } catch {
@@ -233,50 +236,85 @@ function isLinked(home: string, relative: string): boolean {
 const errorCode = (e: unknown) => (e as NodeJS.ErrnoException).code ?? "unknown error";
 
 /**
- * Why the core refuses a project file or the machine registry: it only says that it does. For the
- * private machine registry the answer holds field names and a line number, never a value.
+ * One project file or the machine registry, read by the core's own rules, or why the core refuses it:
+ * the core only says that it does. For the private machine registry the answer holds field names and a
+ * line number, never a value.
  */
-function refusal(home: string, relative: string, isPrivate = false): string {
-  if (isLinked(home, relative)) return `${relative}: cannot be read (a symbolic link in the path)`;
+function readAsCore(home: string, relative: string, isPrivate = false): { data: unknown; legacy: boolean } | { why: string } {
+  const why = (text: string) => ({ why: `${relative}: ${text}` });
+  if (isLinked(home, relative)) return why("cannot be read (a symbolic link in the path)");
   let text: string;
   try {
-    const bytes = fs.readFileSync(path.join(home, relative));
+    const stat = fs.lstatSync(path.join(home, relative));
+    if (!stat.isFile()) return why("cannot be read (not a regular file)");
     // The core's own limit.
-    if (bytes.length > 256 * 1024) return `${relative}: too large (over 256 KB)`;
+    if (stat.size > 256 * 1024) return why("too large (over 256 KB)");
+    const bytes = fs.readFileSync(path.join(home, relative));
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch (e) {
-    return `${relative}: cannot be read (${e instanceof TypeError ? "not UTF-8" : errorCode(e)})`;
+    return why(`cannot be read (${e instanceof TypeError ? "not UTF-8" : errorCode(e)})`);
   }
   let data: Record<string, unknown>;
   let legacy = false;
-  const doc = parseDocument(text);
+  const doc = parseDocument(text, QUIET);
   const broken = doc.errors[0];
   if (broken) {
-    const why = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
-    return `${relative}: not valid YAML (${why})`;
+    const at = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
+    return why(`not valid YAML (${at})`);
   }
   try {
     legacy = !isPrivate && !doc.has("version") && doc.has("project") && !doc.has("key");
     data = doc.toJS({ maxAliasCount: legacy ? 100 : 0 });
   } catch {
-    return `${relative}: not valid YAML (aliases are not allowed here)`;
+    return why("not valid YAML (aliases are not allowed here)");
   }
+  if (legacy) return { data, legacy };
   const folder = path.posix.basename(path.posix.dirname(relative));
-  if (!isPrivate && !legacy && !/^[a-z0-9][a-z0-9-]*$/.test(folder)) {
-    return `${relative}: the folder name "${folder}" must be lower-case letters, digits and "-"`;
+  if (!isPrivate && !/^[a-z0-9][a-z0-9-]*$/.test(folder)) {
+    return why(`the folder name "${folder}" must be lower-case letters, digits and "-"`);
   }
   const schema = isPrivate ? MachineRegistrySchema : ProjectManifestSchema;
   // The core carries unknown top-level keys of the machine registry through.
   if (isPrivate && data && typeof data === "object") data = Object.fromEntries(Object.entries(data).filter(([k]) => k in MachineRegistrySchema.shape));
   const parsed = schema.safeParse(data);
-  if (parsed.success) return `${relative}: refused by the core`;
-  if (!isPrivate) return formatZod(relative, parsed.error as unknown as z.ZodError);
+  if (parsed.success) return { data: parsed.data, legacy };
+  if (!isPrivate) return { why: formatZod(relative, parsed.error as unknown as z.ZodError) };
   const fields = parsed.error.issues.flatMap((i) => {
     const at = i.path.map(String);
     const keys = (i as { keys?: string[] }).keys;
     return keys ? keys.map((k) => [...at, k].join(".")) : [at.join(".") || "(top level)"];
   });
-  return `${relative}: not a valid machine registry; check ${[...new Set(fields)].join(", ")}`;
+  return why(`not a valid machine registry; check ${[...new Set(fields)].join(", ")}`);
+}
+
+function refusal(home: string, relative: string, isPrivate = false): string {
+  const read = readAsCore(home, relative, isPrivate);
+  return "why" in read ? read.why : `${relative}: refused by the core`;
+}
+
+/**
+ * The projects one by one, for when the core refuses all of them because two files use the same key.
+ * The first file keeps the key, in the core's own order, and the other one is named.
+ */
+function readEachProject(home: string, errors: string[]): ReturnType<typeof readProjectDocuments> {
+  const found: ReturnType<typeof readProjectDocuments> = { canonical: [], legacy: [] };
+  const folders = fs.readdirSync(path.join(home, PROJECTS_PATH), { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !/^[_.]/.test(e.name)).map((e) => e.name).sort((a, b) => a.localeCompare(b));
+  for (const folder of folders) {
+    const directory = `${PROJECTS_PATH}/${folder}`;
+    const file = `${directory}/project.yaml`;
+    if (pathState(path.join(home, file)) === "missing" && !isLinked(home, file)) continue;
+    const read = readAsCore(home, file);
+    if ("why" in read) errors.push(read.why);
+    else if (read.legacy) found.legacy.push({ directory, data: read.data });
+    else {
+      const manifest = read.data as (typeof found.canonical)[number]["manifest"];
+      const first = found.canonical.find((c) => c.manifest.key === manifest.key);
+      if (first) errors.push(`${file}: project key ${manifest.key} is also used in ${first.directory}/project.yaml`);
+      else found.canonical.push({ directory, manifest, revision: "" });
+    }
+  }
+  return found;
 }
 
 export interface ProfileReading {
@@ -310,11 +348,13 @@ export function readProfiles(home: string): ProfileReading {
   let machine: ReturnType<typeof readMachineRegistry> | undefined;
   const invalid: string[] = [];
   let linked = false;
+  let refused = false;
   try {
     documents = readProjectDocuments(home, ({ file }) => invalid.push(file));
   } catch (error) {
     // The whole folder was refused: a link in the path, a key used twice, or a folder that cannot be listed.
     let why = (error as Error).message;
+    refused = true;
     linked = isLinked(home, PROJECTS_PATH);
     if (linked) why = `${PROJECTS_PATH}: cannot be read (a symbolic link in the path)`;
     else {
@@ -325,9 +365,15 @@ export function readProfiles(home: string): ProfileReading {
       }
     }
     errors.push(why);
+    if (!linked && (error as { code?: string }).code === "conflict") {
+      // The one-by-one reading names the invalid files too.
+      invalid.length = 0;
+      documents = readEachProject(home, errors);
+    }
   }
   for (const file of invalid) errors.push(refusal(home, file));
-  if (documents.canonical.length || invalid.length) {
+  // Also when the projects were refused: the registry says whether this workspace uses Worktrees.
+  if (documents.canonical.length || invalid.length || refused) {
     try {
       machine = readMachineRegistry(home);
     } catch {
