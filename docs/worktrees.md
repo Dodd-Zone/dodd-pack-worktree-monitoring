@@ -183,13 +183,30 @@ If listing the root fails, the scan keeps the previous rows and reports the erro
 | `wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>] [--no-fetch]` | `git fetch --prune`, then `git worktree add --no-track -b <prefix><slug> <wtRoot>/<repo>/<slug> <baseRef or --from>`; copy, setup; append a record; print the absolute path, the `git -C` form and how to add the folder to the session ("Add the folder to the session"). `--fix` uses the fix prefix. A failed fetch is a warning (the last fetched ref is used). When the calling session has a presence record, its `worktree` and `branch` are set ([tasks-and-mcp.md](tasks-and-mcp.md), "Who is working now"). |
 | `wt list [--all] [--no-pr] [--json]` | Worktrees under `wtRoot` of every profiled repo, plus folders under `wtRoot` git does not know. `--all` adds every other worktree of the profiled repos and their base clones. Each row: branch, dirty count, unpushed count (commits on no remote ref), upstream (or gone), merged into `baseRef`, PR state (`gh pr list --head`, skipped when gh is missing or with `--no-pr`), task, recorded session, age. |
 | `wt status <path> [--json]` | One worktree: the list row plus ahead/behind `baseRef`, the verify commands and the landing mode. |
-| `wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]` | For `landing: pr` only. Refuses uncommitted changes. Fetches and rebases onto `baseRef` (a conflict aborts the rebase, leaves the branch as it was and lists the files), then runs `verify.quick` in the worktree (stops on the first failure; nothing is pushed), requires the evidence level of the review tier (T3 full, T4 full or deep: "Deep verify"; `--run-missing` runs it, else it stops before pushing), pushes with `-u --force-with-lease`, and opens a PR (`gh pr create --assignee <prAssignee>`) whose body holds the verify evidence: each command, its exit code and its output tail. The body also holds the review tier; a T4 change is always opened as a draft and raises a question for you ("Review tiers"). An already open PR is reused (a T4 one is turned back into a draft if it was marked ready). The record gets the PR URL. The body is kept in `.dodd/wt/pr-bodies/`. Once a PR is opened or updated, the calling session's presence record (if it has one) gets `worktree`, `branch` and the PR in `landed[]` (newest first, at most 5, one per PR URL), and one `session.landed` activity line is written; a refused or failed land writes neither. |
+| `wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]` | For `landing: pr` only. Refuses uncommitted changes, and the base branch, the default branch and the protected ones. Fetches and rebases onto `baseRef` when that has moved (a conflict aborts the rebase, leaves the branch as it was and lists the files; "What `wt land` never loses"), then runs `verify.quick` in the worktree (stops on the first failure; nothing is pushed), requires the evidence level of the review tier (T3 full, T4 full or deep: "Deep verify"; `--run-missing` runs it, else it stops before pushing), pushes with `-u --force-with-lease` over exactly the commit it checked, and opens a PR (`gh pr create --assignee <prAssignee>`) whose body holds the verify evidence: each command, its exit code and its output tail. The body also holds the review tier; a T4 change is always opened as a draft and raises a question for you ("Review tiers"). An already open PR is reused (a T4 one is turned back into a draft if it was marked ready). The record gets the PR URL. The body is kept in `.dodd/wt/pr-bodies/`. Once a PR is opened or updated, the calling session's presence record (if it has one) gets `worktree`, `branch` and the PR in `landed[]` (newest first, at most 5, one per PR URL), and one `session.landed` activity line is written; a refused or failed land writes neither. |
 | `wt verify [--quick \| --full \| --deep] [--if-changed] [--seed N] [--json] [path]` | Run the profile's verify commands in the worktree plus the test-gaming check; write the evidence block to `.dodd/verify/`. See "Verify" and "Deep verify". |
 | `wt review-tier [--harness <name>] [--json] [path]` | The review tier T0-T4 of the change and the reasons. See "Review tiers". |
 | `wt cleanup [--dry-run \| --yes] [--all] [--min-age <days>] [--json]` | A dry run unless `--yes`. See below. |
 | `wt cleanup --recover <absolute-path> [--dry-run \| --yes] [--json]` | Preview or remove one eligible Windows residual directory. |
 
 Rebase comes before verify so the evidence is for the commits that get pushed.
+
+### What `wt land` never loses
+
+`wt land` rebases and pushes with force. Before that it looks for work this would cost, and stops
+with nothing changed or pushed. The message names the command that goes on from there.
+
+| It stops when | What to do |
+|---|---|
+| the branch on the remote has commits this branch never had, someone else's or from another machine | take them in with the command it names; or use another branch name |
+| a rebase begun earlier is not finished, as after a `wt land` that was killed | the message names `git rebase --quit`, `--continue` or `--abort` |
+| the base has moved and a merge commit of the branch holds a change of its own, such as a solved conflict | `git merge <baseRef>` instead of the rebase |
+| the base has moved and the rebase would write over an ignored local file, or delete it | move the file out of the worktree |
+
+What you replaced yourself, with an amend, a squash or a rebase, does not stop it. Neither does a merge
+exactly as Git makes it, or your own commits moved onto the base, such as by "Update branch" on GitHub.
+To tell a merge like that, Git 2.35 or newer is needed; with an older one, a branch with a merge commit
+stops when the base has moved. To tell moved commits, Git 2.40 or newer is needed; an older one stops.
 
 ## Add the folder to the session
 

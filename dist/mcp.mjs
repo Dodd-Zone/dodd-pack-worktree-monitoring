@@ -27983,18 +27983,72 @@ function scopeProfiles(profiles) {
   return scope ? { ...profiles, repos: profiles.repos.filter((r) => inProjectScope(r.project)) } : profiles;
 }
 
+// src/provider.ts
+import path5 from "node:path";
+var PAGE_HREF = "/packs/worktree-monitoring/worktrees";
+var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
+var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
+var MAX_SCAN_BYTES = 5 * 1024 * 1024;
+var psQuote = (s) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
+var shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+function quotePath(p) {
+  const slashed = p.replace(/\\/g, "/");
+  if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
+  if (!/['\u2018-\u201b]/.test(slashed)) return `'${slashed}'`;
+  if (!/[$`!"\u201c-\u201e]/.test(slashed)) return `"${slashed}"`;
+  return process.platform === "win32" ? psQuote(slashed) : shQuote(slashed);
+}
+var label = (r) => r.branch ?? path5.basename(r.path);
+var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
+function needsOf(r, staleNote = "") {
+  const out = [];
+  {
+    const name = `${r.repo} ${label(r)}`;
+    const open2 = r.pr?.state === "OPEN";
+    if (open2 && r.tier === "T4" && r.reviewDecision !== "APPROVED" && !r.reviewAsked) {
+      out.push({
+        key: keyOf(`t4:${r.repo}:${label(r)}`),
+        severity: "attention",
+        title: `${name}: T4 PR waiting for your review`,
+        reason: `PR #${r.pr.number} is T4${r.tierReasons[0] ? ` (${r.tierReasons[0]})` : ""}; ${r.reviewDecision === void 0 ? "its review decision is unknown (gh could not say)" : "it has no approving review"}.${staleNote}`,
+        href: r.pr.url,
+        external: true
+      });
+    }
+    if (open2 && r.verify && r.proofStale === true) {
+      out.push({
+        key: keyOf(`stale:${r.repo}:${label(r)}`),
+        severity: "attention",
+        title: `${name}: proof stale on an open PR`,
+        reason: `It changed since its ${r.verify.level} verify. Run dodd wt verify in it before landing.${staleNote}`,
+        href: PAGE_HREF
+      });
+    }
+    if (r.missing) {
+      out.push({
+        key: keyOf(`missing:${r.repo}:${label(r)}`),
+        severity: "attention",
+        title: `${name}: missing on disk`,
+        reason: `Git still registers it, but the folder is gone. Run dodd wt cleanup to see what to do.${staleNote}`,
+        href: PAGE_HREF
+      });
+    }
+  }
+  return out;
+}
+
 // src/records.ts
 import { randomUUID } from "node:crypto";
 import fs5 from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 function recordsFile(home) {
-  return path5.join(stateDirOf(home), "worktrees.jsonl");
+  return path6.join(stateDirOf(home), "worktrees.jsonl");
 }
 function ledgerFile(home) {
-  return path5.join(stateDirOf(home), "wt-ledger.jsonl");
+  return path6.join(stateDirOf(home), "wt-ledger.jsonl");
 }
 function appendLine(file2, value) {
-  fs5.mkdirSync(path5.dirname(file2), { recursive: true });
+  fs5.mkdirSync(path6.dirname(file2), { recursive: true });
   fs5.appendFileSync(file2, JSON.stringify(value) + "\n", "utf8");
 }
 function appendRecord(home, rec) {
@@ -28044,9 +28098,9 @@ function loadRecords(home, onGap) {
   return out;
 }
 function markerFile(dir) {
-  const pointer = /^gitdir: (.+?)\s*$/.exec(fs5.readFileSync(path5.join(dir, ".git"), "utf8"));
+  const pointer = /^gitdir: (.+?)\s*$/.exec(fs5.readFileSync(path6.join(dir, ".git"), "utf8"));
   if (!pointer) throw new Error("not a linked worktree");
-  return path5.join(path5.resolve(dir, pointer[1]), "dodd-wt");
+  return path6.join(path6.resolve(dir, pointer[1]), "dodd-wt");
 }
 function writeMarker(dir) {
   const marker = randomUUID();
@@ -28062,7 +28116,7 @@ function notMadeHere(records, repo, dir) {
   const created = Date.parse(rec.created ?? "");
   if (Number.isNaN(created)) return "no creation record";
   const folder = fs5.statSync(dir, { throwIfNoEntry: false });
-  if (!folder || pathState(path5.join(dir, ".git")) === "missing") return null;
+  if (!folder || pathState(path6.join(dir, ".git")) === "missing") return null;
   let marker;
   try {
     marker = fs5.readFileSync(markerFile(dir), "utf8").trim();
@@ -28104,7 +28158,7 @@ function addFolderHint(folder, platform = process.platform) {
 
 // src/presence.ts
 import fs6 from "node:fs";
-import path6 from "node:path";
+import path7 from "node:path";
 var LANDED_MAX = 5;
 function nextLanded(prev, entry) {
   const old = Array.isArray(prev) ? prev.filter((x) => x && typeof x.pr === "string" && x.pr !== entry.pr) : [];
@@ -28117,7 +28171,7 @@ function notePresence(u) {
     const stateDir = stateDirOf(u.home);
     const prev = readPresence(stateDir, session);
     if (!prev) return false;
-    const worktree = gitInfo(u.worktree).worktree ?? path6.resolve(u.worktree);
+    const worktree = gitInfo(u.worktree).worktree ?? path7.resolve(u.worktree);
     const patch = { worktree, branch: u.branch };
     if (u.pr) patch.landed = nextLanded(prev.landed, { branch: u.branch, pr: u.pr, at: u.at });
     if (!patchPresence(stateDir, session, patch)) return false;
@@ -28132,9 +28186,9 @@ function notePresence(u) {
         pr: u.pr,
         branch: u.branch
       };
-      const dir = path6.join(stateDir, "activity");
+      const dir = path7.join(stateDir, "activity");
       fs6.mkdirSync(dir, { recursive: true });
-      fs6.appendFileSync(path6.join(dir, `${u.at.slice(0, 7)}.jsonl`), `${JSON.stringify(line)}
+      fs6.appendFileSync(path7.join(dir, `${u.at.slice(0, 7)}.jsonl`), `${JSON.stringify(line)}
 `);
     }
     return true;
@@ -28149,60 +28203,6 @@ import { spawn, spawnSync as spawnSync3 } from "node:child_process";
 import fs8 from "node:fs";
 import path9 from "node:path";
 import { fileURLToPath } from "node:url";
-
-// src/provider.ts
-import path7 from "node:path";
-var PAGE_HREF = "/packs/worktree-monitoring/worktrees";
-var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
-var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
-var MAX_SCAN_BYTES = 5 * 1024 * 1024;
-var psQuote = (s) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
-var shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
-function quotePath(p) {
-  const slashed = p.replace(/\\/g, "/");
-  if (/^[A-Za-z0-9_./:@+-]+$/.test(slashed)) return slashed;
-  if (!/['\u2018-\u201b]/.test(slashed)) return `'${slashed}'`;
-  if (!/[$`!"\u201c-\u201e]/.test(slashed)) return `"${slashed}"`;
-  return process.platform === "win32" ? psQuote(slashed) : shQuote(slashed);
-}
-var label = (r) => r.branch ?? path7.basename(r.path);
-var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
-function needsOf(r, staleNote = "") {
-  const out = [];
-  {
-    const name = `${r.repo} ${label(r)}`;
-    const open2 = r.pr?.state === "OPEN";
-    if (open2 && r.tier === "T4" && r.reviewDecision !== "APPROVED" && !r.reviewAsked) {
-      out.push({
-        key: keyOf(`t4:${r.repo}:${label(r)}`),
-        severity: "attention",
-        title: `${name}: T4 PR waiting for your review`,
-        reason: `PR #${r.pr.number} is T4${r.tierReasons[0] ? ` (${r.tierReasons[0]})` : ""}; ${r.reviewDecision === void 0 ? "its review decision is unknown (gh could not say)" : "it has no approving review"}.${staleNote}`,
-        href: r.pr.url,
-        external: true
-      });
-    }
-    if (open2 && r.verify && r.proofStale === true) {
-      out.push({
-        key: keyOf(`stale:${r.repo}:${label(r)}`),
-        severity: "attention",
-        title: `${name}: proof stale on an open PR`,
-        reason: `It changed since its ${r.verify.level} verify. Run dodd wt verify in it before landing.${staleNote}`,
-        href: PAGE_HREF
-      });
-    }
-    if (r.missing) {
-      out.push({
-        key: keyOf(`missing:${r.repo}:${label(r)}`),
-        severity: "attention",
-        title: `${name}: missing on disk`,
-        reason: `Git still registers it, but the folder is gone. Run dodd wt cleanup to see what to do.${staleNote}`,
-        href: PAGE_HREF
-      });
-    }
-  }
-  return out;
-}
 
 // src/unsaved.ts
 import fs7 from "node:fs";
