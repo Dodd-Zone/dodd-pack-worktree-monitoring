@@ -55,8 +55,15 @@ jobs:
       - name: Typecheck
         run: node scripts/build.mjs typecheck
       # The self-tests build dist/ first. Start empty, so outputs the build stopped producing appear as deletions.
+      - run: rm -rf -- dist
+      # Not in bash: on Windows its programs may read folders that a test has closed to everyone.
+      # The temporary folder is on the drive of the checkout, which is much faster on Windows.
       - name: Self-tests
-        run: rm -rf -- dist && node scripts/build.mjs selftest
+        shell: pwsh
+        run: node scripts/build.mjs selftest
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
       # The dashboard and the jobs run the committed dist/ (git add -f dist, because it is ignored). The core is
       # never bundled, so a fresh build must equal it whatever core the run tests against.
       - name: dist/ is fresh
