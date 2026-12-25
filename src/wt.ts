@@ -1164,8 +1164,9 @@ function indexReason(dir: string, env: NodeJS.ProcessEnv): string | null {
   if (r.code !== 0) return "git state unreadable";
   const files = r.stdout.split("\0");
   if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
-  // "S" is skip-worktree, a small letter assume-unchanged. Files a sparse checkout leaves out are not there.
-  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("\t") + 1)).filter((f) => fs.existsSync(path.join(dir, f)));
+  // "S" is skip-worktree, a small letter assume-unchanged. Files a sparse checkout leaves out are not there. A name that
+  // is not UTF-8 holds U+FFFD here and can't be looked up, so such a file counts as there.
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("\t") + 1)).filter((f) => f.includes("\ufffd") || fs.existsSync(path.join(dir, f)));
   return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
 
@@ -1234,7 +1235,8 @@ const mergedAsIs = (e: WtEntry): boolean => Boolean(e.branch && e.head) && e.pr?
  * pull request was merged as it is. What `git branch -d` goes by is no proof: the last fetched state of the remote
  * branch, which can be long gone.
  */
-function branchStays(e: WtEntry, repo: RepoProfile): string | null {
+function branchStays(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv): string | null {
+  if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
   if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
@@ -1296,7 +1298,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
     if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo);
+    const stays = branchStays(e, repo, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr!.number} was merged with exactly this commit. To bring it back: git -C ${repo.base} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
     if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);

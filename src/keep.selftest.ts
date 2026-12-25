@@ -360,6 +360,72 @@ try {
     try { assert.deepEqual(run().skipped, [{ name: "away", reason: "base clone not found" }]); } finally { put(profile, saved); }
   });
 
+  await test("an ignored or assume-unchanged file whose name is not UTF-8 keeps the worktree (Linux)", () => {
+    if (process.platform !== "linux") return; // the other systems have no such names
+    const name = Buffer.from([0x63, 0x61, 0x66, 0xe9]); // "caf" and a Latin-1 letter
+    const at = (dir: string) => Buffer.concat([Buffer.from(`${dir}/`), name]);
+    const ignored = make("latin-ignored");
+    fs.mkdirSync(path.join(ignored, "mine"));
+    fs.writeFileSync(at(path.join(ignored, "mine")), "only copy\n");
+    kept(ignored, /^ignored files that would be lost \(1\): mine\/caf/);
+    fs.writeFileSync(at(base), "one\n");
+    sh(base, "add", "-A");
+    sh(base, "commit", "-m", "a name in Latin-1");
+    sh(base, "push", "origin", "main");
+    const hidden = make("latin-hidden");
+    assert.equal(spawnSync("sh", ["-c", "git update-index --assume-unchanged caf*"], { cwd: hidden, env }).status, 0);
+    fs.writeFileSync(at(hidden), "only copy\n");
+    kept(hidden, /^Git does not show changes in 1 file /);
+    assert.equal(fs.readFileSync(at(hidden), "utf8"), "only copy\n");
+  });
+
+  await test("the worktree's own log is read in the reftable format too", () => {
+    const work = path.join(tmp, "elsewhere", "reftable");
+    const probe = spawnSync("git", ["-c", "core.hooksPath=", "clone", "--ref-format=reftable", remote, work], { env, encoding: "utf8", windowsHide: true });
+    if (probe.status !== 0 && /unknown option/.test(probe.stderr)) return; // Git before 2.45
+    assert.equal(probe.status, 0, probe.stderr);
+    const profile = path.join(home, "profiles", "AA.yaml");
+    const saved = fs.readFileSync(profile, "utf8");
+    put(profile, stringify({ repos: [{ name: "app", base: work, remote: "owner/app" }] }));
+    try {
+      const dir = make("own-log");
+      sh(dir, "checkout", "--detach");
+      put(path.join(dir, "work.txt"), "only copy\n");
+      sh(dir, "add", "-A");
+      sh(dir, "commit", "-m", "work without a branch");
+      sh(dir, "checkout", "feat/own-log");
+      kept(dir, /^commits that only this worktree's log knows \(1\): keep them with git branch <name> [0-9a-f]{12}$/);
+      const plain = make("no-own-work");
+      assert.equal(removal(run({ yes: true }), plain)?.removed, true, "one without such a commit still goes");
+    } finally { put(profile, saved); }
+  });
+
+  await test("the local base branch, default branch and protected ones outlive a worktree that was on them", () => {
+    const profile = path.join(home, "profiles", "AA.yaml");
+    const saved = fs.readFileSync(profile, "utf8");
+    sh(base, "push", "origin", "main:stage");
+    put(profile, stringify({ repos: [{ name: "app", base, remote: "owner/app", baseRef: "origin/stage", protectedBranches: ["release"] }] }));
+    sh(base, "checkout", "-b", "parked");
+    try {
+      const branches = ["main", "stage", "release"];
+      const dirs = branches.map((branch) => { const dir = make(`on-${branch}`); sh(dir, "checkout", "-B", branch); return dir; });
+      const other = make("other");
+      const why = "it is the base branch, the default branch or a protected one";
+      const dry = run();
+      branches.forEach((branch, i) => assert(notes(dry, dirs[i]!).includes(`will keep the local branch ${branch}: ${why}`), notes(dry, dirs[i]!)));
+      const r = run({ yes: true });
+      branches.forEach((branch, i) => {
+        assert.equal(removal(r, dirs[i]!)?.removed, true);
+        assert(notes(r, dirs[i]!).includes(`kept the local branch ${branch}`), notes(r, dirs[i]!));
+        assert.equal(sh(base, "branch", "--list", "--format=%(refname:short)", branch), branch);
+      });
+      assert.match(notes(r, other), /deleted local branch feat\/other/);
+    } finally {
+      put(profile, saved);
+      sh(base, "checkout", "main");
+    }
+  });
+
   if (windows) {
     const saved = (dir: string) => path.join(home, ".dodd", "wt", "residual", `${createHash("sha256").update(normPath(dir)).digest("hex")}.json`);
     const evidence = (dir: string, pid: number) => put(saved(dir), JSON.stringify({

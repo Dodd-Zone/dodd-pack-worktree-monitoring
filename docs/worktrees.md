@@ -180,6 +180,10 @@ If listing the root fails, the scan keeps the previous rows and reports the erro
 | `wt cleanup [--dry-run \| --yes] [--all] [--min-age <days>] [--json]` | A dry run unless `--yes`. See below. |
 | `wt cleanup --recover <absolute-path> [--dry-run \| --yes] [--json]` | Preview or remove one eligible Windows residual directory. |
 
+`wt create`, `wt land` and `wt cleanup` stop at an option they don't have, a value for an option that
+takes none (`--yes=false`) and a value too many, before anything happens. `--help` and `-h` only show
+the help, wherever they stand.
+
 Rebase comes before verify so the evidence is for the commits that get pushed.
 
 ### What `wt land` never loses
@@ -588,7 +592,7 @@ Removal never uses `--force`. For each worktree, in order:
    delete the folder by hand where the recovery cannot work. The run goes on with the next worktree.
 4. `git branch -d <branch>` (the safe delete: it refuses a branch git does not
    see as merged, and says so). This runs only after complete regular removal, and only when the branch's commits are
-   in `baseRef`, or GitHub says that its PR was merged into the base branch and the PR's last commit is exactly the tip of the local branch.
+   in `baseRef`, or GitHub says that its PR was merged into the base branch and the PR's last commit is exactly the tip of the local branch. The base branch, the default branch and the protected ones always stay.
    That covers a squash merge: the branch is then deleted without `git branch -d`, only while it still has that tip,
    and its commit and the command that brings it back are named. Otherwise the local branch **stays** and is named: after
    a PR that was closed without a merge, with another last commit, or when GitHub gives no answer. Delete it yourself

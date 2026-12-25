@@ -28804,7 +28804,8 @@ function ignoredFiles(repo, dir, links, longNames, env) {
   try {
     for (const rel of entries) {
       const info = fs10.lstatSync(path10.join(dir, rel), { throwIfNoEntry: false });
-      if (info && !info.isSymbolicLink()) visit2(rel, info.isDirectory());
+      if (!info) lost.push(rel);
+      else if (!info.isSymbolicLink()) visit2(rel, info.isDirectory());
     }
   } catch (error62) {
     return { reason: `can't be read: its ignored files (${error62.code ?? "unknown error"})`, rebuilt };
@@ -28833,7 +28834,10 @@ function logReason(dir, admin, branch, env) {
   try {
     text = fs10.readFileSync(path10.join(admin, "logs", "HEAD"), "utf8");
   } catch (error62) {
-    return error62.code === "ENOENT" ? null : "can't be read: the worktree's own log";
+    if (error62.code !== "ENOENT") return "can't be read: the worktree's own log";
+    const log = gitOut(dir, ["reflog", "show", "--format=0 %H x%x09%gs", "HEAD", "--"], env);
+    if (log === null) return "can't be read: the worktree's own log";
+    text = log;
   }
   const copied = /^(?:rebase(?: -i)?|pull\b.*) \((?:pick|squash|fixup|start|finish|reset)\)/;
   const ids = /* @__PURE__ */ new Set();
@@ -30065,7 +30069,7 @@ function indexReason(dir, env) {
   if (r.code !== 0) return "git state unreadable";
   const files = r.stdout.split("\0");
   if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
-  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => fs12.existsSync(path12.join(dir, f)));
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => f.includes("\uFFFD") || fs12.existsSync(path12.join(dir, f)));
   return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
 function insideReason(e, repo, env, others = []) {
@@ -30108,7 +30112,8 @@ function remoteHead(base, remote, branch, env) {
   return r.stdout.split(/\r?\n/).map((line) => line.split("	")).find(([, name]) => name === ref)?.[0] ?? "";
 }
 var mergedAsIs = (e) => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.prIntoBase === true && e.pr.headRefOid === e.head;
-function branchStays(e, repo) {
+function branchStays(e, repo, env) {
+  if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
   if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
@@ -30164,7 +30169,7 @@ function cleanup(args = {}, opts = {}) {
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
     if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo);
+    const stays = branchStays(e, repo, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr.number} was merged with exactly this commit. To bring it back: git -C ${repo.base} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
     if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
@@ -30263,6 +30268,26 @@ var HELP = `dodd wt: worktrees of profiled repos (docs/worktrees.md)
 
 Options for all: --home <workspace> (default DODD_HOME)`;
 var VALUE_FLAGS = /* @__PURE__ */ new Set(["task", "from", "title", "body-file", "min-age", "home", "harness", "seed", "recover"]);
+var STRICT = {
+  create: { options: ["task", "fix", "from", "no-fetch"], values: 2 },
+  land: { options: ["title", "body-file", "draft", "run-missing"], values: 1 },
+  cleanup: { options: ["dry-run", "yes", "all", "min-age", "recover"], values: 0 }
+};
+function refuseUnknown(cmd, values, flags) {
+  const known = STRICT[cmd];
+  if (!known) return;
+  const stop = (what) => {
+    throw new WtError(`wt ${cmd} ${what}. Nothing was done. See: dodd wt --help`);
+  };
+  for (const [name, value] of flags) {
+    if (![...known.options, "json", "home"].includes(name)) stop(`has no option --${name}`);
+    if (value !== true && !VALUE_FLAGS.has(name)) stop(`--${name} takes no value`);
+  }
+  const extra = values.find((value) => value.startsWith("-")) ?? values[known.values];
+  if (extra === void 0) return;
+  if (cmd === "cleanup" && !extra.startsWith("-") && !flags.has("recover")) stop(`takes no path: it looks at every worktree. To remove only this one: git worktree remove ${quotePath(extra)}`);
+  stop(`does not know what to do with ${extra}`);
+}
 function parse3(argv) {
   const positional = [];
   const flags = /* @__PURE__ */ new Map();
@@ -30316,10 +30341,11 @@ async function main(argv, out = (s) => console.log(s), err = (s) => console.erro
     return 2;
   }
   const [first, ...rest] = p.positional;
-  const cmd = p.flags.has("help") && first === void 0 ? "help" : first;
+  const cmd = p.flags.has("help") || p.positional.includes("-h") ? "help" : first;
   const json2 = p.flags.has("json");
   const opts = { home: str(p, "home"), log: json2 ? void 0 : (s) => err(`  ${s}`) };
   try {
+    refuseUnknown(cmd ?? "", rest, p.flags);
     switch (cmd) {
       case "profiles":
       case "validate": {

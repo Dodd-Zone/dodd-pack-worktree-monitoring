@@ -42,6 +42,7 @@ const SELFTESTS = [
   ["node", "src/verify-hook.selftest.mjs"],
   ["tsx", "src/pin.selftest.ts"],
   ["tsx", "src/land.selftest.ts"],
+  ["tsx", "src/options.selftest.ts"],
   ["tsx", "src/links.selftest.ts"],
   ["tsx", "src/cleanup.selftest.ts"],
   ["tsx", "src/keep.selftest.ts"],
