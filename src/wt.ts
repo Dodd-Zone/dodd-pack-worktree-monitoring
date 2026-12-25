@@ -235,7 +235,7 @@ export interface CreateResult {
   path: string;
   branch: string;
   from: string;
-  copied: Array<{ from: string; to: string; status: "copied" | "missing" | "not-ignored" | "exists" }>;
+  copied: Array<{ from: string; to: string; status: "copied" | "missing" | "not-a-file" | "not-ignored" | "exists" }>;
   setup: { kind: string; status: "ok" | "skipped" | "failed"; detail?: string };
   warnings: string[];
   record: WorktreeRecord;
@@ -314,6 +314,11 @@ export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
     if (!fs.existsSync(src)) {
       copied.push({ from: cp.from, to: cp.to, status: "missing" });
       warnings.push(`copy skipped: ${cp.from} not found`);
+      continue;
+    }
+    if (!fs.statSync(src).isFile()) {
+      copied.push({ from: cp.from, to: cp.to, status: "not-a-file" });
+      warnings.push(`copy skipped: ${cp.from} is a folder; list the files in it one by one`);
       continue;
     }
     if (fs.existsSync(dst)) {
@@ -1023,6 +1028,10 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   }
   base.evidence = evidence;
 
+  if (onRemote?.returning.length) {
+    const shown = onRemote.returning.slice(0, 3).map((id) => gitOut(abs, ["log", "-1", "--format=%h %s", id], c.env) ?? id.slice(0, 12)).join("; ");
+    c.log(`note: ${repo.remoteName}/${branch} no longer had ${maskText(shown)}${onRemote.returning.length > 3 ? ` and ${onRemote.returning.length - 3} more` : ""}; this landing puts ${onRemote.returning.length === 1 ? "it" : "them"} back`);
+  }
   c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
@@ -1129,7 +1138,7 @@ export function cleanupReasons(e: WtEntry, minAgeDays: number, now: Date = new D
   if (e.isProtected) return ["protected checkout"];
   if (e.kind === "unknown") return ["not a registered worktree of any profiled repo"];
   if (e.locked !== null) r.push(e.locked ? `locked in Git: ${e.locked}` : "locked in Git, no reason given");
-  if (!e.exists) return [...r, `registered but its folder is missing (git worktree prune)`];
+  if (!e.exists) return [...r, "registered but its folder is missing: if you moved it, git worktree repair <new path>; if you deleted it, git worktree prune, which also lets go of commits made there without a branch"];
   if (e.prunable) return [...r, "registered but its .git file is missing: a damaged folder, or a removal that was cut off"];
   if (e.notMadeHere !== null) r.push(e.notMadeHere.startsWith(CANT_TELL) ? e.notMadeHere : `not made by dodd wt: ${e.notMadeHere}`);
   if (e.dirty === null || e.unpushed === null) r.push(e.unreadable ? `can't be read: ${e.unreadable}` : "git state unreadable");
@@ -1164,8 +1173,9 @@ function indexReason(dir: string, env: NodeJS.ProcessEnv): string | null {
   if (r.code !== 0) return "git state unreadable";
   const files = r.stdout.split("\0");
   if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
-  // "S" is skip-worktree, a small letter assume-unchanged. Files a sparse checkout leaves out are not there.
-  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("\t") + 1)).filter((f) => fs.existsSync(path.join(dir, f)));
+  // "S" is skip-worktree, a small letter assume-unchanged. Files a sparse checkout leaves out are not there. A name that
+  // is not UTF-8 holds U+FFFD here and can't be looked up, so such a file counts as there.
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("\t") + 1)).filter((f) => f.includes("\ufffd") || fs.existsSync(path.join(dir, f)));
   return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
 
@@ -1210,7 +1220,10 @@ function changedSince(e: WtEntry, base: string, env: NodeJS.ProcessEnv): string 
   const now = askGit(base, e.path, env);
   if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
   if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
-  return now.head === e.head && now.branch === e.branch ? null : "its branch or commit changed since the check";
+  if (now.head !== e.head || now.branch !== e.branch) return "its branch or commit changed since the check";
+  // Git would keep it for a new file too, but only after its links are gone.
+  const status = gitStatus(e.path, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], env);
+  return status.out === "" ? null : status.out === null ? "git state unreadable" : "new or changed files since the check";
 }
 
 /** The branch's commit on the remote now: "" when the remote has no such branch, null when it cannot say. */
@@ -1234,7 +1247,8 @@ const mergedAsIs = (e: WtEntry): boolean => Boolean(e.branch && e.head) && e.pr?
  * pull request was merged as it is. What `git branch -d` goes by is no proof: the last fetched state of the remote
  * branch, which can be long gone.
  */
-function branchStays(e: WtEntry, repo: RepoProfile): string | null {
+function branchStays(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv): string | null {
+  if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
   if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
@@ -1290,14 +1304,14 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
       remoteBranchExists: onRemote === null ? null : onRemote !== "",
       pr: e.pr ? e.pr.url : null,
       reason: e.mergedIntoBase ? `merged into ${repo.baseRef}` : `PR ${e.pr?.state.toLowerCase()}`,
-      undo: e.head ? `git -C ${repo.base} worktree add ${e.path} ${e.head}` : "(no head recorded)",
+      undo: e.head ? `git -C ${quotePath(repo.base)} worktree add ${quotePath(e.path)} ${e.head}` : "(no head recorded)",
     };
     const removal: Removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
     if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo);
-    const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr!.number} was merged with exactly this commit. To bring it back: git -C ${repo.base} branch ${e.branch} ${e.head}` : null;
+    const stays = branchStays(e, repo, c.env);
+    const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr!.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
     if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;

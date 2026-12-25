@@ -28017,6 +28017,13 @@ function scopeProfiles(profiles) {
   return scope ? { ...profiles, repos: profiles.repos.filter((r) => inProjectScope(r.project)) } : profiles;
 }
 
+// src/land-checks.ts
+function isSharedBranch(repo, dir, branch, env) {
+  const head = gitOut(dir, ["symbolic-ref", "--quiet", `refs/remotes/${repo.remoteName}/HEAD`], env);
+  const usual = head ? [head.slice(`refs/remotes/${repo.remoteName}/`.length)] : ["main", "master"];
+  return [repo.baseBranch, ...repo.protectedBranches, ...usual].includes(branch);
+}
+
 // src/provider.ts
 import path5 from "node:path";
 var PAGE_HREF = "/packs/worktree-monitoring/worktrees";
@@ -28324,7 +28331,8 @@ function ignoredFiles(repo, dir, links, longNames, env) {
   try {
     for (const rel of entries) {
       const info = fs7.lstatSync(path8.join(dir, rel), { throwIfNoEntry: false });
-      if (info && !info.isSymbolicLink()) visit2(rel, info.isDirectory());
+      if (!info) lost.push(rel);
+      else if (!info.isSymbolicLink()) visit2(rel, info.isDirectory());
     }
   } catch (error62) {
     return { reason: `can't be read: its ignored files (${error62.code ?? "unknown error"})`, rebuilt };
@@ -28353,7 +28361,10 @@ function logReason(dir, admin, branch, env) {
   try {
     text = fs7.readFileSync(path8.join(admin, "logs", "HEAD"), "utf8");
   } catch (error62) {
-    return error62.code === "ENOENT" ? null : "can't be read: the worktree's own log";
+    if (error62.code !== "ENOENT") return "can't be read: the worktree's own log";
+    const log = gitOut(dir, ["reflog", "show", "--format=0 %H x%x09%gs", "HEAD", "--"], env);
+    if (log === null) return "can't be read: the worktree's own log";
+    text = log;
   }
   const copied = /^(?:rebase(?: -i)?|pull\b.*) \((?:pick|squash|fixup|start|finish|reset)\)/;
   const ids = /* @__PURE__ */ new Set();
@@ -28813,6 +28824,11 @@ ${tail(add.stderr || add.stdout, 10)}`);
       warnings.push(`copy skipped: ${cp.from} not found`);
       continue;
     }
+    if (!fs9.statSync(src).isFile()) {
+      copied.push({ from: cp.from, to: cp.to, status: "not-a-file" });
+      warnings.push(`copy skipped: ${cp.from} is a folder; list the files in it one by one`);
+      continue;
+    }
     if (fs9.existsSync(dst)) {
       copied.push({ from: cp.from, to: cp.to, status: "exists" });
       warnings.push(`copy skipped: ${cp.to} already exists in the worktree (tracked file?)`);
@@ -29140,7 +29156,7 @@ function cleanupReasons(e, minAgeDays, now = /* @__PURE__ */ new Date()) {
   if (e.isProtected) return ["protected checkout"];
   if (e.kind === "unknown") return ["not a registered worktree of any profiled repo"];
   if (e.locked !== null) r.push(e.locked ? `locked in Git: ${e.locked}` : "locked in Git, no reason given");
-  if (!e.exists) return [...r, `registered but its folder is missing (git worktree prune)`];
+  if (!e.exists) return [...r, "registered but its folder is missing: if you moved it, git worktree repair <new path>; if you deleted it, git worktree prune, which also lets go of commits made there without a branch"];
   if (e.prunable) return [...r, "registered but its .git file is missing: a damaged folder, or a removal that was cut off"];
   if (e.notMadeHere !== null) r.push(e.notMadeHere.startsWith(CANT_TELL) ? e.notMadeHere : `not made by dodd wt: ${e.notMadeHere}`);
   if (e.dirty === null || e.unpushed === null) r.push(e.unreadable ? `can't be read: ${e.unreadable}` : "git state unreadable");
@@ -29167,7 +29183,7 @@ function indexReason(dir, env) {
   if (r.code !== 0) return "git state unreadable";
   const files = r.stdout.split("\0");
   if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
-  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => fs9.existsSync(path10.join(dir, f)));
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => f.includes("\uFFFD") || fs9.existsSync(path10.join(dir, f)));
   return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
 function insideReason(e, repo, env, others = []) {
@@ -29200,7 +29216,9 @@ function changedSince(e, base, env) {
   const now = askGit(base, e.path, env);
   if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
   if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
-  return now.head === e.head && now.branch === e.branch ? null : "its branch or commit changed since the check";
+  if (now.head !== e.head || now.branch !== e.branch) return "its branch or commit changed since the check";
+  const status2 = gitStatus(e.path, [...LONG_NAMES, "status", "--porcelain", "--untracked-files=normal"], env);
+  return status2.out === "" ? null : status2.out === null ? "git state unreadable" : "new or changed files since the check";
 }
 function remoteHead(base, remote, branch, env) {
   if (!branch) return null;
@@ -29210,7 +29228,8 @@ function remoteHead(base, remote, branch, env) {
   return r.stdout.split(/\r?\n/).map((line) => line.split("	")).find(([, name]) => name === ref)?.[0] ?? "";
 }
 var mergedAsIs = (e) => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.prIntoBase === true && e.pr.headRefOid === e.head;
-function branchStays(e, repo) {
+function branchStays(e, repo, env) {
+  if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
   if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
@@ -29257,14 +29276,14 @@ function cleanup(args = {}, opts = {}) {
       remoteBranchExists: onRemote === null ? null : onRemote !== "",
       pr: e.pr ? e.pr.url : null,
       reason: e.mergedIntoBase ? `merged into ${repo.baseRef}` : `PR ${e.pr?.state.toLowerCase()}`,
-      undo: e.head ? `git -C ${repo.base} worktree add ${e.path} ${e.head}` : "(no head recorded)"
+      undo: e.head ? `git -C ${quotePath(repo.base)} worktree add ${quotePath(e.path)} ${e.head}` : "(no head recorded)"
     };
     const removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
     if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo);
-    const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr.number} was merged with exactly this commit. To bring it back: git -C ${repo.base} branch ${e.branch} ${e.head}` : null;
+    const stays = branchStays(e, repo, c.env);
+    const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
     if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;

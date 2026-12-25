@@ -27,6 +27,27 @@ interface Parsed {
 
 const VALUE_FLAGS = new Set(["task", "from", "title", "body-file", "min-age", "home", "harness", "seed", "recover"]);
 
+/** The commands that change something, with their options and the number of values they take. Anything else stops them. */
+const STRICT: Record<string, { options: string[]; values: number }> = {
+  create: { options: ["task", "fix", "from", "no-fetch"], values: 2 },
+  land: { options: ["title", "body-file", "draft", "run-missing"], values: 1 },
+  cleanup: { options: ["dry-run", "yes", "all", "min-age", "recover"], values: 0 },
+};
+
+function refuseUnknown(cmd: string, values: string[], flags: Parsed["flags"]): void {
+  const known = STRICT[cmd];
+  if (!known) return;
+  const stop = (what: string) => { throw new WtError(`wt ${cmd} ${what}. Nothing was done. See: dodd wt --help`); };
+  for (const [name, value] of flags) {
+    if (![...known.options, "json", "home"].includes(name)) stop(`has no option --${name}`);
+    if (value !== true && !VALUE_FLAGS.has(name)) stop(`--${name} takes no value`);
+  }
+  const extra = values.find((value) => value.startsWith("-")) ?? values[known.values];
+  if (extra === undefined) return;
+  if (cmd === "cleanup" && !extra.startsWith("-") && !flags.has("recover")) stop("takes no path: it looks at every worktree. To see which ones would go: dodd wt cleanup --dry-run");
+  stop(`does not know what to do with ${extra}`);
+}
+
 function parse(argv: string[]): Parsed {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
@@ -83,10 +104,11 @@ export async function main(argv: string[], out: (s: string) => void = (s) => con
     return 2;
   }
   const [first, ...rest] = p.positional;
-  const cmd = p.flags.has("help") && first === undefined ? "help" : first;
+  const cmd = p.flags.has("help") || p.positional.includes("-h") ? "help" : first;
   const json = p.flags.has("json");
   const opts: WtOptions = { home: str(p, "home"), log: json ? undefined : (s) => err(`  ${s}`) };
   try {
+    refuseUnknown(cmd ?? "", rest, p.flags);
     switch (cmd) {
       case "profiles":
       case "validate": {

@@ -25,4 +25,4 @@ summary: "Cleanup keeps more kinds of unsaved work, and a removal that stopped h
 
 ## Upgrade steps
 
-- None. Cleanup may list worktrees that it removed before, with the ignored files it found. Move or delete those files to let it go on.
+- **After:** Cleanup may list worktrees that it removed before, with the ignored files it found. Move or delete those files to let it go on.

@@ -17,7 +17,7 @@ export const GROUPS = [
   { id: "no-pr", title: "Not merged, no PR" },
   { id: "after-pr", title: "Merged or closed PR that may not hold the last commit, or was merged into another branch" },
   { id: "pr-unknown", title: "Not merged, PR state unknown (gh unavailable)" },
-  { id: "missing", title: "Registered but missing on disk (git worktree prune)" },
+  { id: "missing", title: "Registered but missing on disk (git worktree repair, or prune)" },
   { id: "unregistered", title: "Folders under wtRoot that are not registered worktrees" },
   { id: "other", title: "Other" },
   { id: "pr-active", title: "PR open, active in the last {days} days", info: true },

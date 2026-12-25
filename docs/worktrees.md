@@ -131,7 +131,7 @@ repos:
 
 Notes:
 
-- **`copy`**: a missing source is skipped with a warning. A target that is not
+- **`copy`**: a missing source is skipped with a warning, and so is a folder: list its files. A target that is not
   gitignored in the repo is refused, so a credential copy can never be committed.
   A target that already exists (a tracked file) is left alone.
 - **`setup`**: `link-node-modules` makes `<worktree>/node_modules` a link to the
@@ -189,6 +189,10 @@ If listing the root fails, the scan keeps the previous rows and reports the erro
 | `wt cleanup [--dry-run \| --yes] [--all] [--min-age <days>] [--json]` | A dry run unless `--yes`. See below. |
 | `wt cleanup --recover <absolute-path> [--dry-run \| --yes] [--json]` | Preview or remove one eligible Windows residual directory. |
 
+`wt create`, `wt land` and `wt cleanup` stop at an option they don't have, a value for an option that
+takes none (`--yes=false`) and a value too many, before anything happens. `--help` and `-h` only show
+the help, wherever they stand.
+
 Rebase comes before verify so the evidence is for the commits that get pushed.
 
 ### What `wt land` never loses
@@ -207,6 +211,9 @@ What you replaced yourself, with an amend, a squash or a rebase, does not stop i
 exactly as Git makes it, or your own commits moved onto the base, such as by "Update branch" on GitHub.
 To tell a merge like that, Git 2.35 or newer is needed; with an older one, a branch with a merge commit
 stops when the base has moved. To tell moved commits, Git 2.40 or newer is needed; an older one stops.
+
+When someone took one of your commits off the branch on the remote, landing puts it back, because your
+branch still has it. A `note:` line in the output names it.
 
 ## Add the folder to the session
 
@@ -564,7 +571,7 @@ locked in Git (with Git's lock reason), not made by dodd wt, uncommitted, unpush
 days with no activity on the PR), not merged with no PR, a merged or closed PR
 that does not hold HEAD (or may not),
 PR state unknown (gh unavailable), younger than the minimum age, registered but
-missing on disk (`git worktree prune`), or a folder under `wtRoot` that is not a
+missing on disk (`git worktree repair <new path>` after a move, `git worktree prune` after a deletion), or a folder under `wtRoot` that is not a
 registered worktree. A folder that an earlier removal left half deleted also shows the command that finishes it
 (Windows, see below). The dry run asks the same questions as the real run, so both list the same worktrees.
 
@@ -575,7 +582,9 @@ marker. A worktree from before the marker counts when its folder is not newer th
 no creation times that can't be told, and it is kept. A worktree made with `git worktree add` or by another program has no record:
 cleanup lists it and never removes it. The same goes for a record of another repository or path (a
 worktree moved with `git worktree move`), for a worktree made by hand where a recorded one used to be,
-and for every worktree when `.dodd/worktrees.jsonl` cannot be read. Remove those with `git worktree remove`.
+and for every worktree when `.dodd/worktrees.jsonl` cannot be read. Remove those yourself: `git worktree remove <path>`. Git deletes
+ignored files such as `.env` without asking, and on Windows it empties the folder a link points to. So look for both
+first, and take out a link with `cmd /c rmdir "<path>\node_modules"`, which leaves the folder behind it alone.
 
 Removal never uses `--force`. For each worktree, in order:
 
@@ -597,7 +606,7 @@ Removal never uses `--force`. For each worktree, in order:
    delete the folder by hand where the recovery cannot work. The run goes on with the next worktree.
 4. `git branch -d <branch>` (the safe delete: it refuses a branch git does not
    see as merged, and says so). This runs only after complete regular removal, and only when the branch's commits are
-   in `baseRef`, or GitHub says that its PR was merged into the base branch and the PR's last commit is exactly the tip of the local branch.
+   in `baseRef`, or GitHub says that its PR was merged into the base branch and the PR's last commit is exactly the tip of the local branch. The base branch, the default branch and the protected ones always stay.
    That covers a squash merge: the branch is then deleted without `git branch -d`, only while it still has that tip,
    and its commit and the command that brings it back are named. Otherwise the local branch **stays** and is named: after
    a PR that was closed without a merge, with another last commit, or when GitHub gives no answer. Delete it yourself

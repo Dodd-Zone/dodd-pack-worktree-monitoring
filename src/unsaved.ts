@@ -86,7 +86,9 @@ export function ignoredFiles(repo: Pick<RepoProfile, "base" | "copy">, dir: stri
   try {
     for (const rel of entries) {
       const info = fs.lstatSync(path.join(dir, rel), { throwIfNoEntry: false });
-      if (info && !info.isSymbolicLink()) visit(rel, info.isDirectory());
+      // Git names it and it can't be found: a name that is not UTF-8, for one. Then nobody can tell what would go.
+      if (!info) lost.push(rel);
+      else if (!info.isSymbolicLink()) visit(rel, info.isDirectory());
     }
   } catch (error) {
     return { reason: `can't be read: its ignored files (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`, rebuilt };
@@ -125,7 +127,11 @@ function logReason(dir: string, admin: string, branch: string | null, env: NodeJ
   try {
     text = fs.readFileSync(path.join(admin, "logs", "HEAD"), "utf8");
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "can't be read: the worktree's own log";
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return "can't be read: the worktree's own log";
+    // A repository in the reftable format has no such file: ask Git, in the shape of a line of it.
+    const log = gitOut(dir, ["reflog", "show", "--format=0 %H x%x09%gs", "HEAD", "--"], env);
+    if (log === null) return "can't be read: the worktree's own log";
+    text = log;
   }
   const copied = /^(?:rebase(?: -i)?|pull\b.*) \((?:pick|squash|fixup|start|finish|reset)\)/;
   const ids = new Set<string>();
