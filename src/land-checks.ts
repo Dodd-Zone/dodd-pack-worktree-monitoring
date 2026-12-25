@@ -20,7 +20,7 @@ export function isSharedBranch(repo: Pick<RepoProfile, "remoteName" | "baseBranc
 function plainMerge(dir: string, commit: string, env: NodeJS.ProcessEnv): boolean {
   if (gitOut(dir, ["rev-parse", "--verify", "--quiet", `${commit}^3`], env) !== null) return false;
   // Git before 2.35 does not know the option and fails: then it can't be told, and counts as not plain.
-  const r = git(dir, ["-c", "log.showSignature=false", "show", "--remerge-diff", "--no-ext-diff", "--no-textconv", "--format=", commit], env);
+  const r = git(dir, ["-c", "log.showSignature=false", "show", "--remerge-diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--format=", commit], env);
   return r.code === 0 && r.stdout.trim() === "";
 }
 
@@ -46,11 +46,18 @@ export function remoteBranch(dir: string, remoteName: string, branch: string, ba
 
 /** What stands where a file is about to be written: the path itself, or a file in place of one of its folders. */
 function inPlace(dir: string, rel: string): string | null {
-  for (let p = rel; p !== "."; p = path.posix.dirname(p)) {
+  // From the top down: below a file, lstat throws ENOTDIR on Linux and macOS.
+  for (let end = rel.indexOf("/"); ; end = rel.indexOf("/", end + 1)) {
+    const p = end < 0 ? rel : rel.slice(0, end);
     const info = fs.lstatSync(path.join(dir, p), { throwIfNoEntry: false });
-    if (info) return p === rel || !info.isDirectory() ? p : null;
+    if (!info) return null;
+    if (p === rel || !info.isDirectory()) return p;
   }
-  return null;
+}
+
+/** Whether a rebase was begun here and never ended, as after a killed `wt land`. */
+export function rebaseLeft(dir: string, env: NodeJS.ProcessEnv): boolean {
+  return ["rebase-merge", "rebase-apply"].some((name) => fs.existsSync(path.resolve(dir, gitOut(dir, ["rev-parse", "--git-path", name], env) ?? name)));
 }
 
 /**

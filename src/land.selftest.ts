@@ -192,6 +192,22 @@ try {
     assert.equal(sh(remote, "show", "feat/merge:base7.txt"), "x");
   });
 
+  test("a submodule moved to another commit inside a merge counts as a change, also with `ignore = all`", () => {
+    const dir = app.make("module");
+    fs.mkdirSync(path.join(dir, "sub"));
+    put(path.join(dir, ".gitmodules"), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub.git\n\tignore = all\n');
+    sh(dir, "add", ".gitmodules");
+    sh(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},sub`);
+    sh(dir, "commit", "-m", "add sub");
+    moveBase("module1.txt");
+    sh(dir, "fetch", "origin");
+    sh(dir, "merge", "--no-commit", "origin/main");
+    sh(dir, "update-index", "--cacheinfo", `160000,${"2".repeat(40)},sub`);
+    sh(dir, "commit", "-m", "merge main, move sub");
+    moveBase("module2.txt");
+    assert.match(app.land(dir).message, /holds changes of its own/);
+  });
+
   test("ignored files that a rebase would write over or delete stop it", () => {
     const refuses = (dir: string, file: string) => {
       const head = sh(dir, "rev-parse", "HEAD");
@@ -259,6 +275,64 @@ try {
     assert.equal(sh(dir, "ls-files", "guide.txt", "part"), "guide.txt\npart/one.txt");
   });
 
+  test("the push goes to the branch of the same name only", () => {
+    const dir = app.make("aim");
+    commit(dir, "aim.txt", "1\n", "aim");
+    sh(mate, "push", "origin", "main:refs/heads/other");
+    sh(dir, "fetch", "origin");
+    sh(dir, "branch", "--set-upstream-to=origin/other");
+    sh(dir, "config", "push.default", "upstream");
+    const other = onRemote("refs/heads/other");
+    lands(app.land(dir));
+    sh(dir, "config", "--unset", "push.default");
+    assert.deepEqual(onRemote("refs/heads/other"), other);
+    assert.equal(onRemote("refs/heads/feat/aim")[0], "aim");
+    sh(dir, "switch", "-c", "+other");
+    moveBase("aim-base.txt");
+    lands(app.land(dir));
+    assert.deepEqual(onRemote("refs/heads/other"), other);
+    assert.equal(onRemote("refs/heads/+other")[0], "aim");
+    sh(dir, "switch", "feat/aim");
+    sh(dir, "tag", "feat/aim");
+    sh(dir, "commit", "--amend", "-m", "aim, better");
+    lands(app.land(dir));
+    assert.equal(onRemote("refs/heads/feat/aim")[0], "aim, better");
+  });
+
+  test("the commands a refusal names lose nothing either", () => {
+    const dir = app.make("advice");
+    commit(dir, "call.txt", "f()\n", "use f");
+    lands(app.land(dir));
+    matePushes("feat/advice", "advice.txt");
+    moveBase("advice-base.txt");
+    sh(dir, "fetch", "origin", "main");
+    sh(dir, "merge", "--no-commit", "origin/main");
+    commit(dir, "call.txt", "g()\n", "merge main, use g");
+    put(path.join(dir, "advice.local"), "my only copy\n");
+    put(path.join(mate, "advice.local"), "team\n");
+    sh(mate, "add", "-f", "advice.local");
+    moveBase("advice-base2.txt");
+    follow(app.land(dir).message, dir);
+    assert.equal(read(path.join(dir, "call.txt")), "g()");
+    assert.match(app.land(dir).message, /exist only here \(1\): advice\.local\./);
+  });
+
+  test("a rebase left by a killed land never takes later commits with it", () => {
+    const dir = app.make("killed");
+    commit(dir, "killed.txt", "1\n", "before");
+    moveBase("killed-base.txt");
+    sh(dir, "fetch", "origin");
+    spawnSync("git", ["-C", dir, "rebase", "--exec", "false", "origin/main"], { env: clean, windowsHide: true });
+    assert.throws(() => app.land(dir), /unfinished rebase/);
+    sh(dir, "checkout", "feat/killed");
+    commit(dir, "later.txt", "1\n", "later");
+    assert.throws(() => app.land(dir), /rebase --quit/);
+    assert.equal(sh(dir, "log", "-1", "--format=%s"), "later");
+    sh(dir, "rebase", "--quit");
+    lands(app.land(dir));
+    assert.deepEqual(onRemote("feat/killed").slice(0, 2), ["later", "before"]);
+  });
+
   // Last: a version that does push them would change the base for every test after it.
   test("wt land refuses the base branch, the default branch and the protected ones", () => {
     sh(mate, "push", "origin", "main:stage", "main:release");
@@ -272,6 +346,9 @@ try {
       assert.throws(() => staged.land(dir), (e: unknown) => e instanceof WtError && e.message.includes(`is on ${branch}, the base branch`) && /switch -c <name>/.test(e.message));
       assert.deepEqual(onRemote(branch), before);
     }
+    // Also with a tag of the same name.
+    sh(dir, "tag", "release");
+    assert.throws(() => staged.land(dir), /is on release, the base branch/);
     // Moved to a branch of its own, the same work lands.
     sh(dir, "switch", "-c", "feat/hot-2");
     lands(staged.land(dir));

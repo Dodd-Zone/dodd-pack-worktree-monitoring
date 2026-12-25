@@ -27840,7 +27840,7 @@ function isSharedBranch(repo, dir, branch, env) {
 }
 function plainMerge(dir, commit, env) {
   if (gitOut(dir, ["rev-parse", "--verify", "--quiet", `${commit}^3`], env) !== null) return false;
-  const r = git(dir, ["-c", "log.showSignature=false", "show", "--remerge-diff", "--no-ext-diff", "--no-textconv", "--format=", commit], env);
+  const r = git(dir, ["-c", "log.showSignature=false", "show", "--remerge-diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--format=", commit], env);
   return r.code === 0 && r.stdout.trim() === "";
 }
 function mergesWithChanges(dir, baseRef, env) {
@@ -27856,11 +27856,15 @@ function remoteBranch(dir, remoteName, branch, baseRef, env) {
   return { tip, unseen };
 }
 function inPlace(dir, rel) {
-  for (let p = rel; p !== "."; p = path5.posix.dirname(p)) {
+  for (let end = rel.indexOf("/"); ; end = rel.indexOf("/", end + 1)) {
+    const p = end < 0 ? rel : rel.slice(0, end);
     const info = fs5.lstatSync(path5.join(dir, p), { throwIfNoEntry: false });
-    if (info) return p === rel || !info.isDirectory() ? p : null;
+    if (!info) return null;
+    if (p === rel || !info.isDirectory()) return p;
   }
-  return null;
+}
+function rebaseLeft(dir, env) {
+  return ["rebase-merge", "rebase-apply"].some((name) => fs5.existsSync(path5.resolve(dir, gitOut(dir, ["rev-parse", "--git-path", name], env) ?? name)));
 }
 function filesInTheWay(dir, baseRef, env, longNames = []) {
   const added = git(dir, ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", "HEAD", baseRef], env);
@@ -29700,7 +29704,8 @@ function landInner(c, args, opts) {
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
   landNotices(c.home, ownerRepo(repo.remote), abs, repo.baseBranch, c.log);
-  const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
+  const branch = /^refs\/heads\/(.+)$/.exec(gitOut(abs, ["symbolic-ref", "HEAD"], c.env) ?? "")?.[1];
+  if (rebaseLeft(abs, c.env)) throw new WtError(`${abs} has an unfinished rebase; wt land does not touch it. ${branch ? `To keep ${branch} as it is now: git -C ${quotePath(abs)} rebase --quit` : `End it first: git -C ${quotePath(abs)} rebase --continue (or --abort)`}`);
   if (!branch) throw new WtError(`${abs} is on a detached HEAD; check out a branch first.`);
   if (isSharedBranch(repo, abs, branch, c.env)) throw new WtError(`${abs} is on ${branch}, the base branch, the default branch or a protected one; wt land never pushes those. Move the work to a branch of its own first: git -C ${quotePath(abs)} switch -c <name>`);
   const base = { repo: repo.name, path: abs, branch, verify: [] };
@@ -29727,17 +29732,25 @@ function landInner(c, args, opts) {
   if (f.code !== 0) return { ...base, stage: "rebase", ok: false, message: `git fetch failed: ${tail(f.stderr, 3)}` };
   const stop = (message) => ({ ...base, stage: "rebase", ok: false, message: `${message} Nothing was changed or pushed.` });
   const onRemote = remoteBranch(abs, repo.remoteName, branch, repo.baseRef, c.env);
+  const wayStop = (ref) => {
+    const inTheWay = filesInTheWay(abs, ref, c.env, LONG_NAMES);
+    if (inTheWay === null) return stop("Git could not say which files the rebase would write.");
+    return inTheWay.length ? stop(`The rebase would overwrite or delete ignored files that exist only here (${inTheWay.length}): ${inTheWay.slice(0, 3).join(", ")}${inTheWay.length > 3 ? ", ..." : ""}. Move them out of the worktree and land again.`) : null;
+  };
   if (onRemote?.unseen.length) {
+    const theirs = `refs/remotes/${repo.remoteName}/${branch}`;
+    const way = wayStop(theirs);
+    if (way) return way;
+    const how = mergesWithChanges(abs, theirs, c.env).length ? "merge" : "rebase";
     const shown3 = onRemote.unseen.slice(0, 3).map((id) => gitOut(abs, ["log", "-1", "--format=%h %s (%an)", id], c.env) ?? id.slice(0, 12)).join("; ");
-    return stop(`${repo.remoteName}/${branch} has ${onRemote.unseen.length} commit${onRemote.unseen.length === 1 ? "" : "s"} this branch never had: ${maskText(shown3)}. To keep them, take them in and land again: git -C ${quotePath(abs)} rebase ${repo.remoteName}/${branch}. If they belong to other work, use another branch name.`);
+    return stop(`${repo.remoteName}/${branch} has ${onRemote.unseen.length} commit${onRemote.unseen.length === 1 ? "" : "s"} this branch never had: ${maskText(shown3)}. To keep them, take them in and land again: git -C ${quotePath(abs)} ${how} ${repo.remoteName}/${branch}. If they belong to other work, use another branch name.`);
   }
   const current = git(abs, ["merge-base", "--is-ancestor", repo.baseRef, "HEAD"], c.env).code === 0;
   if (!current) {
+    const way = wayStop(repo.baseRef);
+    if (way) return way;
     const merges = mergesWithChanges(abs, repo.baseRef, c.env);
     if (merges.length) return stop(`The merge commit ${merges[0].slice(0, 12)} holds changes of its own, and a rebase would drop them. Merge the base instead and land again: git -C ${quotePath(abs)} merge ${repo.baseRef}.`);
-    const inTheWay = filesInTheWay(abs, repo.baseRef, c.env, LONG_NAMES);
-    if (inTheWay === null) return stop("Git could not say which files the rebase would write.");
-    if (inTheWay.length) return stop(`The rebase would overwrite or delete ignored files that exist only here (${inTheWay.length}): ${inTheWay.slice(0, 3).join(", ")}${inTheWay.length > 3 ? ", ..." : ""}. Move them out of the worktree and land again.`);
   }
   const rb = current ? null : git(abs, ["rebase", repo.baseRef], c.env);
   if (rb && rb.code !== 0) {
@@ -29787,7 +29800,7 @@ function landInner(c, args, opts) {
   c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
-  const push = git(abs, ["push", "-u", repo.remoteName, branch, `--force-with-lease=refs/heads/${branch}:${onRemote?.tip ?? ""}`], c.env);
+  const push = git(abs, ["push", "-u", repo.remoteName, `refs/heads/${branch}:refs/heads/${branch}`, `--force-with-lease=refs/heads/${branch}:${onRemote?.tip ?? ""}`], c.env);
   if (push.code !== 0) return { ...base, stage: "push", ok: false, message: `git push failed: ${tail(push.stderr, 5)}` };
   const slug = ownerRepo(repo.remote);
   if (!slug) return { ...base, stage: "pr", ok: false, message: `Pushed, but remote "${safeRemote(repo.remote)}" is not a GitHub owner/name; open the PR by hand.` };

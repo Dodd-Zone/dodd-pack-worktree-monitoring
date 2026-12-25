@@ -189,7 +189,8 @@ with nothing changed or pushed. The message names the command that goes on from 
 
 | It stops when | What to do |
 |---|---|
-| the branch on the remote has commits this branch never had, someone else's or from another machine | take them in: `git rebase <remote>/<branch>`; or use another branch name |
+| the branch on the remote has commits this branch never had, someone else's or from another machine | take them in with the command it names; or use another branch name |
+| a rebase begun earlier is not finished, as after a `wt land` that was killed | the message names `git rebase --quit`, `--continue` or `--abort` |
 | the base has moved and a merge commit of the branch holds a change of its own, such as a solved conflict | `git merge <baseRef>` instead of the rebase |
 | the base has moved and the rebase would write over an ignored local file, or delete it | move the file out of the worktree |
 
