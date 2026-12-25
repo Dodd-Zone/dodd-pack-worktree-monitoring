@@ -2,8 +2,9 @@ name: CI
 
 # The pack's checks against a released Dodd core, on GitHub-hosted runners. oldest and newest are the two ends
 # of host.core. A pull request runs four of the eight mixes of system, Node and core, so that every pair occurs.
-# The merge into stage runs the same four on the merged code, and main runs the other four.
-# Outside main the two Windows jobs share the self-tests, which are slow there: each file runs once on Windows.
+# The merge into stage runs the same four on the merged code. In both, the two Windows jobs share the self-tests, which
+# are slow there: each file runs once on Windows. So main runs the two missing Linux mixes, and all four Windows mixes
+# with every file in each.
 on:
   pull_request:
     # Text alone runs nothing, except the notices: the build copies them into dist/.
@@ -33,10 +34,10 @@ jobs:
         node: [24, 26]
         core-ref: [oldest, newest]
         exclude:
-          - { os: ubuntu-latest, node: 26, core-ref: &main-only "${{ github.ref == 'refs/heads/main' && 'oldest' || 'newest' }}" }
-          - { os: windows-latest, node: 24, core-ref: *main-only }
-          - { os: ubuntu-latest, node: 24, core-ref: &main-only-too "${{ github.ref == 'refs/heads/main' && 'newest' || 'oldest' }}" }
-          - { os: windows-latest, node: 26, core-ref: *main-only-too }
+          - { os: ubuntu-latest, node: 26, core-ref: "${{ github.ref == 'refs/heads/main' && 'oldest' || 'newest' }}" }
+          - { os: windows-latest, node: 24, core-ref: "${{ github.ref == 'refs/heads/main' && 'none' || 'newest' }}" }
+          - { os: ubuntu-latest, node: 24, core-ref: "${{ github.ref == 'refs/heads/main' && 'newest' || 'oldest' }}" }
+          - { os: windows-latest, node: 26, core-ref: "${{ github.ref == 'refs/heads/main' && 'none' || 'oldest' }}" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:

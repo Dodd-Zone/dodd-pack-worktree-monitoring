@@ -43,6 +43,7 @@ const SELFTESTS = [
   ["tsx", "src/worktrees.selftest.ts"],
   ["tsx", "scripts/mcp-mutations.selftest.mjs"],
   ["tsx", "src/selftest.ts"],
+  ["tsx", "src/linked-paths.selftest.ts"],
   ["tsx", "src/links.selftest.ts"],
   ["tsx", "src/residual.selftest.ts", "1"],
   ["tsx", "src/verify.selftest.ts"],

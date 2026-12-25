@@ -21,7 +21,7 @@
 import path from "node:path";
 import { listDecisions, openTaskStore, presenceState, readPresence, stateDirOf } from "./core.ts";
 import { gh } from "./exec.ts";
-import { loadProfiles, ownerRepo, samePath } from "./profiles.ts";
+import { loadProfiles, ownerRepo, placeOf, samePath } from "./profiles.ts";
 import { reviewTier, type Tier } from "./review.ts";
 import { evidencePaths, fingerprint, readSidecar, type VerifyMode } from "./verify.ts";
 import { inProjectScope, projectScope } from "./scope.ts";
@@ -133,7 +133,7 @@ export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: s
     entries = list({ all: true, noPr: true, onSkip }, o);
   }
   entries = entries.filter((e) => e.kind !== "base");
-  const tasks = readTasks(home);
+  const tasks = readTasks(home).map((t) => (t.worktree ? { ...t, worktree: placeOf(t.worktree) } : t));
   const questions = (() => {
     try {
       return listDecisions(stateDir, { open: true }).map((d) => d.context ?? "");

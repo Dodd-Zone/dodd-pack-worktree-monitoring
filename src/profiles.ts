@@ -149,7 +149,9 @@ export interface RepoProfile extends Omit<RepoProfileInput, "branchPrefix" | "ba
 export interface Profiles {
   home: string;
   dir: string;
+  /** `wtRoot` is the folder behind a link; `wtRootWritten` is what the profile says. */
   defaults: Defaults;
+  wtRootWritten: string;
   repos: RepoProfile[];
   warnings: string[];
 }
@@ -204,6 +206,71 @@ function splitRef(ref: string): { remoteName: string; baseBranch: string } {
   const i = ref.indexOf("/");
   if (i <= 0) return { remoteName: "origin", baseBranch: ref };
   return { remoteName: ref.slice(0, i), baseBranch: ref.slice(i + 1) };
+}
+
+/** The deepest part of a path that is there, whether a link is on the way to it, and the whole path. */
+function onDisk(p: string): { full: string; there: string; linked: boolean } {
+  const full = path.resolve(p);
+  const parents: string[] = [];
+  for (let at = full; path.dirname(at) !== at; at = path.dirname(at)) parents.push(at);
+  let linked = false;
+  let there = path.parse(full).root;
+  for (const at of parents.reverse()) {
+    const info = fs.lstatSync(at, { throwIfNoEntry: false });
+    if (!info) break;
+    linked ||= info.isSymbolicLink();
+    there = at;
+  }
+  return { full, there, linked };
+}
+
+/**
+ * The path with every link in it followed (a symbolic link, a junction), also when its last folders are not there yet.
+ * A path without a link stays as it is, so a drive that stands for a folder keeps its letter.
+ */
+export function withoutLinks(p: string): string {
+  try {
+    const { full, there, linked } = onDisk(p);
+    return linked ? path.join(fs.realpathSync.native(there), path.relative(there, full)) : full;
+  } catch {
+    return path.resolve(p); // a link that leads nowhere, or a folder that may not be looked at: what uses the path says so
+  }
+}
+
+/** A worktree's folder below the real folder it lies in. When the folder itself is a link it keeps its name, so that it is still seen as one. */
+export const placeOf = (p: string): string => path.join(withoutLinks(path.dirname(path.resolve(p))), path.basename(p));
+
+/** Every name of a folder, for comparison: as written, with its links followed, and as the system has it (behind a `subst` letter or a short name). */
+function namesOf(p: string): string[] {
+  const names = [p, withoutLinks(p)];
+  try {
+    const { full, there } = onDisk(p);
+    names.push(path.join(fs.realpathSync.native(there), path.relative(there, full)));
+  } catch {
+    // the other names have to do
+  }
+  return [...new Set(names.map(normPath))];
+}
+
+/**
+ * Whether two paths may be the same folder, by any of their names. For what PROTECTS a folder: one match is enough.
+ * What lets a folder be removed asks more: there every name has to agree (wt.ts, `kindOf`; records.ts, `notMadeHere`).
+ */
+export function maySame(a: string, b: string): boolean {
+  const names = namesOf(b);
+  return namesOf(a).some((name) => names.includes(name));
+}
+
+/** Whether `inner` may lie inside `outer`, by any of their names. */
+export function mayHold(outer: string, inner: string): boolean {
+  const names = namesOf(inner);
+  return namesOf(outer).some((name) => names.some((n) => n.startsWith(`${name}/`)));
+}
+
+/** `withoutLinks`, but the text as configured when nothing changes. */
+function realOr(configured: string): string {
+  const real = withoutLinks(configured);
+  return samePath(real, configured) ? configured : real;
 }
 
 /** Normalizes a path for comparison: resolved, forward slashes, lower case on Windows. */
@@ -552,7 +619,9 @@ export function loadProfiles(home: string): Profiles {
   const { dir, defaults, repos, errors, wtRootErrors, warnings } = readProfiles(home);
   const problems = [...wtRootErrors, ...errors];
   if (problems.length || !defaults) throw new ProfileError(`Invalid profiles:\n${problems.join("\n")}`);
-  return { home, dir, defaults, repos, warnings };
+  // Git mostly names a folder without links. `protected` stays as written: it is compared by every name (maySame).
+  const real = repos.map((r) => ({ ...r, base: realOr(r.base) }));
+  return { home, dir, defaults: { ...defaults, wtRoot: realOr(defaults.wtRoot) }, wtRootWritten: defaults.wtRoot, repos: real, warnings };
 }
 
 export function findRepo(profiles: Profiles, name: string): RepoProfile {

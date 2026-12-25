@@ -15,7 +15,7 @@ import { parseGhAccounts } from "./core.ts";
 import { readMachineRegistry } from "./core.ts";
 import { gh, ghDisabled, ghTokenFor, git, gitOut, gitStatus, runShell, tail } from "./exec.ts";
 import { maskText, safeRemote } from "./mask.ts";
-import { findRepo, loadProfiles, normPath, ownerRepo, ProfileError, samePath, type Profiles, type RepoProfile } from "./profiles.ts";
+import { findRepo, loadProfiles, mayHold, maySame, normPath, ownerRepo, placeOf, ProfileError, samePath, withoutLinks, type Profiles, type RepoProfile } from "./profiles.ts";
 import { projectScope, scopeProfiles } from "./scope.ts";
 import { pathState } from "./fsstate.ts";
 import { filesInTheWay, isSharedBranch, mergesWithChanges, rebaseLeft, remoteBranch } from "./land-checks.ts";
@@ -455,7 +455,10 @@ export interface WtEntry {
 }
 
 interface PorcelainEntry {
+  /** Below the real folder it lies in (placeOf). */
   path: string;
+  /** The path as Git keeps it: where the worktree was made, also when that goes through a link since (a folder moved to another disk). */
+  listed: string;
   head: string | null;
   branch: string | null;
   bare: boolean;
@@ -480,7 +483,8 @@ function worktreeList(base: string, env: NodeJS.ProcessEnv): PorcelainEntry[] | 
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith("worktree ")) {
       if (cur) entries.push(cur);
-      cur = { path: path.resolve(line.slice(9)), head: null, branch: null, bare: false, prunable: false, locked: null };
+      const listed = path.resolve(line.slice(9));
+      cur = { path: placeOf(listed), listed, head: null, branch: null, bare: false, prunable: false, locked: null };
     } else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5);
     else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
     else if (cur && line === "bare") cur.bare = true;
@@ -495,6 +499,16 @@ function worktreeList(base: string, env: NodeJS.ProcessEnv): PorcelainEntry[] | 
 function askGit(base: string, dir: string, env: NodeJS.ProcessEnv): PorcelainEntry | null | undefined {
   const all = worktreeList(base, env);
   return all?.length ? all.find((p) => samePath(p.path, dir)) ?? null : undefined;
+}
+
+/**
+ * What a listed worktree is to the profiles. `wt`, which cleanup may remove, only when both the path that Git keeps and the
+ * folder behind it lie under the worktree root. When only one does, `doubt` says so and cleanup keeps it.
+ */
+function kindOf(c: Ctx, repo: RepoProfile, p: PorcelainEntry): { kind: "wt" | "other" | "base"; doubt: string | null } {
+  if (maySame(p.path, repo.base) || maySame(p.listed, repo.base)) return { kind: "base", doubt: null };
+  const [listed, real] = [p.listed, p.path].map((dir) => [c.profiles.defaults.wtRoot, c.profiles.wtRootWritten].some((root) => isUnder(dir, root)));
+  return { kind: real ? "wt" : "other", doubt: listed === real ? null : `${CANT_TELL}Git keeps it as ${p.listed}, and the folder is ${p.path}${real ? `; git worktree repair ${quotePath(p.path)}, run in ${repo.base}, makes them the same` : ""}` };
 }
 
 export function isUnder(child: string, parent: string): boolean {
@@ -588,7 +602,7 @@ class PrLookup {
   }
 }
 
-function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: string, kind: WtEntry["kind"], records: Map<string, WorktreeRecord> | null, prs: PrLookup): WtEntry {
+function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: string, kind: WtEntry["kind"], records: Map<string, WorktreeRecord> | null, prs: PrLookup, doubt: string | null = null): WtEntry {
   // Only "not there" is missing. A folder that may not be read throws here, as any other read error does: the
   // caller leaves the row out and names it, or stops the listing. A file in its place, or above it, is there.
   let stat: fs.Stats | null = null;
@@ -599,7 +613,7 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
   }
   const exists = stat !== null || pathState(wtPath) !== "missing";
-  const last = records?.get(normPath(wtPath));
+  const last = records?.get(normPath(placeOf(wtPath)));
   const rec = last?.event === "remove" ? undefined : last;
   const entry: WtEntry = {
     repo: repo.name,
@@ -622,9 +636,10 @@ function describe(c: Ctx, repo: RepoProfile, p: PorcelainEntry | null, wtPath: s
     harness: rec?.harness ?? null,
     created: rec?.created ?? null,
     ageDays: null,
-    isProtected: repo.protected.some((x) => samePath(x, wtPath)),
+    // By any profile: two of them can name the same clone.
+    isProtected: [...repo.protected, ...c.profiles.repos.flatMap((r) => (r === repo ? [] : r.protected))].some((x) => maySame(x, wtPath) || (p !== null && maySame(x, p.listed))),
     locked: p?.locked ?? null,
-    notMadeHere: notMadeHere(records, repo.name, wtPath),
+    notMadeHere: doubt ?? notMadeHere(records, repo.name, wtPath, p?.listed),
   };
   const createdMs = rec?.created ? Date.parse(rec.created) : stat ? stat.birthtimeMs || stat.mtimeMs : NaN;
   if (!Number.isNaN(createdMs)) {
@@ -683,9 +698,9 @@ function listWith(c: Ctx, args: ListArgs): WtEntry[] {
     skip(name, code);
   };
   const records = loadRecords(c.home, (gap) => skip("worktree records", `records ${gap}`));
-  const add = (repo: RepoProfile, p: PorcelainEntry | null, dir: string, kind: WtEntry["kind"]) => {
+  const add = (repo: RepoProfile, p: PorcelainEntry | null, dir: string, kind: WtEntry["kind"], doubt: string | null = null) => {
     try {
-      const entry = describe(c, repo, p, dir, kind, records, prs);
+      const entry = describe(c, repo, p, dir, kind, records, prs, doubt);
       out.push(entry);
       // A worktree that is there but git can't read: the row stays, and the folder is named.
       if (kind !== "unknown" && entry.exists && entry.dirty === null) skip(path.basename(dir), "worktree folder unreadable");
@@ -704,9 +719,9 @@ function listWith(c: Ctx, args: ListArgs): WtEntry[] {
     for (const p of listed) {
       if (p.bare) continue;
       known.add(normPath(p.path));
-      const kind: WtEntry["kind"] = samePath(p.path, repo.base) ? "base" : isUnder(p.path, wtRoot) ? "wt" : "other";
-      if (!args.all && kind !== "wt") continue;
-      add(repo, p, p.path, kind);
+      const { kind, doubt } = kindOf(c, repo, p);
+      if (!args.all && kind !== "wt" && !doubt) continue;
+      add(repo, p, p.path, kind, doubt);
     }
   }
   // Folders under <wtRoot>/<repo>/ that no profiled repo lists as a worktree.
@@ -759,12 +774,12 @@ export interface StatusResult extends WtEntry {
 
 export function status(wtPath: string, opts: WtOptions = {}): StatusResult {
   const c = context(opts);
-  const abs = path.resolve(wtPath);
+  const abs = withoutLinks(wtPath);
   const repo = repoForPath(c, abs);
-  const p = (worktreeList(repo.base, c.env) ?? []).find((x) => samePath(x.path, abs)) ?? null;
+  const p = (worktreeList(repo.base, c.env) ?? []).find((x) => maySame(x.path, abs)) ?? null;
   if (!p) throw new WtError(`${abs} is not registered as a worktree of ${repo.base}`);
-  const kind: WtEntry["kind"] = samePath(abs, repo.base) ? "base" : isUnder(abs, c.profiles.defaults.wtRoot) ? "wt" : "other";
-  const e = describe(c, repo, p, abs, kind, loadRecords(c.home), new PrLookup(c.env));
+  const { kind, doubt } = kindOf(c, repo, p);
+  const e = describe(c, repo, p, p.path, kind, loadRecords(c.home), new PrLookup(c.env), doubt);
   const counts = gitOut(abs, ["rev-list", "--left-right", "--count", `HEAD...${repo.baseRef}`], c.env);
   const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null];
   return { ...e, aheadOfBase: ahead ?? null, behindBase: behind ?? null, baseRef: repo.baseRef, verify: repo.verify, landing: repo.landing };
@@ -913,9 +928,9 @@ export function land(args: LandArgs, opts: WtOptions = {}): LandResult {
 }
 
 function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
-  const abs = path.resolve(args.path);
+  const abs = withoutLinks(args.path);
   const repo = repoForPath(c, abs);
-  if (samePath(abs, repo.base) || repo.protected.some((p) => samePath(p, abs))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
+  if ([repo.base, ...c.profiles.repos.flatMap((r) => r.protected)].some((p) => maySame(p, abs) || maySame(p, args.path))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
   if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
@@ -1211,7 +1226,11 @@ function placeReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv, othe
   }
   const listed = worktreeList(repo.base, env);
   if (!listed?.length) return "Git could not list its worktrees";
-  const inner = [...listed.map((p) => p.path), ...others].filter((p) => isUnder(p, e.path)).map((p) => path.relative(e.path, p).split(path.sep).join("/"));
+  // An old entry of Git can lead to the folder of a newer one through a link: its lock, branch and commit are not this folder's.
+  const same = listed.filter((p) => samePath(p.path, e.path));
+  if (same.length > 1) return `Git lists this folder more than once: ${same.map((p) => p.listed).join(", ")}`;
+  const inner = [...listed.map((p) => p.path), ...others].filter((p) => mayHold(e.path, p))
+    .map((p) => (isUnder(p, e.path) ? path.relative(e.path, p) : p).split(path.sep).join("/"));
   return holdsRepos([...new Set(inner)].sort());
 }
 

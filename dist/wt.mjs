@@ -27451,6 +27451,50 @@ function splitRef(ref) {
   if (i <= 0) return { remoteName: "origin", baseBranch: ref };
   return { remoteName: ref.slice(0, i), baseBranch: ref.slice(i + 1) };
 }
+function onDisk(p) {
+  const full = path3.resolve(p);
+  const parents = [];
+  for (let at = full; path3.dirname(at) !== at; at = path3.dirname(at)) parents.push(at);
+  let linked = false;
+  let there = path3.parse(full).root;
+  for (const at of parents.reverse()) {
+    const info = fs3.lstatSync(at, { throwIfNoEntry: false });
+    if (!info) break;
+    linked ||= info.isSymbolicLink();
+    there = at;
+  }
+  return { full, there, linked };
+}
+function withoutLinks(p) {
+  try {
+    const { full, there, linked } = onDisk(p);
+    return linked ? path3.join(fs3.realpathSync.native(there), path3.relative(there, full)) : full;
+  } catch {
+    return path3.resolve(p);
+  }
+}
+var placeOf = (p) => path3.join(withoutLinks(path3.dirname(path3.resolve(p))), path3.basename(p));
+function namesOf(p) {
+  const names2 = [p, withoutLinks(p)];
+  try {
+    const { full, there } = onDisk(p);
+    names2.push(path3.join(fs3.realpathSync.native(there), path3.relative(there, full)));
+  } catch {
+  }
+  return [...new Set(names2.map(normPath))];
+}
+function maySame(a, b) {
+  const names2 = namesOf(b);
+  return namesOf(a).some((name) => names2.includes(name));
+}
+function mayHold(outer, inner) {
+  const names2 = namesOf(inner);
+  return namesOf(outer).some((name) => names2.some((n) => n.startsWith(`${name}/`)));
+}
+function realOr(configured2) {
+  const real2 = withoutLinks(configured2);
+  return samePath(real2, configured2) ? configured2 : real2;
+}
 function samePath(a, b) {
   return normPath(a) === normPath(b);
 }
@@ -27752,7 +27796,8 @@ function loadProfiles(home) {
   const problems = [...wtRootErrors, ...errors];
   if (problems.length || !defaults) throw new ProfileError(`Invalid profiles:
 ${problems.join("\n")}`);
-  return { home, dir, defaults, repos, warnings };
+  const real2 = repos.map((r) => ({ ...r, base: realOr(r.base) }));
+  return { home, dir, defaults: { ...defaults, wtRoot: realOr(defaults.wtRoot) }, wtRootWritten: defaults.wtRoot, repos: real2, warnings };
 }
 function findRepo(profiles, name) {
   const r = profiles.repos.find((x) => x.name.toLowerCase() === name.toLowerCase());
@@ -28123,6 +28168,7 @@ function loadRecords(home, onGap) {
     return null;
   }
   let damaged = false;
+  const keys = /* @__PURE__ */ new Map();
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
@@ -28131,7 +28177,8 @@ function loadRecords(home, onGap) {
         damaged = true;
         continue;
       }
-      const key = normPath(rec.path);
+      const key = keys.get(rec.path) ?? normPath(placeOf(rec.path));
+      keys.set(rec.path, key);
       if (rec.event === "create") {
         out.set(key, rec);
         continue;
@@ -28139,7 +28186,7 @@ function loadRecords(home, onGap) {
       const last = out.get(key);
       const prev = last && last.event !== "remove" && last.repo === rec.repo ? last : void 0;
       const merged = { ...prev ?? rec, event: rec.event, at: rec.at };
-      for (const [k, v] of Object.entries(rec)) if (v !== void 0 && v !== null) merged[k] = v;
+      for (const [k, v] of Object.entries(rec)) if (v !== void 0 && v !== null && !(prev && k === "path")) merged[k] = v;
       out.set(key, merged);
     } catch {
       damaged = true;
@@ -28159,9 +28206,9 @@ function writeMarker(dir) {
 `, { flag: "wx" });
   return marker;
 }
-function notMadeHere(records, repo, dir) {
+function notMadeHere(records, repo, dir, listed = dir) {
   if (!records) return "the creation records cannot be read";
-  const rec = records.get(normPath(dir));
+  const rec = records.get(normPath(placeOf(dir)));
   if (!rec || rec.event === "remove") return "no creation record";
   if (String(rec.repo).toLowerCase() !== repo.toLowerCase()) return "its creation record is for another repository";
   const created = Date.parse(rec.created ?? "");
@@ -28175,6 +28222,7 @@ function notMadeHere(records, repo, dir) {
     if (error62.code !== "ENOENT") return `${CANT_TELL}its marker can't be read`;
   }
   if (marker !== void 0 || rec.marker) return marker === rec.marker ? null : "another worktree was made at this path since its creation record";
+  if (normPath(rec.path) !== normPath(listed)) return `${CANT_TELL}it has no marker, and its creation record has another path: ${rec.path}`;
   if (!(folder.birthtimeMs > 0) || folder.birthtimeMs === folder.ctimeMs) return `${CANT_TELL}it has no marker, and this disk keeps no creation times`;
   return folder.birthtimeMs - created > 6e4 ? "the folder is newer than its creation record" : null;
 }
@@ -29052,19 +29100,19 @@ function under(child, parent) {
 }
 function canonicalDirectory(dir) {
   const info = stat(dir);
-  const real = info?.isDirectory() ? fs11.realpathSync.native(dir) : null;
-  if (!real || !samePath(real, dir)) {
+  const real2 = info?.isDirectory() ? fs11.realpathSync.native(dir) : null;
+  if (!real2 || !samePath(real2, dir)) {
     throw new Error("the folder is a link or is reached through one, or its path is not written as on the disk");
   }
-  return real;
+  return real2;
 }
 function scope2(c, target) {
   const root = path11.resolve(c.profiles.defaults.wtRoot);
   if (!under(target, root)) throw new Error("the folder is outside the worktree root");
   for (const repo of c.profiles.repos) {
     for (const configured2 of [repo.base, ...repo.protected]) {
-      const real = stat(configured2) ? fs11.realpathSync.native(configured2) : configured2;
-      if ([configured2, real].some((dir) => samePath(dir, target) || under(dir, target) || under(target, dir))) {
+      stat(configured2);
+      if (maySame(configured2, target) || mayHold(configured2, target) || mayHold(target, configured2)) {
         throw new Error("the folder holds a base or protected checkout, or lies in one");
       }
     }
@@ -29085,7 +29133,7 @@ function registrations(c, repo) {
   return paths;
 }
 function isRegistered(c, repo, target) {
-  return registrations(c, repo).some((dir) => samePath(dir, target) || stat(dir) !== null && samePath(fs11.realpathSync.native(dir), target));
+  return registrations(c, repo).some((dir) => maySame(dir, target));
 }
 function identity(info, shared) {
   if (info.ino === 0n || info.birthtimeNs <= 0n) throw new Error("this disk keeps no file numbers or creation times");
@@ -29271,7 +29319,7 @@ function readEvidence(c, target) {
 }
 function assertCutOff(c, evidence, repo) {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
-  const entry = listed.code !== 0 ? void 0 : listed.stdout.split("\0\0").map((text) => text.split("\0")).find(([first]) => first?.startsWith("worktree ") && samePath(first.slice(9), evidence.target));
+  const entry = listed.code !== 0 ? void 0 : listed.stdout.split("\0\0").map((text) => text.split("\0")).find(([first]) => first?.startsWith("worktree ") && samePath(placeOf(first.slice(9)), evidence.target));
   if (!entry || entry.some((field) => /^locked(?: |$)/.test(field)) || stat(path11.join(evidence.admin, "locked"))) {
     throw new Error("Git has locked the worktree, or does not list it as before");
   }
@@ -29297,8 +29345,8 @@ function assertSameRepository(c, evidence, repo) {
 }
 function assertIdle(c, target) {
   const overlaps = (dir2) => {
-    const real = stat(dir2) ? fs11.realpathSync.native(dir2) : dir2;
-    return [dir2, real].some((p) => samePath(p, target) || under(p, target));
+    stat(dir2);
+    return maySame(dir2, target) || mayHold(target, dir2);
   };
   if (overlaps(process.cwd())) throw new Error("the current process is using this worktree");
   const dir = presenceDir(stateDirOf(c.home));
@@ -29692,7 +29740,8 @@ function worktreeList(base, env) {
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith("worktree ")) {
       if (cur) entries.push(cur);
-      cur = { path: path12.resolve(line.slice(9)), head: null, branch: null, bare: false, prunable: false, locked: null };
+      const listed = path12.resolve(line.slice(9));
+      cur = { path: placeOf(listed), listed, head: null, branch: null, bare: false, prunable: false, locked: null };
     } else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5);
     else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
     else if (cur && line === "bare") cur.bare = true;
@@ -29705,6 +29754,11 @@ function worktreeList(base, env) {
 function askGit(base, dir, env) {
   const all = worktreeList(base, env);
   return all?.length ? all.find((p) => samePath(p.path, dir)) ?? null : void 0;
+}
+function kindOf(c, repo, p) {
+  if (maySame(p.path, repo.base) || maySame(p.listed, repo.base)) return { kind: "base", doubt: null };
+  const [listed, real2] = [p.listed, p.path].map((dir) => [c.profiles.defaults.wtRoot, c.profiles.wtRootWritten].some((root) => isUnder(dir, root)));
+  return { kind: real2 ? "wt" : "other", doubt: listed === real2 ? null : `${CANT_TELL}Git keeps it as ${p.listed}, and the folder is ${p.path}${real2 ? `; git worktree repair ${quotePath(p.path)}, run in ${repo.base}, makes them the same` : ""}` };
 }
 function isUnder(child, parent) {
   const c = normPath(child);
@@ -29785,7 +29839,7 @@ var PrLookup = class {
     return result;
   }
 };
-function describe3(c, repo, p, wtPath, kind, records, prs) {
+function describe3(c, repo, p, wtPath, kind, records, prs, doubt = null) {
   let stat2 = null;
   try {
     stat2 = fs12.statSync(wtPath);
@@ -29794,7 +29848,7 @@ function describe3(c, repo, p, wtPath, kind, records, prs) {
     if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
   }
   const exists = stat2 !== null || pathState(wtPath) !== "missing";
-  const last = records?.get(normPath(wtPath));
+  const last = records?.get(normPath(placeOf(wtPath)));
   const rec = last?.event === "remove" ? void 0 : last;
   const entry = {
     repo: repo.name,
@@ -29817,9 +29871,10 @@ function describe3(c, repo, p, wtPath, kind, records, prs) {
     harness: rec?.harness ?? null,
     created: rec?.created ?? null,
     ageDays: null,
-    isProtected: repo.protected.some((x) => samePath(x, wtPath)),
+    // By any profile: two of them can name the same clone.
+    isProtected: [...repo.protected, ...c.profiles.repos.flatMap((r) => r === repo ? [] : r.protected)].some((x) => maySame(x, wtPath) || p !== null && maySame(x, p.listed)),
     locked: p?.locked ?? null,
-    notMadeHere: notMadeHere(records, repo.name, wtPath)
+    notMadeHere: doubt ?? notMadeHere(records, repo.name, wtPath, p?.listed)
   };
   const createdMs = rec?.created ? Date.parse(rec.created) : stat2 ? stat2.birthtimeMs || stat2.mtimeMs : NaN;
   if (!Number.isNaN(createdMs)) {
@@ -29866,9 +29921,9 @@ function listWith(c, args) {
     skip(name, code);
   };
   const records = loadRecords(c.home, (gap) => skip("worktree records", `records ${gap}`));
-  const add = (repo, p, dir, kind) => {
+  const add = (repo, p, dir, kind, doubt = null) => {
     try {
-      const entry = describe3(c, repo, p, dir, kind, records, prs);
+      const entry = describe3(c, repo, p, dir, kind, records, prs, doubt);
       out.push(entry);
       if (kind !== "unknown" && entry.exists && entry.dirty === null) skip(path12.basename(dir), "worktree folder unreadable");
     } catch (error62) {
@@ -29885,9 +29940,9 @@ function listWith(c, args) {
     for (const p of listed) {
       if (p.bare) continue;
       known.add(normPath(p.path));
-      const kind = samePath(p.path, repo.base) ? "base" : isUnder(p.path, wtRoot) ? "wt" : "other";
-      if (!args.all && kind !== "wt") continue;
-      add(repo, p, p.path, kind);
+      const { kind, doubt } = kindOf(c, repo, p);
+      if (!args.all && kind !== "wt" && !doubt) continue;
+      add(repo, p, p.path, kind, doubt);
     }
   }
   if (pathState(wtRoot) !== "missing") {
@@ -29928,12 +29983,12 @@ function repoForPath(c, wtPath) {
 }
 function status(wtPath, opts = {}) {
   const c = context(opts);
-  const abs = path12.resolve(wtPath);
+  const abs = withoutLinks(wtPath);
   const repo = repoForPath(c, abs);
-  const p = (worktreeList(repo.base, c.env) ?? []).find((x) => samePath(x.path, abs)) ?? null;
+  const p = (worktreeList(repo.base, c.env) ?? []).find((x) => maySame(x.path, abs)) ?? null;
   if (!p) throw new WtError(`${abs} is not registered as a worktree of ${repo.base}`);
-  const kind = samePath(abs, repo.base) ? "base" : isUnder(abs, c.profiles.defaults.wtRoot) ? "wt" : "other";
-  const e = describe3(c, repo, p, abs, kind, loadRecords(c.home), new PrLookup(c.env));
+  const { kind, doubt } = kindOf(c, repo, p);
+  const e = describe3(c, repo, p, p.path, kind, loadRecords(c.home), new PrLookup(c.env), doubt);
   const counts = gitOut(abs, ["rev-list", "--left-right", "--count", `HEAD...${repo.baseRef}`], c.env);
   const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null];
   return { ...e, aheadOfBase: ahead ?? null, behindBase: behind ?? null, baseRef: repo.baseRef, verify: repo.verify, landing: repo.landing };
@@ -30011,9 +30066,9 @@ function land(args, opts = {}) {
   return r;
 }
 function landInner(c, args, opts) {
-  const abs = path12.resolve(args.path);
+  const abs = withoutLinks(args.path);
   const repo = repoForPath(c, abs);
-  if (samePath(abs, repo.base) || repo.protected.some((p) => samePath(p, abs))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
+  if ([repo.base, ...c.profiles.repos.flatMap((r2) => r2.protected)].some((p) => maySame(p, abs) || maySame(p, args.path))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
   if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
@@ -30229,20 +30284,22 @@ function insideReason(e, repo, env, others = []) {
   return { ...held ? { reason: held, rebuilt: [] } : unsavedReason(repo, e, found.links, LONG_NAMES, env), links: found.links };
 }
 function placeReason(e, repo, env, others) {
-  const real = (dir) => fs12.realpathSync.native(dir);
+  const real2 = (dir) => fs12.realpathSync.native(dir);
   try {
     if (isLinkedFolder(e.path)) return "the worktree's folder is itself a link";
     const [top, common] = (gitOut(e.path, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], env) ?? "").split(/\r?\n/);
     const own2 = gitOut(repo.base, ["rev-parse", "--path-format=absolute", "--git-common-dir"], env);
     if (!top || !common || !own2) return "git state unreadable";
-    if (!samePath(real(top), real(e.path))) return `Git's answers are about another folder: ${top}`;
-    if (!samePath(real(common), real(own2))) return `its .git file belongs to another repository: ${common}`;
+    if (!samePath(real2(top), real2(e.path))) return `Git's answers are about another folder: ${top}`;
+    if (!samePath(real2(common), real2(own2))) return `its .git file belongs to another repository: ${common}`;
   } catch (error62) {
     return `can't be read: the worktree's folder (${error62.code ?? "unknown error"})`;
   }
   const listed = worktreeList(repo.base, env);
   if (!listed?.length) return "Git could not list its worktrees";
-  const inner = [...listed.map((p) => p.path), ...others].filter((p) => isUnder(p, e.path)).map((p) => path12.relative(e.path, p).split(path12.sep).join("/"));
+  const same = listed.filter((p) => samePath(p.path, e.path));
+  if (same.length > 1) return `Git lists this folder more than once: ${same.map((p) => p.listed).join(", ")}`;
+  const inner = [...listed.map((p) => p.path), ...others].filter((p) => mayHold(e.path, p)).map((p) => (isUnder(p, e.path) ? path12.relative(e.path, p) : p).split(path12.sep).join("/"));
   return holdsRepos([...new Set(inner)].sort());
 }
 function changedSince(e, base, env) {
@@ -30713,7 +30770,7 @@ function scanRows(opts = {}) {
     entries = list({ all: true, noPr: true, onSkip }, o);
   }
   entries = entries.filter((e) => e.kind !== "base");
-  const tasks2 = readTasks(home);
+  const tasks2 = readTasks(home).map((t) => t.worktree ? { ...t, worktree: placeOf(t.worktree) } : t);
   const questions = (() => {
     try {
       return listDecisions(stateDir, { open: true }).map((d) => d.context ?? "");
@@ -30828,11 +30885,18 @@ function worktreeRootFor(p, wtRoot) {
   const parts = rel.split(/[\\/]/).filter(Boolean);
   return parts.length >= 2 ? path16.join(wtRoot, parts[0], parts[1]) : null;
 }
+var real = (p) => {
+  try {
+    return fs14.realpathSync.native(p);
+  } catch {
+    return path16.resolve(p);
+  }
+};
 function candidates(home, wtRoot, cwd, sessionId) {
   const out = /* @__PURE__ */ new Map();
   const add = (p) => {
-    const root = worktreeRootFor(p, wtRoot);
-    if (root && isDir(root)) out.set(normPath(root), root);
+    const root = worktreeRootFor(p, wtRoot) ?? worktreeRootFor(real(p), real(wtRoot));
+    if (root && isDir(root)) out.set(normPath(real(root)), root);
   };
   if (cwd) add(cwd);
   if (sessionId) {

@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { stateDirOf } from "./core.ts";
 import { pathState } from "./fsstate.ts";
-import { normPath } from "./profiles.ts";
+import { normPath, placeOf } from "./profiles.ts";
 
 export interface WorktreeRecord {
   event: "create" | "land" | "remove";
@@ -61,14 +61,14 @@ export function appendLedger(home: string, line: LedgerLine): void {
 /** Why the records could not be read, or not all of them. No file yet is not a gap. */
 export type RecordsGap = "denied" | "unreadable" | "damaged";
 
-/** The merged record per worktree path; empty when there are none, or they cannot be read. */
+/** The merged record per worktree folder (`normPath(placeOf(path))`); empty when there are none, or they cannot be read. */
 export function readRecords(home: string, onGap?: (gap: RecordsGap) => void): Map<string, WorktreeRecord> {
   return loadRecords(home, onGap) ?? new Map();
 }
 
 /**
- * The merged record per worktree path (later lines override earlier fields), or null when the file
- * is there but cannot be read. A removal, or a line about another repository, ends what was
+ * The merged record per worktree folder (later lines override earlier fields; the path stays as the
+ * creation wrote it), or null when the file is there but cannot be read. A removal, or a line about another repository, ends what was
  * recorded before it: a later worktree at the same path does not inherit it.
  */
 export function loadRecords(home: string, onGap?: (gap: RecordsGap) => void): Map<string, WorktreeRecord> | null {
@@ -84,6 +84,7 @@ export function loadRecords(home: string, onGap?: (gap: RecordsGap) => void): Ma
     return null;
   }
   let damaged = false;
+  const keys = new Map<string, string>(); // each path is looked up on the disk once
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
@@ -92,7 +93,8 @@ export function loadRecords(home: string, onGap?: (gap: RecordsGap) => void): Ma
         damaged = true;
         continue;
       }
-      const key = normPath(rec.path);
+      const key = keys.get(rec.path) ?? normPath(placeOf(rec.path));
+      keys.set(rec.path, key);
       if (rec.event === "create") {
         out.set(key, rec);
         continue;
@@ -100,7 +102,7 @@ export function loadRecords(home: string, onGap?: (gap: RecordsGap) => void): Ma
       const last = out.get(key);
       const prev = last && last.event !== "remove" && last.repo === rec.repo ? last : undefined;
       const merged: WorktreeRecord = { ...(prev ?? rec), event: rec.event, at: rec.at };
-      for (const [k, v] of Object.entries(rec)) if (v !== undefined && v !== null) (merged as unknown as Record<string, unknown>)[k] = v;
+      for (const [k, v] of Object.entries(rec)) if (v !== undefined && v !== null && !(prev && k === "path")) (merged as unknown as Record<string, unknown>)[k] = v;
       out.set(key, merged);
     } catch {
       damaged = true; // a torn or foreign line: skip it
@@ -128,11 +130,12 @@ export function writeMarker(dir: string): string {
  * Why a worktree does not count as made by `wt create`, or null when it does: its path has a creation
  * record for this repository, and its marker is the one in that record. A worktree from before the
  * marker counts when its folder is not newer than the record. So one made by hand where a recorded
- * one used to be never counts, and one where that can't be told does not either.
+ * one used to be never counts, and one where that can't be told does not either. `listed`: the path that
+ * Git keeps for it, which can go through a link. A record that names it by another path counts only with the marker.
  */
-export function notMadeHere(records: Map<string, WorktreeRecord> | null, repo: string, dir: string): string | null {
+export function notMadeHere(records: Map<string, WorktreeRecord> | null, repo: string, dir: string, listed = dir): string | null {
   if (!records) return "the creation records cannot be read";
-  const rec = records.get(normPath(dir));
+  const rec = records.get(normPath(placeOf(dir)));
   if (!rec || rec.event === "remove") return "no creation record";
   if (String(rec.repo).toLowerCase() !== repo.toLowerCase()) return "its creation record is for another repository";
   const created = Date.parse(rec.created ?? "");
@@ -147,6 +150,7 @@ export function notMadeHere(records: Map<string, WorktreeRecord> | null, repo: s
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return `${CANT_TELL}its marker can't be read`;
   }
   if (marker !== undefined || rec.marker) return marker === rec.marker ? null : "another worktree was made at this path since its creation record";
+  if (normPath(rec.path) !== normPath(listed)) return `${CANT_TELL}it has no marker, and its creation record has another path: ${rec.path}`;
   // Without creation times a file system reports none, or the change time instead.
   if (!(folder.birthtimeMs > 0) || folder.birthtimeMs === folder.ctimeMs) return `${CANT_TELL}it has no marker, and this disk keeps no creation times`;
   return folder.birthtimeMs - created > 60_000 ? "the folder is newer than its creation record" : null;
