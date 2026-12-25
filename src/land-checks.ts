@@ -49,11 +49,23 @@ function movedOnly(dir: string, own: string, theirs: string, env: NodeJS.Process
   return tree !== null && gitOut(dir, ["merge-tree", "--write-tree", `--merge-base=${own}^`, `${theirs}^`, own], env) === tree;
 }
 
+/** The commits of this branch that the remote branch once had, by its log here, and has no more. Those already in the base don't count. */
+function takenOff(dir: string, remoteRef: string, baseRef: string, env: NodeJS.ProcessEnv): string[] {
+  const past = lines(gitOut(dir, ["reflog", "show", "--format=%H", remoteRef, "--"], env));
+  const list = (...more: string[]) => lines(git(dir, ["rev-list", "--ignore-missing", "--no-merges", "--stdin"], env, ["HEAD", `^${baseRef}`, `^${remoteRef}`, ...more].join("\n") + "\n").stdout);
+  const never = new Set(list(...past.map((id) => `^${id}`)));
+  const gone = list().filter((commit) => !never.has(commit));
+  if (!gone.length) return gone;
+  const open = new Set(lines(gitOut(dir, ["rev-list", "--no-merges", "--cherry-pick", "--right-only", `${baseRef}...HEAD`], env)));
+  return gone.filter((commit) => open.has(commit));
+}
+
 /**
  * The branch as it is on the remote, and the commits there that this branch never had: someone else's, which a forced
  * push would erase. What the branch's own log knows was here once and was replaced here, by an amend or a rebase.
+ * `returning` are this branch's commits that were on the remote once and that someone took off there: the push puts them back.
  */
-export function remoteBranch(dir: string, remoteName: string, branch: string, baseRef: string, env: NodeJS.ProcessEnv): { tip: string; unseen: string[] } | null {
+export function remoteBranch(dir: string, remoteName: string, branch: string, baseRef: string, env: NodeJS.ProcessEnv): { tip: string; unseen: string[]; returning: string[] } | null {
   const tip = gitOut(dir, ["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteName}/${branch}`], env);
   if (!tip) return null;
   const log = lines(gitOut(dir, ["reflog", "show", "--format=%H", `refs/heads/${branch}`, "--"], env));
@@ -61,14 +73,13 @@ export function remoteBranch(dir: string, remoteName: string, branch: string, ba
   const r = git(dir, ["rev-list", "--ignore-missing", "--stdin"], env, input);
   // The button "Update branch" on GitHub adds a merge of the base: that one may go.
   const unseen = r.code === 0 ? lines(r.stdout).filter((commit) => gitOut(dir, ["rev-parse", "--verify", "--quiet", `${commit}^2`], env) === null || !plainMerge(dir, commit, env)) : [tip];
-  if (!unseen.length) return { tip, unseen };
   // The button "Update with rebase" on GitHub moves this branch's commits onto the base: such a copy may go too.
-  const own = byAuthor(dir, ["HEAD", ...log, `^${baseRef}`], env);
+  const own = unseen.length ? byAuthor(dir, ["HEAD", ...log, `^${baseRef}`], env) : new Map<string, string[]>();
   const copies = new Set<string>();
-  for (const [key, commits] of byAuthor(dir, input.trim().split("\n"), env)) {
-    for (const commit of commits) if (own.get(key)?.some((mine) => movedOnly(dir, mine, commit, env))) copies.add(commit);
+  for (const [key, commits] of unseen.length ? byAuthor(dir, input.trim().split("\n"), env) : []) {
+    for (const commit of commits) for (const mine of own.get(key) ?? []) if (movedOnly(dir, mine, commit, env)) copies.add(commit).add(mine);
   }
-  return { tip, unseen: unseen.filter((commit) => !copies.has(commit)) };
+  return { tip, unseen: unseen.filter((commit) => !copies.has(commit)), returning: takenOff(dir, `refs/remotes/${remoteName}/${branch}`, baseRef, env).filter((commit) => !copies.has(commit)) };
 }
 
 /** What stands where a file is about to be written: the path itself, or a file in place of one of its folders. */

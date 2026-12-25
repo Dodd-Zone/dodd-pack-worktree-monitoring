@@ -27890,6 +27890,15 @@ function movedOnly(dir, own2, theirs, env) {
   const tree = gitOut(dir, ["rev-parse", "--verify", "--quiet", `${theirs}^{tree}`], env);
   return tree !== null && gitOut(dir, ["merge-tree", "--write-tree", `--merge-base=${own2}^`, `${theirs}^`, own2], env) === tree;
 }
+function takenOff(dir, remoteRef, baseRef, env) {
+  const past = lines(gitOut(dir, ["reflog", "show", "--format=%H", remoteRef, "--"], env));
+  const list2 = (...more) => lines(git(dir, ["rev-list", "--ignore-missing", "--no-merges", "--stdin"], env, ["HEAD", `^${baseRef}`, `^${remoteRef}`, ...more].join("\n") + "\n").stdout);
+  const never2 = new Set(list2(...past.map((id) => `^${id}`)));
+  const gone = list2().filter((commit) => !never2.has(commit));
+  if (!gone.length) return gone;
+  const open2 = new Set(lines(gitOut(dir, ["rev-list", "--no-merges", "--cherry-pick", "--right-only", `${baseRef}...HEAD`], env)));
+  return gone.filter((commit) => open2.has(commit));
+}
 function remoteBranch(dir, remoteName, branch, baseRef, env) {
   const tip = gitOut(dir, ["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteName}/${branch}`], env);
   if (!tip) return null;
@@ -27897,13 +27906,12 @@ function remoteBranch(dir, remoteName, branch, baseRef, env) {
   const input2 = [tip, "^HEAD", `^${baseRef}`, ...log.map((id) => `^${id}`)].join("\n") + "\n";
   const r = git(dir, ["rev-list", "--ignore-missing", "--stdin"], env, input2);
   const unseen = r.code === 0 ? lines(r.stdout).filter((commit) => gitOut(dir, ["rev-parse", "--verify", "--quiet", `${commit}^2`], env) === null || !plainMerge(dir, commit, env)) : [tip];
-  if (!unseen.length) return { tip, unseen };
-  const own2 = byAuthor(dir, ["HEAD", ...log, `^${baseRef}`], env);
+  const own2 = unseen.length ? byAuthor(dir, ["HEAD", ...log, `^${baseRef}`], env) : /* @__PURE__ */ new Map();
   const copies = /* @__PURE__ */ new Set();
-  for (const [key, commits] of byAuthor(dir, input2.trim().split("\n"), env)) {
-    for (const commit of commits) if (own2.get(key)?.some((mine) => movedOnly(dir, mine, commit, env))) copies.add(commit);
+  for (const [key, commits] of unseen.length ? byAuthor(dir, input2.trim().split("\n"), env) : []) {
+    for (const commit of commits) for (const mine of own2.get(key) ?? []) if (movedOnly(dir, mine, commit, env)) copies.add(commit).add(mine);
   }
-  return { tip, unseen: unseen.filter((commit) => !copies.has(commit)) };
+  return { tip, unseen: unseen.filter((commit) => !copies.has(commit)), returning: takenOff(dir, `refs/remotes/${remoteName}/${branch}`, baseRef, env).filter((commit) => !copies.has(commit)) };
 }
 function inPlace(dir, rel) {
   for (let end = rel.indexOf("/"); ; end = rel.indexOf("/", end + 1)) {
@@ -29973,6 +29981,10 @@ function landInner(c, args, opts) {
     }
   }
   base.evidence = evidence;
+  if (onRemote?.returning.length) {
+    const shown3 = onRemote.returning.slice(0, 3).map((id) => gitOut(abs, ["log", "-1", "--format=%h %s", id], c.env) ?? id.slice(0, 12)).join("; ");
+    c.log(`note: ${repo.remoteName}/${branch} no longer had ${maskText(shown3)}${onRemote.returning.length > 3 ? ` and ${onRemote.returning.length - 3} more` : ""}; this landing puts ${onRemote.returning.length === 1 ? "it" : "them"} back`);
+  }
   c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);

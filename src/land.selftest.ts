@@ -52,7 +52,7 @@ const workspace = (name: string, repo: object = {}) => {
   put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [{ name: "app", base, remote: "owner/app", ...repo }] }));
   sh(tmp, "clone", remote, base);
   const opts = { env: { ...clean, DODD_HOME: home } };
-  return { base, make: (slug: string) => create({ repo: "app", slug }, opts).path, land: (dir: string) => land({ path: dir }, opts) };
+  return { base, make: (slug: string) => create({ repo: "app", slug }, opts).path, land: (dir: string, log?: (line: string) => void) => land({ path: dir }, { ...opts, log }) };
 };
 const onRemote = (ref: string) => sh(remote, "log", "--format=%s", ref).split("\n");
 const lands = (r: ReturnType<typeof land>) => assert.equal(r.ok, true, r.message);
@@ -164,6 +164,48 @@ try {
     sh(mate, "checkout", "main");
     commit(amended, "more.txt", "1\n", "more");
     assert.match(app.land(amended).message, /1 commit this branch never had: \w+ text/);
+  });
+
+  test("a commit someone took off the remote branch goes up again with a note, and ordinary landings have none", () => {
+    const notes = (dir: string) => { const said: string[] = []; lands(app.land(dir, (line) => said.push(line))); return said.filter((line) => line.startsWith("note:")).join("\n"); };
+    const dir = app.make("taken");
+    commit(dir, "taken.txt", "1\n", "taken off");
+    commit(dir, "stays.txt", "1\n", "stays");
+    assert.equal(notes(dir), "");
+    const note = /^note: origin\/feat\/taken no longer had \w+ taken off; this landing puts it back$/;
+    // Taken off while the rest moves onto the base.
+    moveBase("taken-base1.txt");
+    sh(mate, "fetch", "origin");
+    sh(mate, "checkout", "-B", "feat/taken", "main");
+    sh(mate, "cherry-pick", "origin/feat/taken");
+    sh(mate, "push", "--force", "origin", "feat/taken");
+    assert.match(notes(dir), note);
+    // The last commit taken off, nothing moved.
+    commit(dir, "last.txt", "1\n", "taken off");
+    lands(app.land(dir));
+    sh(remote, "update-ref", "refs/heads/feat/taken", "refs/heads/feat/taken^");
+    assert.match(notes(dir), note);
+    // Taken off because the base has it now: it does not go up again.
+    sh(mate, "checkout", "main");
+    sh(mate, "fetch", "origin");
+    sh(mate, "cherry-pick", "origin/feat/taken");
+    sh(mate, "push", "origin", "main");
+    sh(remote, "update-ref", "refs/heads/feat/taken", "refs/heads/feat/taken^");
+    assert.equal(notes(dir), "");
+    // My own amend, a moved base and the button are no reason for a note.
+    sh(dir, "commit", "--amend", "-m", "stays, better");
+    assert.equal(notes(dir), "");
+    moveBase("taken-base2.txt");
+    commit(dir, "new.txt", "1\n", "new");
+    assert.equal(notes(dir), "");
+    moveBase("taken-base3.txt");
+    sh(mate, "fetch", "origin");
+    sh(mate, "checkout", "-B", "feat/taken", "origin/feat/taken");
+    sh(mate, "rebase", "--force-rebase", "origin/main");
+    sh(mate, "push", "--force", "origin", "feat/taken");
+    sh(mate, "checkout", "main");
+    commit(dir, "newer.txt", "1\n", "newer");
+    assert.equal(notes(dir), "");
   });
 
   test("a branch of the same name with other work is never pushed over", () => {

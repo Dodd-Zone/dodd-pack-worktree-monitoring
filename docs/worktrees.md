@@ -203,6 +203,9 @@ exactly as Git makes it, or your own commits moved onto the base, such as by "Up
 To tell a merge like that, Git 2.35 or newer is needed; with an older one, a branch with a merge commit
 stops when the base has moved. To tell moved commits, Git 2.40 or newer is needed; an older one stops.
 
+When someone took one of your commits off the branch on the remote, landing puts it back, because your
+branch still has it. A `note:` line in the output names it.
+
 ## Add the folder to the session
 
 A session that starts in the workspace and works in a worktree of another repo

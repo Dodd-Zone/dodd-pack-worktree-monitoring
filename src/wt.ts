@@ -1028,6 +1028,10 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   }
   base.evidence = evidence;
 
+  if (onRemote?.returning.length) {
+    const shown = onRemote.returning.slice(0, 3).map((id) => gitOut(abs, ["log", "-1", "--format=%h %s", id], c.env) ?? id.slice(0, 12)).join("; ");
+    c.log(`note: ${repo.remoteName}/${branch} no longer had ${maskText(shown)}${onRemote.returning.length > 3 ? ` and ${onRemote.returning.length - 3} more` : ""}; this landing puts ${onRemote.returning.length === 1 ? "it" : "them"} back`);
+  }
   c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
