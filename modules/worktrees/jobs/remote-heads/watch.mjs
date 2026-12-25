@@ -22,17 +22,22 @@ const { stateDirOf } = await fromCore("ops/scripts/lib/legacy-names.mjs");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // The engine's own profile loader: the job watches the repos every other part of the pack sees.
-const { loadProfiles, ownerRepo, usesWorktrees } = await import(coreFileURL(path.join(HERE, '..', '..', '..', '..', 'dist', 'index.mjs')).href);
+const { readProfiles, ProfileError, ownerRepo } = await import(coreFileURL(path.join(HERE, '..', '..', '..', '..', 'dist', 'index.mjs')).href);
 
 /**
  * The repos to watch: { name, base, remote, branch, repo } for each profile repo on <remote>/stage.
- * Throws the loader's ProfileError, which names what cannot be read or is invalid.
+ * What cannot be read is named and the rest is still watched. `failed` is called when that must fail the run:
+ * not in a workspace where nothing uses Worktrees, since the job is on by default.
  */
-export function watchedRepos(ws, note = console.log) {
-  // Without this a workspace that never set up Worktrees would fail for a missing wtRoot.
-  if (!usesWorktrees(ws)) return [];
-  const { repos, warnings } = loadProfiles(ws);
+export function watchedRepos(ws, note = console.log, failed = () => {}) {
+  // A missing wtRoot (wtRootErrors) is nothing to this job: it makes no worktree.
+  const { repos, errors, warnings, uses, linked } = readProfiles(ws);
   for (const warning of warnings) note(`remote-heads: ${warning}`);
+  // A linked content folder in a workspace without Worktrees is not worth a line every 10 minutes.
+  if (errors.length && (uses || !linked)) {
+    console.error(`remote-heads: ${new ProfileError(errors.join('\n')).message}`);
+    if (uses) failed();
+  }
   const out = [];
   for (const r of repos) {
     if (r.baseBranch !== 'stage') continue;
@@ -55,7 +60,8 @@ async function main() {
   }
   const ws = path.resolve(root);
   const stateDir = stateDirOf(ws);
-  const repos = watchedRepos(ws);
+  // Set, not thrown: the repos that could be read are checked first.
+  const repos = watchedRepos(ws, console.log, () => { process.exitCode = 1; });
   if (!repos.length) {
     console.log('remote-heads: no profiled repo has baseRef <remote>/stage; nothing to watch');
     return;
@@ -81,8 +87,7 @@ async function main() {
 
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
-    // A profile problem is the workspace's to fix: its message says where, a stack adds nothing.
-    console.error(`remote-heads: ${e?.name === 'ProfileError' ? e.message : (e?.stack ?? e)}`);
+    console.error(`remote-heads: ${e?.stack ?? e}`);
     process.exit(1);
   });
 }

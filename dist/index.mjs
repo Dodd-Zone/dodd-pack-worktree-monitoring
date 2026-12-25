@@ -7272,7 +7272,7 @@ var require_public_api = __commonJS({
         return docs;
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
-    function parseDocument(source, options = {}) {
+    function parseDocument2(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options);
@@ -7298,7 +7298,7 @@ var require_public_api = __commonJS({
       } else if (options === void 0 && reviver && typeof reviver === "object") {
         options = reviver;
       }
-      const doc = parseDocument(src, options);
+      const doc = parseDocument2(src, options);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log.warn(doc.options.logLevel, warning));
@@ -7334,7 +7334,7 @@ var require_public_api = __commonJS({
     }
     exports.parse = parse3;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument;
+    exports.parseDocument = parseDocument2;
     exports.stringify = stringify;
   }
 });
@@ -27149,7 +27149,7 @@ var { ghEnvFor, parseGhAccounts } = ghAccounts;
 var { stateDirOf } = legacyNames;
 var { activeHold } = notices;
 var { gitInfo, isSessionId, listPresence, patchPresence, presenceDir, presenceFile, presenceState, readPresence, touchPresence } = presence;
-var { readMachineRegistry, readProjectDocuments } = projectIdentity;
+var { readMachineRegistry, readProjectDocuments, ProjectManifestSchema, MachineRegistrySchema } = projectIdentity;
 var { redactLocal } = redact;
 var { findProject, loadTaskSettings, openTaskStore } = tasks;
 var { askDecision, listDecisions } = decisions;
@@ -27458,31 +27458,95 @@ function normPath(p) {
   const r = path3.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "");
   return process.platform === "win32" ? r.toLowerCase() : r;
 }
-function usesWorktrees(home) {
-  try {
-    const dir = path3.join(home, PROFILES_DIR);
-    const state = pathState(dir);
-    if (state === "dir" ? fs3.readdirSync(dir).some((f) => /\.ya?ml$/i.test(f)) : state !== "missing") return true;
-    if (pathState(path3.join(home, "content", "projects", DEFAULTS_FILE)) !== "missing") return true;
-    const { canonical, legacy } = readProjectDocuments(home);
-    return legacy.length > 0 || canonical.some(({ manifest }) => manifest.repos?.some((r) => r.packs?.worktrees));
-  } catch {
-    return true;
+var MACHINE_PATH = ".dodd/machine.yaml";
+var PROJECTS_PATH = "content/projects";
+function isLinked(home, relative) {
+  let current = home;
+  for (const part of relative.split("/")) {
+    current = path3.join(current, part);
+    try {
+      if (fs3.lstatSync(current).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
   }
+  return false;
 }
-function loadProfiles(home) {
+var errorCode = (e) => e.code ?? "unknown error";
+function refusal(home, relative, isPrivate = false) {
+  if (isLinked(home, relative)) return `${relative}: cannot be read (a symbolic link in the path)`;
+  let text;
+  try {
+    const bytes = fs3.readFileSync(path3.join(home, relative));
+    if (bytes.length > 256 * 1024) return `${relative}: too large (over 256 KB)`;
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (e) {
+    return `${relative}: cannot be read (${e instanceof TypeError ? "not UTF-8" : errorCode(e)})`;
+  }
+  let data;
+  let legacy = false;
+  const doc = (0, import_yaml.parseDocument)(text);
+  const broken = doc.errors[0];
+  if (broken) {
+    const why = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
+    return `${relative}: not valid YAML (${why})`;
+  }
+  try {
+    legacy = !isPrivate && !doc.has("version") && doc.has("project") && !doc.has("key");
+    data = doc.toJS({ maxAliasCount: legacy ? 100 : 0 });
+  } catch {
+    return `${relative}: not valid YAML (aliases are not allowed here)`;
+  }
+  const folder = path3.posix.basename(path3.posix.dirname(relative));
+  if (!isPrivate && !legacy && !/^[a-z0-9][a-z0-9-]*$/.test(folder)) {
+    return `${relative}: the folder name "${folder}" must be lower-case letters, digits and "-"`;
+  }
+  const schema = isPrivate ? MachineRegistrySchema : ProjectManifestSchema;
+  if (isPrivate && data && typeof data === "object") data = Object.fromEntries(Object.entries(data).filter(([k]) => k in MachineRegistrySchema.shape));
+  const parsed = schema.safeParse(data);
+  if (parsed.success) return `${relative}: refused by the core`;
+  if (!isPrivate) return formatZod(relative, parsed.error);
+  const fields = parsed.error.issues.flatMap((i) => {
+    const at = i.path.map(String);
+    const keys = i.keys;
+    return keys ? keys.map((k) => [...at, k].join(".")) : [at.join(".") || "(top level)"];
+  });
+  return `${relative}: not a valid machine registry; check ${[...new Set(fields)].join(", ")}`;
+}
+function readProfiles(home) {
   const dir = path3.join(home, PROFILES_DIR);
   const projectsDir = path3.join(home, "content", "projects");
   const newDefaults = path3.join(projectsDir, DEFAULTS_FILE);
-  let documents, machine;
-  try {
-    documents = readProjectDocuments(home);
-    if (documents.canonical.length) machine = readMachineRegistry(home);
-  } catch (error62) {
-    throw new ProfileError(error62.message);
-  }
   const errors = [];
+  const wtRootErrors = [];
   const warnings = [];
+  let documents = { canonical: [], legacy: [] };
+  let machine;
+  const invalid = [];
+  let linked = false;
+  try {
+    documents = readProjectDocuments(home, ({ file: file2 }) => invalid.push(file2));
+  } catch (error62) {
+    let why = error62.message;
+    linked = isLinked(home, PROJECTS_PATH);
+    if (linked) why = `${PROJECTS_PATH}: cannot be read (a symbolic link in the path)`;
+    else {
+      try {
+        fs3.readdirSync(projectsDir);
+      } catch (e) {
+        why = `${PROJECTS_PATH}: cannot be listed (${errorCode(e)})`;
+      }
+    }
+    errors.push(why);
+  }
+  for (const file2 of invalid) errors.push(refusal(home, file2));
+  if (documents.canonical.length || invalid.length) {
+    try {
+      machine = readMachineRegistry(home);
+    } catch {
+      errors.push(refusal(home, MACHINE_PATH, true));
+    }
+  }
   const stateAt = (target) => {
     const state = pathState(target);
     if (state === "denied" || state === "blocked") errors.push(`${target}: ${state === "denied" ? "not allowed to read it" : "cannot be read"}`);
@@ -27490,18 +27554,27 @@ function loadProfiles(home) {
   };
   const defaultsFile = stateAt(newDefaults) !== "missing" ? newDefaults : path3.join(dir, DEFAULTS_FILE);
   let defaults = null;
+  const readDefaults = (source, data) => {
+    const parsed = DefaultsSchema.safeParse(data);
+    if (parsed.success) {
+      defaults = parsed.data;
+      return;
+    }
+    const rest = DefaultsSchema.partial({ wtRoot: true }).safeParse(data);
+    if (rest.success && !data.wtRoot) {
+      defaults = rest.data;
+      wtRootErrors.push(formatZod(source, parsed.error));
+    } else errors.push(formatZod(source, parsed.error));
+  };
   const privateDefaults = machine?.registry.packs?.worktrees;
-  if (privateDefaults) {
-    const parsed = DefaultsSchema.safeParse(privateDefaults);
-    if (parsed.success) defaults = parsed.data;
-    else errors.push(formatZod(".dodd/machine.yaml packs.worktrees", parsed.error));
-  } else if (!fs3.existsSync(defaultsFile)) {
-    errors.push(`${defaultsFile}: missing (it sets wtRoot)`);
+  let hasDefaults = Boolean(privateDefaults);
+  if (privateDefaults) readDefaults(`${MACHINE_PATH} packs.worktrees`, privateDefaults);
+  else if (!fs3.existsSync(defaultsFile)) {
+    wtRootErrors.push(`${defaultsFile}: missing (it sets wtRoot)`);
   } else {
+    hasDefaults = true;
     try {
-      const parsed = DefaultsSchema.safeParse(readYaml(defaultsFile));
-      if (parsed.success) defaults = parsed.data;
-      else errors.push(formatZod(defaultsFile, parsed.error));
+      readDefaults(defaultsFile, readYaml(defaultsFile));
     } catch (e) {
       errors.push(e.message);
     }
@@ -27511,7 +27584,18 @@ function loadProfiles(home) {
   const repos = [];
   const dirState = stateAt(dir);
   if (dirState === "file") errors.push(`${dir}: a file stands where the profiles folder should be`);
-  const files = dirState === "dir" ? fs3.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f) && f !== DEFAULTS_FILE).sort().map((f) => ({ file: path3.join(dir, f), key: f.replace(/\.ya?ml$/i, "") })) : [];
+  let listed = [];
+  let unlisted = dirState !== "dir" && dirState !== "missing";
+  if (dirState === "dir") {
+    try {
+      listed = fs3.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f)).sort();
+    } catch (e) {
+      unlisted = true;
+      errors.push(`${dir}: cannot be listed (${errorCode(e)})`);
+    }
+  }
+  const files = listed.filter((f) => f !== DEFAULTS_FILE).map((f) => ({ file: path3.join(dir, f), key: f.replace(/\.ya?ml$/i, "") }));
+  const uses = hasDefaults || unlisted || listed.length > 0 || pathState(newDefaults) !== "missing" || documents.legacy.length > 0 || documents.canonical.some(({ manifest }) => manifest.repos?.some((r) => r.packs?.worktrees));
   for (const { directory, data } of documents.legacy) {
     const file2 = path3.join(home, directory, "project.yaml");
     const project = data.project;
@@ -27616,11 +27700,25 @@ function loadProfiles(home) {
     if (other && (r.canonical || other.canonical)) errors.push(`The same clone is bound to both ${other.project}/${other.name} and ${r.project}/${r.name}.`);
     else clones.set(base, r);
     if (r.protected.some((p) => samePath(p, r.base))) errors.push(`${r.file}: repo ${r.name}: base is also listed as protected`);
-    if (defaults && samePath(r.base, defaults.wtRoot)) errors.push(`${r.file}: repo ${r.name}: base cannot be the wtRoot`);
+    if (defaults?.wtRoot && samePath(r.base, defaults.wtRoot)) errors.push(`${r.file}: repo ${r.name}: base cannot be the wtRoot`);
   }
-  if (!repos.length && !errors.length) warnings.push(`${dir}: no project files yet`);
-  if (errors.length || !defaults) throw new ProfileError(`Invalid profiles:
-${errors.join("\n")}`);
+  if (!repos.length && !errors.length && !wtRootErrors.length) warnings.push(`${dir}: no project files yet`);
+  return {
+    dir,
+    defaults: defaults?.wtRoot ? defaults : null,
+    repos,
+    errors: errors.map(maskText),
+    linked,
+    wtRootErrors: wtRootErrors.map(maskText),
+    warnings,
+    uses
+  };
+}
+function loadProfiles(home) {
+  const { dir, defaults, repos, errors, wtRootErrors, warnings } = readProfiles(home);
+  const problems = [...wtRootErrors, ...errors];
+  if (problems.length || !defaults) throw new ProfileError(`Invalid profiles:
+${problems.join("\n")}`);
   return { home, dir, defaults, repos, warnings };
 }
 function findRepo(profiles, name) {
@@ -28911,7 +29009,7 @@ function helper() {
     options: { cwd: system, windowsHide: true, timeout: 3e5, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } }
   };
 }
-function refusal(text) {
+function refusal2(text) {
   const said = text.trim();
   if (!/^[a-zA-Z0-9 (),-]{1,100}$/.test(said)) return "Windows PowerShell could not run the delete step, or it was stopped";
   if (/Win32 32\b/.test(said)) return "a program has the folder or a file in it open: close it, then try again";
@@ -28927,7 +29025,7 @@ function addFileIds(root, target, entries) {
   const r = spawnSync3(host, args, { ...options, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, input: JSON.stringify({ root, target, identify: true, entries }) + "\n" });
   const [system, ...ids] = String(r.stdout ?? "").trim().split(/\r?\n/);
   if (r.status !== 0 || system !== "NTFS" && (system !== "ReFS" || ids.length !== entries.length || !ids.every((id) => /^[0-9a-f]{32}$/.test(id)))) {
-    throw new Error(refusal(String(r.stderr ?? "")));
+    throw new Error(refusal2(String(r.stderr ?? "")));
   }
   if (system === "NTFS") ntfs.add(volume);
   else entries.forEach((entry, i) => {
@@ -30064,6 +30162,7 @@ export {
   projectKeys,
   quarantineNotes,
   randomSeed,
+  readProfiles,
   readRecords,
   readSidecar,
   recordsFile,
@@ -30074,7 +30173,6 @@ export {
   runVerify,
   samePath,
   status,
-  usesWorktrees,
   validateProfiles,
   verify,
   verifyMarkdown,

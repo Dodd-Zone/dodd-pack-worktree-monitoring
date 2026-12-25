@@ -1,7 +1,7 @@
 // @dodd/wt: per-project repo profiles and the wt worktree operations.
 // The CLI (src/cli.ts) and the MCP tools (services/mcp) call the same functions.
-export { loadProfiles, usesWorktrees, findRepo, ownerRepo, projectKeys, normPath, samePath, ProfileError, DefaultsSchema, RepoSchema, QuarantineSchema, ProjectFileSchema, PROFILES_DIR, DEFAULTS_FILE } from "./profiles.ts";
-export type { Profiles, RepoProfile, Defaults } from "./profiles.ts";
+export { loadProfiles, readProfiles, findRepo, ownerRepo, projectKeys, normPath, samePath, ProfileError, DefaultsSchema, RepoSchema, QuarantineSchema, ProjectFileSchema, PROFILES_DIR, DEFAULTS_FILE } from "./profiles.ts";
+export type { Profiles, ProfileReading, RepoProfile, Defaults } from "./profiles.ts";
 export { create, list, status, land, cleanup, cleanupReasons, prStaleDays, STALE_PR_DAYS, validateProfiles, resolveHome, runVerify, requiredLevel, wtPathFor, WtError } from "./wt.ts";
 export type { WtOptions, WtEntry, PrInfo, CreateArgs, CreateResult, ListArgs, StatusResult, LandArgs, LandResult, CleanupArgs, CleanupResult, VerifyEvidence, RepoCheck, LandEvidence } from "./wt.ts";
 export { addFolderHint, addFolderLines, ADD_FOLDER_ENV } from "./add-folder.ts";

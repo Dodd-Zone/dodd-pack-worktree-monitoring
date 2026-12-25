@@ -77,24 +77,92 @@ try {
   assert.match(result.stdout, /APP\/unbound has no local clone binding/);
   assert.equal(readHeads(path.join(current, ".dodd")).heads["example/app#stage"].sha, second);
 
-  // A project file that cannot be read fails the run, without a stack.
+  // One bad file is named with its reason, the other repos are still watched, and the run fails.
+  const good = `project: APP\nrepos:\n  - name: x\n    base: ${JSON.stringify(repo)}\n    remote: o/x\n    baseRef: origin/stage\n`;
+  const wtRoot = `wtRoot: ${JSON.stringify(path.join(tmp, "wt"))}\n`;
+  const file = "content/projects/sample/project.yaml";
+  const noStack = (text) => assert.doesNotMatch(text, /\n\s+at /);
   const broken = [
-    ["bad-yaml", "content/projects/sample/project.yaml", "project: APP\nrepos: [\n", /content\/projects\/sample\/project\.yaml is invalid/],
-    ["bad-manifest", "content/projects/sample/project.yaml", "version: 1\nkey: APP\n", /content\/projects\/sample\/project\.yaml is invalid/],
-    ["bad-profile", "profiles/APP.yaml", "repos: [\n", /APP\.yaml: not valid YAML/],
+    ["bad-yaml", file, "project: APP\nrepos: [\n", /project\.yaml: not valid YAML \(.*line \d/],
+    ["bad-field", file, "version: 1\nkey: APP\n", /project\.yaml:\n\s+name: /],
+    ["bad-folder", "content/projects/Sample/project.yaml", manifest, /the folder name "Sample" must be lower-case/],
+    ["too-large", file, `# ${"a".repeat(300_000)}\n`, /project\.yaml: too large/],
+    ["bad-profile", "profiles/BAD.yaml", "repos: [\n", /BAD\.yaml: not valid YAML/],
   ];
-  for (const [name, file, text, message] of broken) {
-    result = exec(workspace(name, { [file]: text }));
+  const good2 = (name, extra) => workspace(name, { "content/projects/good/project.yaml": good, "content/projects/_defaults.yaml": wtRoot, ...extra });
+  let before = second;
+  for (const [name, at, text, message] of broken) {
+    const root = good2(name, { [at]: text });
+    result = exec(root);
     assert.equal(result.status, 1, `${name}: ${result.stdout}`);
     assert.match(result.stderr, message);
-    assert.doesNotMatch(result.stderr, /\n\s+at /);
+    noStack(result.stderr);
+    assert.match(result.stdout, /1\/1 repo\(s\) checked/, name);
+  }
+  // The notice is written although the run fails.
+  const partly = good2("partly", { [file]: "repos: [\n" });
+  assert.equal(exec(partly).status, 1);
+  const third = commit("three");
+  assert.equal(exec(partly).status, 1);
+  assert.equal(readNotices(path.join(partly, ".dodd")).filter((n) => n.kind === "stage.moved" && n.data.to === third && n.data.from === before).length, 1);
+
+  // The private machine registry: its path and field names, never a value.
+  for (const [name, text, message] of [
+    ["machine-field", "version: 1\nprojects:\n  APP:\n    repos:\n      app:\n        base: private-value\n        extraField: private-value\n", /\.dodd\/machine\.yaml: not a valid machine registry; check .*projects\.APP\.repos\.app\.base.*extraField/],
+    ["machine-yaml", "version: 1\nprivate-value: [\n", /\.dodd\/machine\.yaml: not valid YAML \(line \d+\)/],
+  ]) {
+    result = exec(workspace(name, { "content/projects/sample/project.yaml": optedIn, ".dodd/machine.yaml": text }));
+    assert.equal(result.status, 1, `${name}: ${result.stdout}`);
+    assert.match(result.stderr, message);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-value/);
   }
 
-  // A workspace that never set up Worktrees stays quiet.
-  for (const [name, files] of [["fresh", {}], ["not-opted-in", { "content/projects/sample/project.yaml": manifest }]]) {
-    result = exec(workspace(name, files));
-    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+  // A missing wtRoot does not stop the job; invalid defaults leave the repos with their own baseRef.
+  const ownAndInherited = `${good}  - name: y\n    base: ${JSON.stringify(repo)}\n    remote: o/y\n`;
+  result = exec(workspace("no-wtroot", { "content/projects/good/project.yaml": ownAndInherited, "content/projects/_defaults.yaml": "baseRef: origin/stage\n" }));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /2\/2 repo\(s\) checked/);
+  result = exec(workspace("bad-defaults", { "content/projects/good/project.yaml": ownAndInherited, "content/projects/_defaults.yaml": "wtRoot: relative\nbaseRef: origin/stage\n" }));
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /wtRoot must be an absolute path/);
+  assert.match(result.stdout, /1\/1 repo\(s\) checked/);
+
+  // Opted in, but no machine file yet: the hint, not a failure.
+  result = exec(workspace("unbound", { [file]: optedIn }));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /APP\/app has no local clone binding/);
+
+  // Where nothing uses Worktrees, a broken project file is named and the run succeeds.
+  result = exec(workspace("unused-broken", { [file]: "version: 1\nkey: APP\n" }));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /project\.yaml:\n\s+name: /);
+  assert.match(result.stdout, /nothing to watch/);
+
+  // A workspace that never set up Worktrees stays quiet, also with a linked content folder.
+  const linked = workspace("linked", {});
+  fs.renameSync(path.join(linked, "content"), path.join(tmp, "linked-content"));
+  fs.symlinkSync(path.join(tmp, "linked-content"), path.join(linked, "content"), process.platform === "win32" ? "junction" : "dir");
+  fs.mkdirSync(path.join(linked, "content", "projects"));
+  for (const root of [linked, workspace("fresh", {}), workspace("not-opted-in", { [file]: manifest })]) {
+    result = exec(root);
+    assert.equal(result.status, 0, `${root}: ${result.stderr}`);
+    assert.equal(result.stderr, "", root);
     assert.match(result.stdout, /nothing to watch/);
+  }
+
+  // A profiles folder that cannot be listed (POSIX, not as root).
+  if (process.platform !== "win32" && process.getuid() !== 0) {
+    const root = good2("unlistable", { "profiles/APP.yaml": "repos: []\n" });
+    fs.chmodSync(path.join(root, "profiles"), 0o100);
+    try {
+      result = exec(root);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /profiles: cannot be listed \(EACCES\)/);
+      noStack(result.stderr);
+      assert.match(result.stdout, /1\/1 repo\(s\) checked/);
+    } finally {
+      fs.chmodSync(path.join(root, "profiles"), 0o700);
+    }
   }
   console.log("remote-heads: project manifests, unreadable files and unconfigured workspaces passed");
 } finally {

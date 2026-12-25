@@ -6,9 +6,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
-import { readMachineRegistry, readProjectDocuments } from "./core.ts";
+import { MachineRegistrySchema, ProjectManifestSchema, readMachineRegistry, readProjectDocuments } from "./core.ts";
 import { pathState } from "./fsstate.ts";
 import { maskText, withoutUserInfo } from "./mask.ts";
 
@@ -213,39 +213,128 @@ export function normPath(p: string): string {
   return process.platform === "win32" ? r.toLowerCase() : r;
 }
 
-/**
- * False when nothing in the workspace sets up Worktrees: no defaults, no profile file and no
- * repository that opts in. What cannot be read counts as set up, so that loadProfiles names it.
- */
-export function usesWorktrees(home: string): boolean {
-  try {
-    const dir = path.join(home, PROFILES_DIR);
-    const state = pathState(dir);
-    if (state === "dir" ? fs.readdirSync(dir).some((f) => /\.ya?ml$/i.test(f)) : state !== "missing") return true;
-    if (pathState(path.join(home, "content", "projects", DEFAULTS_FILE)) !== "missing") return true;
-    const { canonical, legacy } = readProjectDocuments(home);
-    return legacy.length > 0 || canonical.some(({ manifest }) => manifest.repos?.some((r) => r.packs?.worktrees));
-  } catch {
-    return true;
+const MACHINE_PATH = ".dodd/machine.yaml";
+const PROJECTS_PATH = "content/projects";
+
+/** A symbolic link on the way to `relative`, which the core's project reader refuses. */
+function isLinked(home: string, relative: string): boolean {
+  let current = home;
+  for (const part of relative.split("/")) {
+    current = path.join(current, part);
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
   }
+  return false;
+}
+
+const errorCode = (e: unknown) => (e as NodeJS.ErrnoException).code ?? "unknown error";
+
+/**
+ * Why the core refuses a project file or the machine registry: it only says that it does. For the
+ * private machine registry the answer holds field names and a line number, never a value.
+ */
+function refusal(home: string, relative: string, isPrivate = false): string {
+  if (isLinked(home, relative)) return `${relative}: cannot be read (a symbolic link in the path)`;
+  let text: string;
+  try {
+    const bytes = fs.readFileSync(path.join(home, relative));
+    // The core's own limit.
+    if (bytes.length > 256 * 1024) return `${relative}: too large (over 256 KB)`;
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (e) {
+    return `${relative}: cannot be read (${e instanceof TypeError ? "not UTF-8" : errorCode(e)})`;
+  }
+  let data: Record<string, unknown>;
+  let legacy = false;
+  const doc = parseDocument(text);
+  const broken = doc.errors[0];
+  if (broken) {
+    const why = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
+    return `${relative}: not valid YAML (${why})`;
+  }
+  try {
+    legacy = !isPrivate && !doc.has("version") && doc.has("project") && !doc.has("key");
+    data = doc.toJS({ maxAliasCount: legacy ? 100 : 0 });
+  } catch {
+    return `${relative}: not valid YAML (aliases are not allowed here)`;
+  }
+  const folder = path.posix.basename(path.posix.dirname(relative));
+  if (!isPrivate && !legacy && !/^[a-z0-9][a-z0-9-]*$/.test(folder)) {
+    return `${relative}: the folder name "${folder}" must be lower-case letters, digits and "-"`;
+  }
+  const schema = isPrivate ? MachineRegistrySchema : ProjectManifestSchema;
+  // The core carries unknown top-level keys of the machine registry through.
+  if (isPrivate && data && typeof data === "object") data = Object.fromEntries(Object.entries(data).filter(([k]) => k in MachineRegistrySchema.shape));
+  const parsed = schema.safeParse(data);
+  if (parsed.success) return `${relative}: refused by the core`;
+  if (!isPrivate) return formatZod(relative, parsed.error as z.ZodError);
+  const fields = parsed.error.issues.flatMap((i) => {
+    const at = i.path.map(String);
+    const keys = (i as { keys?: string[] }).keys;
+    return keys ? keys.map((k) => [...at, k].join(".")) : [at.join(".") || "(top level)"];
+  });
+  return `${relative}: not a valid machine registry; check ${[...new Set(fields)].join(", ")}`;
+}
+
+export interface ProfileReading {
+  dir: string;
+  /** null when they are invalid, missing or without wtRoot. */
+  defaults: Defaults | null;
+  /** Every repo that could be read, also when something else could not. */
+  repos: RepoProfile[];
+  errors: string[];
+  /** Problems that stop loadProfiles but not a reader that only looks at remotes: no wtRoot. */
+  wtRootErrors: string[];
+  warnings: string[];
+  /** The projects were not read because of a symbolic link in their path (also named in `errors`). */
+  linked: boolean;
+  /** Whether the workspace sets up Worktrees: defaults, a profile or a readable project that opts in. */
+  uses: boolean;
 }
 
 /**
- * Reads and validates every profile under <home>/profiles. Throws ProfileError
- * listing every problem found (all files are checked before it throws).
+ * Reads and validates every profile under <home>/profiles and the project folders. Never throws for
+ * a bad file: it names it in `errors` and reads the others. The texts are masked.
  */
-export function loadProfiles(home: string): Profiles {
+export function readProfiles(home: string): ProfileReading {
   const dir = path.join(home, PROFILES_DIR);
   const projectsDir = path.join(home, "content", "projects");
   const newDefaults = path.join(projectsDir, DEFAULTS_FILE);
-  let documents: ReturnType<typeof readProjectDocuments>, machine: ReturnType<typeof readMachineRegistry> | undefined;
-  try {
-    documents = readProjectDocuments(home);
-    if (documents.canonical.length) machine = readMachineRegistry(home);
-  } catch (error) { throw new ProfileError((error as Error).message); }
   const errors: string[] = [];
+  const wtRootErrors: string[] = [];
   const warnings: string[] = [];
-  // Only "not there" reads as no file: what may not be read, or stands in a folder's place, stops the load.
+  let documents: ReturnType<typeof readProjectDocuments> = { canonical: [], legacy: [] };
+  let machine: ReturnType<typeof readMachineRegistry> | undefined;
+  const invalid: string[] = [];
+  let linked = false;
+  try {
+    documents = readProjectDocuments(home, ({ file }) => invalid.push(file));
+  } catch (error) {
+    // The whole folder was refused: a link in the path, a key used twice, or a folder that cannot be listed.
+    let why = (error as Error).message;
+    linked = isLinked(home, PROJECTS_PATH);
+    if (linked) why = `${PROJECTS_PATH}: cannot be read (a symbolic link in the path)`;
+    else {
+      try {
+        fs.readdirSync(projectsDir);
+      } catch (e) {
+        why = `${PROJECTS_PATH}: cannot be listed (${errorCode(e)})`;
+      }
+    }
+    errors.push(why);
+  }
+  for (const file of invalid) errors.push(refusal(home, file));
+  if (documents.canonical.length || invalid.length) {
+    try {
+      machine = readMachineRegistry(home);
+    } catch {
+      errors.push(refusal(home, MACHINE_PATH, true));
+    }
+  }
+  // Only "not there" reads as no file: what may not be read, or stands in a folder's place, is an error.
   const stateAt = (target: string) => {
     const state = pathState(target);
     if (state === "denied" || state === "blocked") errors.push(`${target}: ${state === "denied" ? "not allowed to read it" : "cannot be read"}`);
@@ -253,19 +342,30 @@ export function loadProfiles(home: string): Profiles {
   };
 
   const defaultsFile = stateAt(newDefaults) !== "missing" ? newDefaults : path.join(dir, DEFAULTS_FILE);
-  let defaults: Defaults | null = null;
+  type Partly = Omit<Defaults, "wtRoot"> & { wtRoot?: string };
+  // Widened by hand: it is assigned inside readDefaults, which the compiler does not follow.
+  let defaults = null as Partly | null;
+  const readDefaults = (source: string, data: unknown) => {
+    const parsed = DefaultsSchema.safeParse(data);
+    if (parsed.success) {
+      defaults = parsed.data;
+      return;
+    }
+    const rest = DefaultsSchema.partial({ wtRoot: true }).safeParse(data);
+    if (rest.success && !(data as { wtRoot?: unknown }).wtRoot) {
+      defaults = rest.data;
+      wtRootErrors.push(formatZod(source, parsed.error));
+    } else errors.push(formatZod(source, parsed.error));
+  };
   const privateDefaults = machine?.registry.packs?.worktrees;
-  if (privateDefaults) {
-    const parsed = DefaultsSchema.safeParse(privateDefaults);
-    if (parsed.success) defaults = parsed.data;
-    else errors.push(formatZod(".dodd/machine.yaml packs.worktrees", parsed.error));
-  } else if (!fs.existsSync(defaultsFile)) {
-    errors.push(`${defaultsFile}: missing (it sets wtRoot)`);
+  let hasDefaults = Boolean(privateDefaults);
+  if (privateDefaults) readDefaults(`${MACHINE_PATH} packs.worktrees`, privateDefaults);
+  else if (!fs.existsSync(defaultsFile)) {
+    wtRootErrors.push(`${defaultsFile}: missing (it sets wtRoot)`);
   } else {
+    hasDefaults = true;
     try {
-      const parsed = DefaultsSchema.safeParse(readYaml(defaultsFile));
-      if (parsed.success) defaults = parsed.data;
-      else errors.push(formatZod(defaultsFile, parsed.error));
+      readDefaults(defaultsFile, readYaml(defaultsFile));
     } catch (e) {
       errors.push((e as Error).message);
     }
@@ -276,9 +376,21 @@ export function loadProfiles(home: string): Profiles {
   const repos: RepoProfile[] = [];
   const dirState = stateAt(dir);
   if (dirState === "file") errors.push(`${dir}: a file stands where the profiles folder should be`);
-  const files: { file: string; key: string; data?: unknown }[] = dirState === "dir"
-    ? fs.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f) && f !== DEFAULTS_FILE).sort().map((f) => ({ file: path.join(dir, f), key: f.replace(/\.ya?ml$/i, "") }))
-    : [];
+  let listed: string[] = [];
+  let unlisted = dirState !== "dir" && dirState !== "missing";
+  if (dirState === "dir") {
+    try {
+      listed = fs.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f)).sort();
+    } catch (e) {
+      unlisted = true;
+      errors.push(`${dir}: cannot be listed (${errorCode(e)})`);
+    }
+  }
+  const files: { file: string; key: string; data?: unknown }[] = listed
+    .filter((f) => f !== DEFAULTS_FILE)
+    .map((f) => ({ file: path.join(dir, f), key: f.replace(/\.ya?ml$/i, "") }));
+  const uses = hasDefaults || unlisted || listed.length > 0 || pathState(newDefaults) !== "missing" || documents.legacy.length > 0
+    || documents.canonical.some(({ manifest }) => manifest.repos?.some((r) => r.packs?.worktrees));
   for (const { directory, data } of documents.legacy) {
     const file = path.join(home, directory, "project.yaml");
     const project = (data as { project?: unknown }).project;
@@ -286,6 +398,7 @@ export function loadProfiles(home: string): Profiles {
     else files.push({ file, key: project, data });
   }
   const seenKeys = new Map<string, string>();
+  // Without a readable machine registry no canonical repo can be bound; the error above says why.
   if (machine) {
     for (const { directory, manifest } of documents.canonical) {
       const file = path.join(home, directory, "project.yaml");
@@ -369,11 +482,30 @@ export function loadProfiles(home: string): Profiles {
     if (other && (r.canonical || other.canonical)) errors.push(`The same clone is bound to both ${other.project}/${other.name} and ${r.project}/${r.name}.`);
     else clones.set(base, r);
     if (r.protected.some((p) => samePath(p, r.base))) errors.push(`${r.file}: repo ${r.name}: base is also listed as protected`);
-    if (defaults && samePath(r.base, defaults.wtRoot)) errors.push(`${r.file}: repo ${r.name}: base cannot be the wtRoot`);
+    if (defaults?.wtRoot && samePath(r.base, defaults.wtRoot)) errors.push(`${r.file}: repo ${r.name}: base cannot be the wtRoot`);
   }
-  if (!repos.length && !errors.length) warnings.push(`${dir}: no project files yet`);
+  if (!repos.length && !errors.length && !wtRootErrors.length) warnings.push(`${dir}: no project files yet`);
 
-  if (errors.length || !defaults) throw new ProfileError(`Invalid profiles:\n${errors.join("\n")}`);
+  return {
+    dir,
+    defaults: defaults?.wtRoot ? (defaults as Defaults) : null,
+    repos,
+    errors: errors.map(maskText),
+    linked,
+    wtRootErrors: wtRootErrors.map(maskText),
+    warnings,
+    uses,
+  };
+}
+
+/**
+ * The profiles for a reader that acts on them. Throws ProfileError listing every problem found
+ * (all files are checked before it throws).
+ */
+export function loadProfiles(home: string): Profiles {
+  const { dir, defaults, repos, errors, wtRootErrors, warnings } = readProfiles(home);
+  const problems = [...wtRootErrors, ...errors];
+  if (problems.length || !defaults) throw new ProfileError(`Invalid profiles:\n${problems.join("\n")}`);
   return { home, dir, defaults, repos, warnings };
 }
 

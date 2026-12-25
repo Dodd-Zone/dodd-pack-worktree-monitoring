@@ -59,9 +59,12 @@ repositories through the private machine registry as well as legacy profiles.
 
 The `remote-heads` job (every 10 minutes) reads the same profiles and watches
 each repository whose `baseRef` is `<remote>/stage`. It names a repository that
-has no local clone binding. An invalid profile or project file fails the run
-with the loader's message, and no repository is watched until it is fixed. In a
-workspace that never set up Worktrees the job has nothing to watch.
+has no local clone binding. A file that cannot be read or is invalid is named
+with the reason, the other repositories are still watched, and the run fails.
+With invalid defaults only repositories with their own `baseRef` can be on
+`stage`. The job does not need `wtRoot`. In a workspace where nothing uses
+Worktrees (no defaults, profile or project that opts in) a broken project file
+is named and the run succeeds.
 
 The following legacy profile layout remains readable.
 
