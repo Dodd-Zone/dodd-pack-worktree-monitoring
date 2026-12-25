@@ -13,4 +13,4 @@ summary: "Cleanup keeps what it cannot judge, and a wrong option stops the comma
 
 ## Upgrade steps
 
-- Optional: a script that passes an option these three commands never had now stops with exit code 2. Remove that option.
+- **Optional:** A script that passes an option these three commands never had now stops with exit code 2. Remove that option.
