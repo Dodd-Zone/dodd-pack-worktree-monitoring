@@ -166,36 +166,33 @@ try {
   ok("confirming at the floor removes nothing young", floorRun.value?.dry_run === false && floorRun.value.removable.length === 0 && fs.existsSync(youngPath), floorRun.stdout);
 
   // ---- through the core's MCP server, with real grants
-  if (!fs.existsSync(path.join(core, "services", "mcp", "src", "pack-tools.ts"))) {
-    console.log("SKIP: this core does not serve pack MCP tools (needs core 0.51 or later).");
-  } else {
-    put(path.join(home, "dodd.config.yaml"), `moduleRoots:\n  - ${JSON.stringify(path.join(root, "modules"))}\n`);
-    const { moduleCandidates, moduleRootsOf } = await import(pathToFileURL(path.join(core, "packages", "core-lib", "src", "pack-commands.mjs")).href);
-    const { installedTaskSubject } = await import(pathToFileURL(path.join(core, "packages", "tasks", "src", "installed-actions.ts")).href);
-    const { openInstalledTaskGrantStore } = await import(pathToFileURL(path.join(core, "packages", "tasks", "src", "installed-grants.ts")).href);
-    const host = { workspaceRoot: home, coreRoot: core, coreVersion: JSON.parse(fs.readFileSync(path.join(core, "package.json"), "utf8")).version, readCandidates: (ws) => moduleCandidates(moduleRootsOf(ws, core)) };
-    const subject = installedTaskSubject(host, "worktree-monitoring");
-    const store = openInstalledTaskGrantStore(home);
-    store.write({ packId: "worktree-monitoring", grant: { ...subject, action: "task.get", projects: ["AA"] }, ifRevision: store.snapshot().revision });
-    store.writeToolGrant({ packId: "worktree-monitoring", tool: "wt_cleanup", grant: { ...subject, tool: "wt_cleanup" }, ifRevision: store.snapshot().revision });
-    const sdk = (p) => pathToFileURL(path.join(core, "services", "mcp", "node_modules", "@modelcontextprotocol", "sdk", "dist", "esm", ...p.split("/"))).href;
-    const { Client } = await import(sdk("client/index.js"));
-    const { StdioClientTransport } = await import(sdk("client/stdio.js"));
-    const client = new Client({ name: "wt-pack-mutations", version: "0" });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(core, "services", "mcp", "bin", "dodd-mcp.mjs")], env: { ...env, DODD_NO_BROWSER: "1" }, cwd: tmp, stderr: "pipe" }));
-    try {
-      const names = (await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith("wt_"));
-      ok("only the granted mutation is listed", JSON.stringify(names) === JSON.stringify(["wt_cleanup"]), names.join(","));
-      const preview = await client.callTool({ name: "wt_cleanup", arguments: {} });
-      ok("wt_cleanup over MCP previews by default, with a confirm_token", !preview.isError && JSON.parse(preview.content[0].text).dry_run === true && typeof JSON.parse(preview.content[0].text).confirm_token === "string");
-      const blind = await client.callTool({ name: "wt_cleanup", arguments: { confirm: true } });
-      ok("wt_cleanup over MCP refuses confirm without the token", blind.isError === true && blind.content[0].text.includes("confirmation-mismatch") && fs.existsSync(youngPath));
-      const create = await client.callTool({ name: "wt_create", arguments: { repo: "alpha-app", slug: "ungranted" } });
-      ok("an ungranted wt_create is refused like a missing tool", create.isError === true && !fs.existsSync(path.join(wtRoot, "alpha-app", "ungranted")));
-    } finally {
-      await client.close();
-    }
+  put(path.join(home, "dodd.config.yaml"), `moduleRoots:\n  - ${JSON.stringify(path.join(root, "modules"))}\n`);
+  const { moduleCandidates, moduleRootsOf } = await import(pathToFileURL(path.join(core, "packages", "core-lib", "src", "pack-commands.mjs")).href);
+  const { installedTaskSubject } = await import(pathToFileURL(path.join(core, "packages", "tasks", "src", "installed-actions.ts")).href);
+  const { openInstalledTaskGrantStore } = await import(pathToFileURL(path.join(core, "packages", "tasks", "src", "installed-grants.ts")).href);
+  const host = { workspaceRoot: home, coreRoot: core, coreVersion: JSON.parse(fs.readFileSync(path.join(core, "package.json"), "utf8")).version, readCandidates: (ws) => moduleCandidates(moduleRootsOf(ws, core)) };
+  const subject = installedTaskSubject(host, "worktree-monitoring");
+  const store = openInstalledTaskGrantStore(home);
+  store.write({ packId: "worktree-monitoring", grant: { ...subject, action: "task.get", projects: ["AA"] }, ifRevision: store.snapshot().revision });
+  store.writeToolGrant({ packId: "worktree-monitoring", tool: "wt_cleanup", grant: { ...subject, tool: "wt_cleanup" }, ifRevision: store.snapshot().revision });
+  const sdk = (p) => pathToFileURL(path.join(core, "services", "mcp", "node_modules", "@modelcontextprotocol", "sdk", "dist", "esm", ...p.split("/"))).href;
+  const { Client } = await import(sdk("client/index.js"));
+  const { StdioClientTransport } = await import(sdk("client/stdio.js"));
+  const client = new Client({ name: "wt-pack-mutations", version: "0" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(core, "services", "mcp", "bin", "dodd-mcp.mjs")], env: { ...env, DODD_NO_BROWSER: "1" }, cwd: tmp, stderr: "pipe" }));
+  try {
+    const names = (await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith("wt_"));
+    ok("only the granted mutation is listed", JSON.stringify(names) === JSON.stringify(["wt_cleanup"]), names.join(","));
+    const preview = await client.callTool({ name: "wt_cleanup", arguments: {} });
+    ok("wt_cleanup over MCP previews by default, with a confirm_token", !preview.isError && JSON.parse(preview.content[0].text).dry_run === true && typeof JSON.parse(preview.content[0].text).confirm_token === "string");
+    const blind = await client.callTool({ name: "wt_cleanup", arguments: { confirm: true } });
+    ok("wt_cleanup over MCP refuses confirm without the token", blind.isError === true && blind.content[0].text.includes("confirmation-mismatch") && fs.existsSync(youngPath));
+    const create = await client.callTool({ name: "wt_create", arguments: { repo: "alpha-app", slug: "ungranted" } });
+    ok("an ungranted wt_create is refused like a missing tool", create.isError === true && !fs.existsSync(path.join(wtRoot, "alpha-app", "ungranted")));
+  } finally {
+    await client.close();
   }
+
   console.log(`\nwt MCP mutations selftest: ${passed} checks passed`);
 } finally {
   for (const [base, name] of [[path.join(tmp, "alpha-app"), "alpha-app"], [path.join(tmp, "beta-app"), "beta-app"]]) {

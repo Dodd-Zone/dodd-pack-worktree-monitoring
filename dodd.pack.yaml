@@ -14,8 +14,8 @@ requires:
   # minimal set): the gh switch and the per-owner gh account map. Names, never values.
   secrets: [DODD_WT_GH, DODD_GH_ACCOUNTS]
 contributions:
-  # `dodd wt` (src/entry.ts bundled). hook-stop loads the hook logic from src/.
-  - { id: wt, type: command, entry: dist/wt.mjs, files: [src/verify-hook.mjs, src/is-main.mjs, dist/windows/] }
+  # `dodd wt` (src/entry.ts bundled).
+  - { id: wt, type: command, entry: dist/wt.mjs, files: [dist/windows/] }
   - { id: worktrees-provider, type: provider, entry: dist/provider.cjs }
   - { id: worktrees, type: page, entry: modules/worktrees/dodd.module.yaml }
   - { id: worktree-scan, type: job, entry: modules/worktrees/jobs/worktree-scan/config.yaml, files: [dist/wt.mjs] }
@@ -45,7 +45,7 @@ x-core-internals:
     - "@dodd/core-lib/redact-local"
     - "@dodd/tasks"
     - "@dodd/tasks/decisions"
-    # Core 0.52 and later, loaded only when the checkout has it (src/core.ts). observeCheck and approvedCheck.
+    # observeCheck and approvedCheck.
     - "@dodd/activation"
   reads: [project documents, machine registry, gh accounts, notices, tasks, decisions, presence, activation state (the approved check lists, read-only)]
   writes: [tasks, decisions, presence, activity, pack scan file, activation requests (observed check commands, no authority)]

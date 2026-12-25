@@ -3,16 +3,15 @@
 //
 // One group per project repo, `check:<PROJECT>/<repo>`, holds every list the pack may run
 // (setup, verify.quick, verify.full, verify.deep) as { label, command } in that order. Core's
-// @dodd/activation (0.52 and later) decides; on a core without it every function here says
-// "unavailable" and the pack behaves as before (0.3.0). A core that HAS the package but cannot use it, or a list the
-// core refuses to key (an over-long repo name), is never "unavailable": the pinned run then runs nothing. The pin covers the command line, not the program
+// @dodd/activation decides. When it cannot be used, or refuses a list's key (an over-long repo name),
+// the state is "invalid" and the pinned run runs nothing. The pin covers the command line, not the program
 // it runs, and `wt verify` or `wt land` typed by a person keep running the working profile (they
 // only record whether it matched).
 
-import { activation, activationUnusable, type ActivationApi, type CheckCommand, type CheckPin } from "./core.ts";
+import { activationLoad, type ActivationLoad, type CheckCommand, type CheckPin } from "./core.ts";
 import type { RepoProfile } from "./profiles.ts";
 
-export type PinState = "match" | "differs" | "new" | "paused" | "damaged" | "unavailable" | "invalid";
+export type PinState = "match" | "differs" | "new" | "paused" | "damaged" | "invalid";
 export interface CheckPinInfo {
   state: PinState;
   /** The approved list's digest, when one is in effect. */
@@ -31,25 +30,16 @@ export function resolvedCommands(repo: Pick<RepoProfile, "setup" | "verify">): C
   return out;
 }
 
-const UNAVAILABLE: CheckPinInfo = { state: "unavailable", digest: null };
 /** What a pinned run does when the check cannot be decided: nothing runs (the same as an unapproved list). */
 const FAIL_CLOSED: CheckPin = { run: false, state: "damaged" };
 
-export interface ActivationSource {
-  api: ActivationApi | null;
-  unusable: string | null;
-}
-const CORE_ACTIVATION: ActivationSource = { api: activation, unusable: activationUnusable };
-
 /**
  * What the approval says about this repo's working commands. Read-only; never throws.
- *   - no activation package in the core: unavailable, and the working profile runs (an older core);
- *   - the package is there but cannot be used, or the core throws for this repo (a key it refuses): invalid, and a
- *     pinned run runs nothing, because an unapproved command must never run just because the check failed.
+ * When the core's package cannot be used, or throws for this repo (a key it refuses), the state is invalid and a
+ * pinned run runs nothing: an unapproved command must never run just because the check failed.
  */
-export function readPin(home: string, repo: RepoProfile, source: ActivationSource = CORE_ACTIVATION): { info: CheckPinInfo; pin: CheckPin | null } {
-  if (source.unusable) return { info: { state: "invalid", digest: null, reason: source.unusable }, pin: FAIL_CLOSED };
-  if (!source.api) return { info: UNAVAILABLE, pin: null };
+export function readPin(home: string, repo: RepoProfile, source: ActivationLoad = activationLoad): { info: CheckPinInfo; pin: CheckPin } {
+  if (!source.api) return { info: { state: "invalid", digest: null, reason: source.unusable }, pin: FAIL_CLOSED };
   try {
     const pin = source.api.approvedCheck(home, { key: checkKeyOf(repo), commands: resolvedCommands(repo) });
     return { info: { state: pin.state, digest: pin.run ? pin.digest : null }, pin };
@@ -63,8 +53,8 @@ export interface ObservedCheck {
   project: string;
   repo: string;
   commands: CheckCommand[];
-  /** `unavailable` without core support; `invalid` when the list cannot be a check group (too long, a bad label). */
-  state: PinState | "invalid";
+  /** `invalid` when the core cannot check the list (too long, a bad label). */
+  state: PinState;
   /** Whether this run changed what Review will show. */
   recorded: boolean;
 }
@@ -75,16 +65,14 @@ export function checksOf(home: string, repos: RepoProfile[], { observe }: { obse
     const key = checkKeyOf(repo);
     const commands = resolvedCommands(repo);
     const base = { key, project: repo.project, repo: repo.name, commands };
-    if (activationUnusable) return { ...base, state: "invalid" as const, recorded: false };
-    if (!activation) return { ...base, state: "unavailable" as const, recorded: false };
     try {
-      if (observe) {
-        const r = activation.observeCheck(home, { key, commands });
+      if (observe && activationLoad.api) {
+        const r = activationLoad.api.observeCheck(home, { key, commands });
         return { ...base, state: r.state, recorded: r.recorded };
       }
       return { ...base, state: readPin(home, repo).info.state, recorded: false };
     } catch {
-      return { ...base, state: "unavailable" as const, recorded: false };
+      return { ...base, state: "invalid" as const, recorded: false };
     }
   });
 }

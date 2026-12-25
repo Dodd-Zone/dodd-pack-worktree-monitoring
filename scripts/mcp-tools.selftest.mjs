@@ -4,8 +4,7 @@
 // Part one drives dist/mcp.mjs directly, as the core dispatcher does, on a git fixture with two
 // projects: AA (granted) and BB (not). GIT_TRACE_SETUP records every git call, so the test proves
 // no git command ran in BB's repo. Part two installs this pack in a disposable workspace and calls
-// the tools through the core's stdio MCP server with real grants; it runs only on a core that serves
-// pack tools (0.51) and is skipped, with a notice, on an older core.
+// the tools through the core's stdio MCP server with real grants.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -125,43 +124,38 @@ try {
   fs.rmSync(path.join(home, ".dodd", "worktrees.jsonl"), { force: true });
 
   // ---- part two: through the core's MCP server, with real grants
-  const servesTools = fs.existsSync(path.join(core, "services", "mcp", "src", "pack-tools.ts")) &&
-    fs.existsSync(path.join(core, "packages", "tasks", "src", "installed-tool-grants.selftest.ts"));
-  if (!servesTools) {
-    console.log("SKIP: this core does not serve pack MCP tools (needs core 0.51 or later).");
-  } else {
-    put(path.join(home, "dodd.config.yaml"), `moduleRoots:\n  - ${JSON.stringify(path.join(root, "modules"))}\n`);
-    const { moduleCandidates, moduleRootsOf } = await import(pathToFileURL(path.join(core, "packages", "core-lib", "src", "pack-commands.mjs")).href);
-    const { installedTaskSubject } = await import(pathToFileURL(path.join(core, "packages", "tasks", "src", "installed-actions.ts")).href);
-    const { openInstalledTaskGrantStore } = await import(pathToFileURL(path.join(core, "packages", "tasks", "src", "installed-grants.ts")).href);
-    const host = { workspaceRoot: home, coreRoot: core, coreVersion: JSON.parse(fs.readFileSync(path.join(core, "package.json"), "utf8")).version, readCandidates: (ws) => moduleCandidates(moduleRootsOf(ws, core)) };
-    const subject = installedTaskSubject(host, "worktree-monitoring");
-    ok("the pack is installed and active in the disposable workspace", !!subject);
-    const store = openInstalledTaskGrantStore(home);
-    const sdk = (p) => pathToFileURL(path.join(core, "services", "mcp", "node_modules", "@modelcontextprotocol", "sdk", "dist", "esm", ...p.split("/"))).href;
-    const { Client } = await import(sdk("client/index.js"));
-    const { StdioClientTransport } = await import(sdk("client/stdio.js"));
-    const client = new Client({ name: "wt-pack-tools", version: "0" });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(core, "services", "mcp", "bin", "dodd-mcp.mjs")], env: { ...env, DODD_NO_BROWSER: "1" }, cwd: tmp, stderr: "pipe" }));
-    try {
-      const names = async () => (await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith("wt_"));
-      ok("no wt_ tool is listed before the owner grants it", (await names()).length === 0);
-      store.write({ packId: "worktree-monitoring", grant: { ...subject, action: "task.get", projects: ["AA"] }, ifRevision: store.snapshot().revision });
-      ok("the task.get grant alone exposes no tool", (await names()).length === 0);
-      for (const tool of ["wt_list", "wt_status", "wt_attention"]) store.writeToolGrant({ packId: "worktree-monitoring", tool, grant: { ...subject, tool }, ifRevision: store.snapshot().revision });
-      ok("each granted read tool is listed, and no create, cleanup or land", JSON.stringify((await names()).sort()) === JSON.stringify(["wt_attention", "wt_list", "wt_status"]));
-      const text = (r) => r.content.map((c) => c.text ?? "").join("");
-      const listed = await client.callTool({ name: "wt_list", arguments: {} });
-      ok("wt_list over MCP lists only the granted project", !listed.isError && JSON.parse(text(listed)).total === 1 && !text(listed).includes("beta-app"), text(listed));
-      const outside = await client.callTool({ name: "wt_status", arguments: { path: beta.wt } });
-      ok("wt_status over MCP refuses the ungranted project", outside.isError === true && text(outside).includes("out-of-scope"));
-      store.writeToolGrant({ packId: "worktree-monitoring", tool: "wt_list", grant: null, ifRevision: store.snapshot().revision });
-      const after = await client.callTool({ name: "wt_list", arguments: {} });
-      ok("a cached wt_list call after its grant is revoked is refused", after.isError === true && text(after).includes("not found"));
-    } finally {
-      await client.close();
-    }
+  put(path.join(home, "dodd.config.yaml"), `moduleRoots:\n  - ${JSON.stringify(path.join(root, "modules"))}\n`);
+  const { moduleCandidates, moduleRootsOf } = await import(pathToFileURL(path.join(core, "packages", "core-lib", "src", "pack-commands.mjs")).href);
+  const { installedTaskSubject } = await import(pathToFileURL(path.join(core, "packages", "tasks", "src", "installed-actions.ts")).href);
+  const { openInstalledTaskGrantStore } = await import(pathToFileURL(path.join(core, "packages", "tasks", "src", "installed-grants.ts")).href);
+  const host = { workspaceRoot: home, coreRoot: core, coreVersion: JSON.parse(fs.readFileSync(path.join(core, "package.json"), "utf8")).version, readCandidates: (ws) => moduleCandidates(moduleRootsOf(ws, core)) };
+  const subject = installedTaskSubject(host, "worktree-monitoring");
+  ok("the pack is installed and active in the disposable workspace", !!subject);
+  const store = openInstalledTaskGrantStore(home);
+  const sdk = (p) => pathToFileURL(path.join(core, "services", "mcp", "node_modules", "@modelcontextprotocol", "sdk", "dist", "esm", ...p.split("/"))).href;
+  const { Client } = await import(sdk("client/index.js"));
+  const { StdioClientTransport } = await import(sdk("client/stdio.js"));
+  const client = new Client({ name: "wt-pack-tools", version: "0" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(core, "services", "mcp", "bin", "dodd-mcp.mjs")], env: { ...env, DODD_NO_BROWSER: "1" }, cwd: tmp, stderr: "pipe" }));
+  try {
+    const names = async () => (await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith("wt_"));
+    ok("no wt_ tool is listed before the owner grants it", (await names()).length === 0);
+    store.write({ packId: "worktree-monitoring", grant: { ...subject, action: "task.get", projects: ["AA"] }, ifRevision: store.snapshot().revision });
+    ok("the task.get grant alone exposes no tool", (await names()).length === 0);
+    for (const tool of ["wt_list", "wt_status", "wt_attention"]) store.writeToolGrant({ packId: "worktree-monitoring", tool, grant: { ...subject, tool }, ifRevision: store.snapshot().revision });
+    ok("each granted read tool is listed, and no create, cleanup or land", JSON.stringify((await names()).sort()) === JSON.stringify(["wt_attention", "wt_list", "wt_status"]));
+    const text = (r) => r.content.map((c) => c.text ?? "").join("");
+    const listed = await client.callTool({ name: "wt_list", arguments: {} });
+    ok("wt_list over MCP lists only the granted project", !listed.isError && JSON.parse(text(listed)).total === 1 && !text(listed).includes("beta-app"), text(listed));
+    const outside = await client.callTool({ name: "wt_status", arguments: { path: beta.wt } });
+    ok("wt_status over MCP refuses the ungranted project", outside.isError === true && text(outside).includes("out-of-scope"));
+    store.writeToolGrant({ packId: "worktree-monitoring", tool: "wt_list", grant: null, ifRevision: store.snapshot().revision });
+    const after = await client.callTool({ name: "wt_list", arguments: {} });
+    ok("a cached wt_list call after its grant is revoked is refused", after.isError === true && text(after).includes("not found"));
+  } finally {
+    await client.close();
   }
+
   console.log(`\nwt MCP tools selftest: ${passed} checks passed`);
 } finally {
   // Worktree folders hold no links; remove them through git first so nothing is followed.
