@@ -55,7 +55,10 @@ try {
   sh(two, "add", "-A");
   sh(two, "commit", "-m", "work");
 
-  await refused(["cleanup", one, "--yes"], "wt cleanup takes no path: it looks at every worktree. To remove only this one: git worktree remove ");
+  await refused(["cleanup", one, "--yes"], "wt cleanup takes no path: it looks at every worktree. To see which ones would go: dodd wt cleanup --dry-run");
+  // Git for Windows follows a node_modules link and empties the main checkout's folder, and it deletes a .env without a word.
+  const advice = (await wt("cleanup", one, "--yes")).err;
+  if (/git worktree remove/.test(advice)) failed.push(`cleanup <path> names a removal that skips cleanup's checks: ${advice}`);
   await refused(["cleanup", "--yes=false"], "wt cleanup --yes takes no value");
   await refused(["cleanup", "--yes", "--repo", "other"], "wt cleanup has no option --repo");
   await refused(["cleanup", "--yes", "--dryrun"], "wt cleanup has no option --dryrun");

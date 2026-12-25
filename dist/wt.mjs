@@ -30304,7 +30304,7 @@ function refuseUnknown(cmd, values, flags) {
   }
   const extra = values.find((value) => value.startsWith("-")) ?? values[known.values];
   if (extra === void 0) return;
-  if (cmd === "cleanup" && !extra.startsWith("-") && !flags.has("recover")) stop(`takes no path: it looks at every worktree. To remove only this one: git worktree remove ${quotePath(extra)}`);
+  if (cmd === "cleanup" && !extra.startsWith("-") && !flags.has("recover")) stop("takes no path: it looks at every worktree. To see which ones would go: dodd wt cleanup --dry-run");
   stop(`does not know what to do with ${extra}`);
 }
 function parse3(argv) {

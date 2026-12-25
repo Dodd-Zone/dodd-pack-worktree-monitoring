@@ -3,7 +3,6 @@ import path from "node:path";
 import { ProfileError } from "./profiles.ts";
 import { addFolderLines } from "./add-folder.ts";
 import { cleanup, create, land, list, recoverCleanup, status, validateProfiles, WtError, type WtEntry, type WtOptions } from "./wt.ts";
-import { quotePath } from "./provider.ts";
 import { verify } from "./verify.ts";
 import { reviewTier } from "./review.ts";
 
@@ -45,7 +44,7 @@ function refuseUnknown(cmd: string, values: string[], flags: Parsed["flags"]): v
   }
   const extra = values.find((value) => value.startsWith("-")) ?? values[known.values];
   if (extra === undefined) return;
-  if (cmd === "cleanup" && !extra.startsWith("-") && !flags.has("recover")) stop(`takes no path: it looks at every worktree. To remove only this one: git worktree remove ${quotePath(extra)}`);
+  if (cmd === "cleanup" && !extra.startsWith("-") && !flags.has("recover")) stop("takes no path: it looks at every worktree. To see which ones would go: dodd wt cleanup --dry-run");
   stop(`does not know what to do with ${extra}`);
 }
 

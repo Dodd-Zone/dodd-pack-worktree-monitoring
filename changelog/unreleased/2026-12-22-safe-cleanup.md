@@ -18,4 +18,4 @@ summary: "Cleanup removes only what it should, and all of it — `dodd wt cleanu
 
 ## Upgrade steps
 
-- **Optional:** Worktrees you or an agent made with `git worktree add` are no longer cleaned up. Remove them with `git worktree remove <path>`, and use `dodd wt create` for new ones.
+- **Optional:** Worktrees you or an agent made with `git worktree add` are no longer cleaned up. Remove them with `git worktree remove <path>`, but on Windows take out folder links first (`cmd /c rmdir "<path>\node_modules"`), because Git empties the folder behind the link. Git also deletes ignored files such as `.env` without asking. Use `dodd wt create` for new ones.

@@ -573,7 +573,9 @@ marker. A worktree from before the marker counts when its folder is not newer th
 no creation times that can't be told, and it is kept. A worktree made with `git worktree add` or by another program has no record:
 cleanup lists it and never removes it. The same goes for a record of another repository or path (a
 worktree moved with `git worktree move`), for a worktree made by hand where a recorded one used to be,
-and for every worktree when `.dodd/worktrees.jsonl` cannot be read. Remove those with `git worktree remove`.
+and for every worktree when `.dodd/worktrees.jsonl` cannot be read. Remove those yourself: `git worktree remove <path>`. Git deletes
+ignored files such as `.env` without asking, and on Windows it empties the folder a link points to. So look for both
+first, and take out a link with `cmd /c rmdir "<path>\node_modules"`, which leaves the folder behind it alone.
 
 Removal never uses `--force`. For each worktree, in order:
 
