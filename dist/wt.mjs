@@ -30819,6 +30819,141 @@ function runScan(opts = {}) {
   return { file: file2, scan };
 }
 
+// src/verify-hook.ts
+import fs13 from "node:fs";
+import path15 from "node:path";
+import { spawnSync as spawnSync4 } from "node:child_process";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+var MAX_BLOCKS = 2;
+var TAIL_IN_REASON = 15;
+var HERE = path15.dirname(fileURLToPath2(import.meta.url));
+var WT_BIN = path15.resolve(HERE, "..", "dist", "wt.mjs");
+var isDir = (p) => fs13.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
+function wtRootOf(home) {
+  try {
+    return loadProfiles(home).defaults.wtRoot;
+  } catch {
+    return null;
+  }
+}
+function worktreeRootFor(p, wtRoot) {
+  const rel = path15.relative(wtRoot, path15.resolve(p));
+  if (!rel || rel.startsWith("..") || path15.isAbsolute(rel)) return null;
+  const parts = rel.split(/[\\/]/).filter(Boolean);
+  return parts.length >= 2 ? path15.join(wtRoot, parts[0], parts[1]) : null;
+}
+function candidates(home, wtRoot, cwd, sessionId) {
+  const out = /* @__PURE__ */ new Map();
+  const add = (p) => {
+    const root = worktreeRootFor(p, wtRoot);
+    if (root && isDir(root)) out.set(normPath(root), root);
+  };
+  if (cwd) add(cwd);
+  if (sessionId) {
+    for (const r of readRecords(home).values()) if (r.session === sessionId && r.event !== "remove") add(r.path);
+  }
+  return [...out.values()];
+}
+function stateFile(home, sessionId) {
+  return path15.join(home, ".dodd", "verify", "sessions", `${String(sessionId || "unknown").replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+}
+function readState(file2) {
+  try {
+    return JSON.parse(fs13.readFileSync(file2, "utf8"));
+  } catch {
+    return { blocks: 0 };
+  }
+}
+function writeState(file2, state) {
+  try {
+    fs13.mkdirSync(path15.dirname(file2), { recursive: true });
+    fs13.writeFileSync(file2, JSON.stringify(state));
+  } catch {
+  }
+}
+function runVerify2(home, wt, env) {
+  const timeoutS = Number(env.DODD_VERIFY_TIMEOUT_S) > 0 ? Number(env.DODD_VERIFY_TIMEOUT_S) : 480;
+  const r = spawnSync4(process.execPath, [WT_BIN, "hook-verify", "--home", home, wt], {
+    env: { ...env, DODD_HOME: home },
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: timeoutS * 1e3,
+    maxBuffer: 64 * 1024 * 1024
+  });
+  if (r.error?.code === "ETIMEDOUT") return { error: `timed out after ${timeoutS} s` };
+  if (r.error) return { error: r.error.message };
+  if (r.status === 2) return {};
+  try {
+    return { result: JSON.parse(r.stdout) };
+  } catch {
+    return { error: `unreadable wt output (exit ${r.status}): ${(r.stderr || r.stdout || "").trim().split(/\r?\n/).slice(-2).join(" ")}` };
+  }
+}
+function pinNote(r) {
+  const pin = r.checkPin;
+  if (!pin) return null;
+  if (pin.state === "new" || pin.state === "paused" || pin.state === "damaged" || pin.state === "invalid") {
+    if (r.skipped && !/not approved|could not be checked/.test(r.skipped)) return null;
+    return pin.state === "invalid" ? `dodd verify: ${r.path}: the Stop-hook checks could not be checked (${pin.reason ?? "invalid"}), so nothing ran. See the Review page (/review/activation).` : `dodd verify: ${r.path}: the Stop-hook checks are not approved (${pin.state}), so nothing ran. Approve them on the Review page (/review/activation).`;
+  }
+  if (pin.state === "differs" && !r.skipped) return `dodd verify: ${r.path}: this repo's check commands differ from the approved list, so the approved list ran. The change waits on the Review page (/review/activation).`;
+  return null;
+}
+function describeFailure(r) {
+  const lines = [];
+  if (r.failed) {
+    lines.push(`\`${r.failed.command}\` exited ${r.failed.exit} in ${r.path}. Last lines:`);
+    lines.push(r.failed.tail.split(/\r?\n/).slice(-TAIL_IN_REASON).join("\n"));
+  }
+  if (r.gaming && !r.gaming.ok) {
+    lines.push(`Test-gaming check failed in ${r.path}:`);
+    for (const f of r.gaming.findings.slice(0, 5)) lines.push(`- ${f.kind}: ${f.file}: ${f.detail}`);
+    lines.push("Restore the tests, or (if a reviewer should accept it) add a `verify-allow: <reason>` line to the latest commit message.");
+  }
+  lines.push(`Evidence: ${r.evidenceFile}`);
+  return lines.join("\n");
+}
+function decide(input2, env = process.env) {
+  if (env.DODD_VERIFY_ON_STOP === "0") return null;
+  const home = env.DODD_HOME;
+  if (!home) return null;
+  const wtRoot = wtRootOf(home);
+  if (!wtRoot) return null;
+  const list2 = candidates(home, wtRoot, input2.cwd, input2.session_id);
+  if (!list2.length) return null;
+  const sf = stateFile(home, input2.session_id);
+  const state = readState(sf);
+  if (!input2.stop_hook_active) state.blocks = 0;
+  const failures = [];
+  const notes = [];
+  for (const wt of list2) {
+    const v = runVerify2(home, wt, env);
+    if (v.error) notes.push(`dodd verify: ${wt}: ${v.error}; not blocking`);
+    else if (v.result) {
+      const note = pinNote(v.result);
+      if (note) notes.push(note);
+      if (!v.result.skipped && !v.result.ok) failures.push(v.result);
+    }
+  }
+  let output2 = null;
+  if (failures.length) {
+    if (state.blocks >= MAX_BLOCKS) {
+      notes.push(`dodd verify --quick still fails after ${MAX_BLOCKS} attempts (${failures.map((f) => f.path).join(", ")}); not blocking again. Evidence: ${failures.map((f) => f.evidenceFile).join(", ")}`);
+    } else {
+      state.blocks = (state.blocks ?? 0) + 1;
+      output2 = {
+        decision: "block",
+        reason: `Dodd verify --quick failed (attempt ${state.blocks} of ${MAX_BLOCKS}). Fix it before you finish, or say plainly why it cannot be fixed now.
+
+${failures.map(describeFailure).join("\n\n")}`
+      };
+    }
+  }
+  writeState(sf, { ...state, at: (/* @__PURE__ */ new Date()).toISOString() });
+  if (notes.length) output2 = { ...output2 ?? {}, systemMessage: notes.join("\n") };
+  return output2;
+}
+
 // src/entry.ts
 var EXTRA_HELP = `
   wt scan [--home <ws>] [--no-pr] [--json]   write the dashboard scan (<state>/packs/worktree-monitoring/scan.json)
@@ -30892,9 +31027,7 @@ async function main2(argv, out = (s) => console.log(s), err = (s) => console.err
       return 0;
     }
     try {
-      const hookUrl = new URL("../src/verify-hook.mjs", import.meta.url).href;
-      const hook = await import(hookUrl);
-      const decision = hook.decide(input2, process.env);
+      const decision = decide(input2);
       if (decision) process.stdout.write(JSON.stringify(decision));
     } catch (e) {
       err(`dodd verify-hook: ${e.message}; allowed`);

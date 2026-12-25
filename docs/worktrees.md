@@ -472,10 +472,10 @@ patterns are exported constants, starting values to tune from real PRs.
 The `dodd` plugin's Stop hook (`plugins/dodd/hooks/verify-hook.mjs`) runs at the
 end of every turn:
 
-1. It finds the workspace (`DODD_HOME`, else the folder above the session's cwd
-   with `dodd.config.yaml`) and reads `wtRoot` from `profiles/_defaults.yaml`.
-   No workspace, no profiles, or no candidate worktree: it exits at once
-   without starting `wt` (a few milliseconds).
+1. The core finds the workspace (`DODD_HOME`, else the folder above the session's
+   cwd with `dodd.config.yaml`); the pack reads `wtRoot` from the project
+   settings. No workspace, no usable settings, or no candidate worktree: it ends
+   without a verify.
 2. Candidates: the session's cwd when it is inside `<wtRoot>/<repo>/<slug>`, and
    every worktree `.dodd/worktrees.jsonl` records for this session id (not
    removed). A folder under `wtRoot` that is no worktree of a profiled repo is

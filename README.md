@@ -212,8 +212,7 @@ this pack's scan file.
 
 - The core runs `dist/wt.mjs` with `DODD_CORE_ROOT` set. The bundle first registers the core's tsx
   (`src/core-tsx.mjs`), so the installed pack needs no `node_modules` of its own.
-- `hook-stop` loads `src/verify-hook.mjs` as its own file. The manifest lists it, `src/is-main.mjs`
-  and `dist/windows/` under `files:`, so a lock covers them.
+- The manifest lists `dist/windows/` under `files:`, so a lock covers it.
 - `dist/` is built by `node scripts/build.mjs build` and is tracked: every pull request that changes
   what it bundles commits the rebuild, and CI compares it to a fresh build.
 
