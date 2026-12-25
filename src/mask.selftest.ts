@@ -352,6 +352,8 @@ else if (a[0] === "pr" && a[1] === "create" && val("--title") !== "refuse") {
     commit(folder("plain", "one"), "Add work");
     for (const args of [["land", folder("plain", "one")], ["land", folder("plain", "one"), "--json"]])
       assert(clean((await cli(...args)).text).replaceAll('\\"', '"').includes(`Pushed, but remote "https://${MASK}@example.com/team/plain.git" is not a GitHub owner/name`));
+    // The next clones have a feat/one of their own: wt land would rightly keep this one.
+    sh(remote, "update-ref", "-d", "refs/heads/feat/one");
     assert.equal((await cli("create", "readonly", "one")).code, 0);
     commit(folder("readonly", "one"), "Add work");
     const refused = clean((await cli("land", folder("readonly", "one"))).text);
