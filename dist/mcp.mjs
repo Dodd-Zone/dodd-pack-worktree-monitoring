@@ -7272,7 +7272,7 @@ var require_public_api = __commonJS({
         return docs;
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
-    function parseDocument(source, options = {}) {
+    function parseDocument2(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options);
@@ -7298,7 +7298,7 @@ var require_public_api = __commonJS({
       } else if (options === void 0 && reviver && typeof reviver === "object") {
         options = reviver;
       }
-      const doc = parseDocument(src, options);
+      const doc = parseDocument2(src, options);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log.warn(doc.options.logLevel, warning));
@@ -7334,7 +7334,7 @@ var require_public_api = __commonJS({
     }
     exports.parse = parse3;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument;
+    exports.parseDocument = parseDocument2;
     exports.stringify = stringify;
   }
 });
@@ -7434,7 +7434,7 @@ var { ghEnvFor, parseGhAccounts } = ghAccounts;
 var { stateDirOf } = legacyNames;
 var { activeHold } = notices;
 var { gitInfo, isSessionId, listPresence, patchPresence, presenceDir, presenceFile, presenceState, readPresence, touchPresence } = presence;
-var { readMachineRegistry, readProjectDocuments } = projectIdentity;
+var { readMachineRegistry, readProjectDocuments, ProjectManifestSchema, MachineRegistrySchema } = projectIdentity;
 var { redactLocal } = redact;
 var { findProject, loadTaskSettings, openTaskStore } = tasks;
 var { askDecision, listDecisions } = decisions;
@@ -27506,6 +27506,7 @@ function formatZod(file2, err) {
   return `${file2}:
 ${lines.join("\n")}`;
 }
+var QUIET = { logLevel: "error" };
 function readYaml(file2) {
   let text;
   try {
@@ -27514,7 +27515,7 @@ function readYaml(file2) {
     throw new ProfileError(`${file2}: cannot be read (${e.message})`);
   }
   try {
-    return (0, import_yaml.parse)(text) ?? {};
+    return (0, import_yaml.parse)(text, QUIET) ?? {};
   } catch (e) {
     throw new ProfileError(`${file2}: not valid YAML (${e.message.split("\n")[0]})`);
   }
@@ -27523,7 +27524,7 @@ function projectKeys(home) {
   const file2 = path3.join(home, "content", "tasks", "settings.yaml");
   if (!fs3.existsSync(file2)) return null;
   try {
-    const data = (0, import_yaml.parse)(fs3.readFileSync(file2, "utf8"));
+    const data = (0, import_yaml.parse)(fs3.readFileSync(file2, "utf8"), QUIET);
     const keys = (data?.projects ?? []).map((p) => p?.key).filter((k) => typeof k === "string");
     return keys.length ? new Set(keys) : null;
   } catch {
@@ -27542,19 +27543,128 @@ function normPath(p) {
   const r = path3.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "");
   return process.platform === "win32" ? r.toLowerCase() : r;
 }
-function loadProfiles(home) {
+var MACHINE_PATH = ".dodd/machine.yaml";
+var PROJECTS_PATH = "content/projects";
+function isLinked(home, relative) {
+  let current = home;
+  for (const part of relative.split("/")) {
+    current = path3.join(current, part);
+    try {
+      if (fs3.lstatSync(current).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+var errorCode = (e) => e.code ?? "unknown error";
+function readAsCore(home, relative, isPrivate = false) {
+  const why = (text2) => ({ why: `${relative}: ${text2}` });
+  if (isLinked(home, relative)) return why("cannot be read (a symbolic link in the path)");
+  let text;
+  try {
+    const stat2 = fs3.lstatSync(path3.join(home, relative));
+    if (!stat2.isFile()) return why("cannot be read (not a regular file)");
+    if (stat2.size > 256 * 1024) return why("too large (over 256 KB)");
+    const bytes = fs3.readFileSync(path3.join(home, relative));
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (e) {
+    return why(`cannot be read (${e instanceof TypeError ? "not UTF-8" : errorCode(e)})`);
+  }
+  let data;
+  let legacy = false;
+  const doc = (0, import_yaml.parseDocument)(text, QUIET);
+  const broken = doc.errors[0];
+  if (broken) {
+    const at = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
+    return why(`not valid YAML (${at})`);
+  }
+  try {
+    legacy = !isPrivate && !doc.has("version") && doc.has("project") && !doc.has("key");
+    data = doc.toJS({ maxAliasCount: legacy ? 100 : 0 });
+  } catch {
+    return why("not valid YAML (aliases are not allowed here)");
+  }
+  if (legacy) return { data, legacy };
+  const folder = path3.posix.basename(path3.posix.dirname(relative));
+  if (!isPrivate && !/^[a-z0-9][a-z0-9-]*$/.test(folder)) {
+    return why(`the folder name "${folder}" must be lower-case letters, digits and "-"`);
+  }
+  const schema = isPrivate ? MachineRegistrySchema : ProjectManifestSchema;
+  if (isPrivate && data && typeof data === "object") data = Object.fromEntries(Object.entries(data).filter(([k]) => k in MachineRegistrySchema.shape));
+  const parsed = schema.safeParse(data);
+  if (parsed.success) return { data: parsed.data, legacy };
+  if (!isPrivate) return { why: formatZod(relative, parsed.error) };
+  const fields = parsed.error.issues.flatMap((i) => {
+    const at = i.path.map(String);
+    const keys = i.keys;
+    return keys ? keys.map((k) => [...at, k].join(".")) : [at.join(".") || "(top level)"];
+  });
+  return why(`not a valid machine registry; check ${[...new Set(fields)].join(", ")}`);
+}
+function refusal(home, relative, isPrivate = false) {
+  const read = readAsCore(home, relative, isPrivate);
+  return "why" in read ? read.why : `${relative}: refused by the core`;
+}
+function readEachProject(home, errors) {
+  const found = { canonical: [], legacy: [] };
+  const folders = fs3.readdirSync(path3.join(home, PROJECTS_PATH), { withFileTypes: true }).filter((e) => e.isDirectory() && !/^[_.]/.test(e.name)).map((e) => e.name).sort((a, b) => a.localeCompare(b));
+  for (const folder of folders) {
+    const directory = `${PROJECTS_PATH}/${folder}`;
+    const file2 = `${directory}/project.yaml`;
+    if (pathState(path3.join(home, file2)) === "missing" && !isLinked(home, file2)) continue;
+    const read = readAsCore(home, file2);
+    if ("why" in read) errors.push(read.why);
+    else if (read.legacy) found.legacy.push({ directory, data: read.data });
+    else {
+      const manifest = read.data;
+      const first = found.canonical.find((c) => c.manifest.key === manifest.key);
+      if (first) errors.push(`${file2}: project key ${manifest.key} is also used in ${first.directory}/project.yaml`);
+      else found.canonical.push({ directory, manifest, revision: "" });
+    }
+  }
+  return found;
+}
+function readProfiles(home) {
   const dir = path3.join(home, PROFILES_DIR);
   const projectsDir = path3.join(home, "content", "projects");
   const newDefaults = path3.join(projectsDir, DEFAULTS_FILE);
-  let documents, machine;
-  try {
-    documents = readProjectDocuments(home);
-    if (documents.canonical.length) machine = readMachineRegistry(home);
-  } catch (error62) {
-    throw new ProfileError(error62.message);
-  }
   const errors = [];
+  const wtRootErrors = [];
   const warnings = [];
+  let documents = { canonical: [], legacy: [] };
+  let machine;
+  const invalid = [];
+  let linked = false;
+  let refused = false;
+  try {
+    documents = readProjectDocuments(home, ({ file: file2 }) => invalid.push(file2));
+  } catch (error62) {
+    let why = error62.message;
+    refused = true;
+    linked = isLinked(home, PROJECTS_PATH);
+    if (linked) why = `${PROJECTS_PATH}: cannot be read (a symbolic link in the path)`;
+    else {
+      try {
+        fs3.readdirSync(projectsDir);
+      } catch (e) {
+        why = `${PROJECTS_PATH}: cannot be listed (${errorCode(e)})`;
+      }
+    }
+    errors.push(why);
+    if (!linked && error62.code === "conflict") {
+      invalid.length = 0;
+      documents = readEachProject(home, errors);
+    }
+  }
+  for (const file2 of invalid) errors.push(refusal(home, file2));
+  if (documents.canonical.length || invalid.length || refused) {
+    try {
+      machine = readMachineRegistry(home);
+    } catch {
+      errors.push(refusal(home, MACHINE_PATH, true));
+    }
+  }
   const stateAt = (target) => {
     const state = pathState(target);
     if (state === "denied" || state === "blocked") errors.push(`${target}: ${state === "denied" ? "not allowed to read it" : "cannot be read"}`);
@@ -27562,18 +27672,27 @@ function loadProfiles(home) {
   };
   const defaultsFile = stateAt(newDefaults) !== "missing" ? newDefaults : path3.join(dir, DEFAULTS_FILE);
   let defaults = null;
+  const readDefaults = (source, data) => {
+    const parsed = DefaultsSchema.safeParse(data);
+    if (parsed.success) {
+      defaults = parsed.data;
+      return;
+    }
+    const rest = DefaultsSchema.partial({ wtRoot: true }).safeParse(data);
+    if (rest.success && !data.wtRoot) {
+      defaults = rest.data;
+      wtRootErrors.push(formatZod(source, parsed.error));
+    } else errors.push(formatZod(source, parsed.error));
+  };
   const privateDefaults = machine?.registry.packs?.worktrees;
-  if (privateDefaults) {
-    const parsed = DefaultsSchema.safeParse(privateDefaults);
-    if (parsed.success) defaults = parsed.data;
-    else errors.push(formatZod(".dodd/machine.yaml packs.worktrees", parsed.error));
-  } else if (!fs3.existsSync(defaultsFile)) {
-    errors.push(`${defaultsFile}: missing (it sets wtRoot)`);
+  let hasDefaults = Boolean(privateDefaults);
+  if (privateDefaults) readDefaults(`${MACHINE_PATH} packs.worktrees`, privateDefaults);
+  else if (!fs3.existsSync(defaultsFile)) {
+    wtRootErrors.push(`${defaultsFile}: missing (it sets wtRoot)`);
   } else {
+    hasDefaults = true;
     try {
-      const parsed = DefaultsSchema.safeParse(readYaml(defaultsFile));
-      if (parsed.success) defaults = parsed.data;
-      else errors.push(formatZod(defaultsFile, parsed.error));
+      readDefaults(defaultsFile, readYaml(defaultsFile));
     } catch (e) {
       errors.push(e.message);
     }
@@ -27583,7 +27702,18 @@ function loadProfiles(home) {
   const repos = [];
   const dirState = stateAt(dir);
   if (dirState === "file") errors.push(`${dir}: a file stands where the profiles folder should be`);
-  const files = dirState === "dir" ? fs3.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f) && f !== DEFAULTS_FILE).sort().map((f) => ({ file: path3.join(dir, f), key: f.replace(/\.ya?ml$/i, "") })) : [];
+  let listed = [];
+  let unlisted = dirState !== "dir" && dirState !== "missing";
+  if (dirState === "dir") {
+    try {
+      listed = fs3.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f)).sort();
+    } catch (e) {
+      unlisted = true;
+      errors.push(`${dir}: cannot be listed (${errorCode(e)})`);
+    }
+  }
+  const files = listed.filter((f) => f !== DEFAULTS_FILE).map((f) => ({ file: path3.join(dir, f), key: f.replace(/\.ya?ml$/i, "") }));
+  const uses = hasDefaults || unlisted || listed.length > 0 || pathState(newDefaults) !== "missing" || documents.legacy.length > 0 || documents.canonical.some(({ manifest }) => manifest.repos?.some((r) => r.packs?.worktrees));
   for (const { directory, data } of documents.legacy) {
     const file2 = path3.join(home, directory, "project.yaml");
     const project = data.project;
@@ -27688,11 +27818,25 @@ function loadProfiles(home) {
     if (other && (r.canonical || other.canonical)) errors.push(`The same clone is bound to both ${other.project}/${other.name} and ${r.project}/${r.name}.`);
     else clones.set(base, r);
     if (r.protected.some((p) => samePath(p, r.base))) errors.push(`${r.file}: repo ${r.name}: base is also listed as protected`);
-    if (defaults && samePath(r.base, defaults.wtRoot)) errors.push(`${r.file}: repo ${r.name}: base cannot be the wtRoot`);
+    if (defaults?.wtRoot && samePath(r.base, defaults.wtRoot)) errors.push(`${r.file}: repo ${r.name}: base cannot be the wtRoot`);
   }
-  if (!repos.length && !errors.length) warnings.push(`${dir}: no project files yet`);
-  if (errors.length || !defaults) throw new ProfileError(`Invalid profiles:
-${errors.join("\n")}`);
+  if (!repos.length && !errors.length && !wtRootErrors.length) warnings.push(`${dir}: no project files yet`);
+  return {
+    dir,
+    defaults: defaults?.wtRoot ? defaults : null,
+    repos,
+    errors: errors.map(maskText),
+    linked,
+    wtRootErrors: wtRootErrors.map(maskText),
+    warnings,
+    uses
+  };
+}
+function loadProfiles(home) {
+  const { dir, defaults, repos, errors, wtRootErrors, warnings } = readProfiles(home);
+  const problems = [...wtRootErrors, ...errors];
+  if (problems.length || !defaults) throw new ProfileError(`Invalid profiles:
+${problems.join("\n")}`);
   return { home, dir, defaults, repos, warnings };
 }
 function findRepo(profiles, name) {
@@ -28369,7 +28513,7 @@ function helper() {
     options: { cwd: system, windowsHide: true, timeout: 3e5, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } }
   };
 }
-function refusal(text) {
+function refusal2(text) {
   const said = text.trim();
   if (!/^[a-zA-Z0-9 (),-]{1,100}$/.test(said)) return "Windows PowerShell could not run the delete step, or it was stopped";
   if (/Win32 32\b/.test(said)) return "a program has the folder or a file in it open: close it, then try again";
@@ -28385,7 +28529,7 @@ function addFileIds(root, target, entries) {
   const r = spawnSync3(host, args, { ...options, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, input: JSON.stringify({ root, target, identify: true, entries }) + "\n" });
   const [system, ...ids] = String(r.stdout ?? "").trim().split(/\r?\n/);
   if (r.status !== 0 || system !== "NTFS" && (system !== "ReFS" || ids.length !== entries.length || !ids.every((id) => /^[0-9a-f]{32}$/.test(id)))) {
-    throw new Error(refusal(String(r.stderr ?? "")));
+    throw new Error(refusal2(String(r.stderr ?? "")));
   }
   if (system === "NTFS") ntfs.add(volume);
   else entries.forEach((entry, i) => {

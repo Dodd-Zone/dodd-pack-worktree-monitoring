@@ -57,6 +57,15 @@ helper's active account, and the land stops when it is not the repository's
 The Stop hook, the git guard and the MCP Worktrees tools find canonical
 repositories through the private machine registry as well as legacy profiles.
 
+The `remote-heads` job (every 10 minutes) reads the same profiles and watches
+each repository whose `baseRef` is `<remote>/stage`. It names a repository that
+has no local clone binding. A file that cannot be read or is invalid is named
+with the reason, the other repositories are still watched, and the run fails.
+With invalid defaults only repositories with their own `baseRef` can be on
+`stage`. The job does not need `wtRoot`. In a workspace where nothing uses
+Worktrees (no defaults, profile or project that opts in) a broken project file
+is named and the run succeeds.
+
 The following legacy profile layout remains readable.
 
 Repository configuration belongs to each project. Shared worktree defaults
