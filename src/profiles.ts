@@ -270,7 +270,7 @@ function refusal(home: string, relative: string, isPrivate = false): string {
   if (isPrivate && data && typeof data === "object") data = Object.fromEntries(Object.entries(data).filter(([k]) => k in MachineRegistrySchema.shape));
   const parsed = schema.safeParse(data);
   if (parsed.success) return `${relative}: refused by the core`;
-  if (!isPrivate) return formatZod(relative, parsed.error as z.ZodError);
+  if (!isPrivate) return formatZod(relative, parsed.error as unknown as z.ZodError);
   const fields = parsed.error.issues.flatMap((i) => {
     const at = i.path.map(String);
     const keys = (i as { keys?: string[] }).keys;
