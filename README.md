@@ -241,7 +241,7 @@ node bin/wt.mjs help             # the command from source
 
 `src/` holds the worktree engine, which started as a copy of the core's `services/wt`; the pack owns
 it now. The pack supports the cores in `host.core` of [`dodd.pack.yaml`](dodd.pack.yaml), now
-0.60 up to 0.66. CI runs the same steps against core v0.60.0, v0.61.0 and v0.66.0 on Linux and Windows with Node 24 and 26.
+0.60 up to 0.66. CI runs the same steps against the oldest and the newest of them, on Linux and Windows with Node 24 and 26.
 
 Changes go to the `stage` branch through pull requests. Each PR adds a changelog fragment,
 `changelog/unreleased/<YYYY-MM-DD>-<slug>.md` (see `changelog/unreleased/README.md`), and never
