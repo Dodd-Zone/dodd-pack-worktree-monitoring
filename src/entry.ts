@@ -7,17 +7,16 @@
 //   wt hook-verify [--home <ws>] <path>          what the Stop hook runs per worktree: verify --quick
 //                                                --if-changed --json with only the owner-approved commands
 //   wt checks [--observe] [--json] [--home <ws>] every profiled repo's resolved commands, and with
-//                                                --observe record them for the Review page (core 0.52)
+//                                                --observe record them for the Review page
 //
 // The core runs it with DODD_CORE_ROOT set (dodd wt, the Stop hook shim); the
 // bundle registers the core's tsx before anything loads (scripts/build.mjs).
-// hook-stop loads src/verify-hook.mjs as its own file rather than bundling it:
-// that module runs its own main() when it is the started script.
 
 import { main as cli } from "./cli.ts";
 import { runScan } from "./scan.ts";
 import { checksOf } from "./pin.ts";
 import { verify } from "./verify.ts";
+import { decide, type StopInput } from "./verify-hook.ts";
 import { context } from "./wt.ts";
 
 const EXTRA_HELP = `
@@ -90,7 +89,7 @@ export async function main(argv: string[], out = (s: string) => console.log(s), 
   if (cmd === "hook-stop") {
     // Fail open: a problem in the hook never blocks the session.
     if (process.env.DODD_VERIFY_ON_STOP === "0") return 0;
-    let input: unknown;
+    let input: StopInput;
     try {
       input = JSON.parse((await readStdin()) || "{}");
     } catch (e) {
@@ -98,9 +97,7 @@ export async function main(argv: string[], out = (s: string) => console.log(s), 
       return 0;
     }
     try {
-      const hookUrl = new URL("../src/verify-hook.mjs", import.meta.url).href;
-      const hook = (await import(hookUrl)) as { decide: (input: unknown, env: NodeJS.ProcessEnv) => unknown };
-      const decision = hook.decide(input, process.env);
+      const decision = decide(input);
       if (decision) process.stdout.write(JSON.stringify(decision));
     } catch (e) {
       err(`dodd verify-hook: ${(e as Error).message}; allowed`);

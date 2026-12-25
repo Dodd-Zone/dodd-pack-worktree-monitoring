@@ -64,13 +64,12 @@ export const { ghEnvFor, parseGhAccounts } = ghAccounts;
 export const { stateDirOf } = legacyNames;
 export const { activeHold } = notices;
 export const { gitInfo, isSessionId, listPresence, patchPresence, presenceDir, presenceFile, presenceState, readPresence, touchPresence } = presence;
-export const { readMachineRegistry, readProjectDocuments } = projectIdentity;
+export const { readMachineRegistry, readProjectDocuments, ProjectManifestSchema, MachineRegistrySchema } = projectIdentity;
 export const { redactLocal } = redact;
 export const { findProject, loadTaskSettings, openTaskStore } = tasks;
 export const { askDecision, listDecisions } = decisions;
 
-// Protected activation (core 0.52 and later): the Stop-hook check pin. A core without the package
-// (core 0.51) has none, and the pack then behaves as before (0.3.0; docs/worktrees.md, "Pinned checks").
+// Protected activation: the Stop-hook check pin (docs/worktrees.md, "Pinned checks").
 export interface CheckCommand { label: string; command: string }
 export type CheckPin =
   | { run: true; commands: CheckCommand[]; state: "match" | "differs"; digest: string }
@@ -79,23 +78,14 @@ export interface ActivationApi {
   observeCheck(ws: string, args: { key: string; commands: CheckCommand[] }): { recorded: boolean; state: "match" | "differs" | "new" | "invalid" };
   approvedCheck(ws: string, args: { key: string; commands: CheckCommand[] }): CheckPin;
 }
-export interface ActivationLoad {
-  /** The check API, when the core has the package and it loads. */
-  api: ActivationApi | null;
-  /**
-   * Why a package that IS there could not be used (an import error, a changed export shape): the Stop hook then runs
-   * nothing in pinned mode. null when the core has no activation package at all, which is the old behaviour.
-   */
-  unusable: string | null;
-}
+/** The check API, or why it could not be used. */
+export type ActivationLoad = { api: ActivationApi; unusable: null } | { api: null; unusable: string };
 
-/** Look for protected activation in a core checkout. Absent is not the same as broken: only absent means "an older core". */
+/** Load protected activation from a core checkout. Without it (missing, an import error, a changed export shape) the Stop hook runs nothing. */
 export async function loadActivationFrom(root: string): Promise<ActivationLoad> {
   const dir = path.join(root, "packages", "activation");
-  const manifestFile = path.join(dir, "package.json");
-  if (!fs.existsSync(manifestFile)) return { api: null, unusable: null };
   try {
-    const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8")) as { exports?: Record<string, string | { default?: string }> };
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { exports?: Record<string, string | { default?: string }> };
     const entry = manifest.exports?.["."];
     const target = typeof entry === "string" ? entry : entry?.default;
     if (typeof target !== "string") return { api: null, unusable: "packages/activation exports no entry point" };
@@ -106,7 +96,5 @@ export async function loadActivationFrom(root: string): Promise<ActivationLoad> 
     return { api: null, unusable: `packages/activation could not be loaded: ${(e as Error).message.split("\n")[0]}` };
   }
 }
-const loaded = await loadActivationFrom(coreRoot);
-export const activation = loaded.api;
-export const activationUnusable = loaded.unusable;
+export const activationLoad = await loadActivationFrom(coreRoot);
 

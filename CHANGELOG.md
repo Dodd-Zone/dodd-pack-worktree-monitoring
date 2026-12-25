@@ -4,6 +4,23 @@ Worktrees pack (`Dodd-Zone/dodd-pack-worktree-monitoring`). Each release has its
 
 ## Unreleased
 
+## 0.5.0 (2026-12-25)
+
+- **Added:** The dashboard provider gives each worktree's facts, so a core can show a project's worktrees.
+- **Changed:** Cleanup keeps more kinds of unsaved work, and a removal that stopped halfway can be finished — also on ReFS, on a volume mounted as a folder, and with packages installed in the folder.
+- **Fixed:** Cleanup removes only what it should, and all of it — `dodd wt cleanup` keeps worktrees that are locked in Git or that Dodd did not make, and removes folders with very long file names completely instead of leaving half behind.
+- **Fixed:** Cleanup keeps what it cannot judge, and a wrong option stops the command — `dodd wt cleanup` keeps worktrees with files whose names Git cannot show and commits only their own log knows, and `create`, `land` and `cleanup` refuse options they do not have.
+- **Fixed:** The Worktrees guide is shorter and says what the tools do today.
+- **Fixed:** Landing never loses work — `dodd wt land` stops, with nothing changed or pushed, before it would drop someone else's commit, a change made in a merge or a local ignored file. It also refuses the base branch, the default branch and the protected ones.
+- **Fixed:** Paths through a symbolic link or a junction work — `dodd wt` recognizes a clone, a worktree root and a protected checkout that a profile names through a link, and a protected one is protected.
+- **Fixed:** The stage watcher now watches repositories set up in a version 1 project.yaml, and reports profile files it cannot read.
+- **Fixed:** The Stop hook checks only the worktrees of its own session — a new worktree at the path of a removed one no longer holds up the session that had the old one.
+- **Fixed:** Five small repairs for worktrees — a file saved while `dodd wt cleanup` runs keeps the worktree with its links, the undo command works with a space in the path, a missing folder names `git worktree repair` first, a folder in `copy` no longer stops `dodd wt create`, and `dodd wt land` says when it puts a commit back.
+
+### Upgrade notes
+
+See `changelog/0.5.0.md` for the steps (Before, Automatic, After, Optional, Verify).
+
 ## 0.4.7 (2026-12-24)
 
 - **Changed:** Support Dodd 0.66.x — host.core is >=0.60.0 <0.67.0. The minimum core version is unchanged.

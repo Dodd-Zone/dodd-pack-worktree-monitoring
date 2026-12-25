@@ -24,6 +24,10 @@ export interface LinkScan {
   links: string[];
   /** The links `lstat` shows as plain folders (volume junctions, mount points): removed with rmdir. */
   opaque: string[];
+  /** Folders in the worktree that are a repository or a worktree of their own (they hold a `.git`, or are a bare repository). Git deletes them with it. */
+  repos: string[];
+  /** Windows: names in one folder that differ only in case. Git sees one of the files and says nothing about the other. */
+  twins: string[];
   /** Set when the worktree could not be scanned completely; the caller must keep it. */
   error?: string;
 }
@@ -34,13 +38,16 @@ export interface ScanOptions {
   platform?: NodeJS.Platform;
 }
 
-/** Whether a path is itself a symlink or a junction `lstat` can see (never follows it). */
+/** Whether a path is itself a symlink or a junction `lstat` can see (never follows it). Throws when `lstat` cannot say. */
 export function isLink(file: string): boolean {
-  try {
-    return fs.lstatSync(file).isSymbolicLink();
-  } catch {
-    return false;
-  }
+  return fs.lstatSync(file).isSymbolicLink();
+}
+
+/** Whether a folder is a link, also one that `lstat` shows as a plain folder (see above). Throws when it can't be told. */
+export function isLinkedFolder(dir: string): boolean {
+  if (isLink(dir)) return true;
+  const name = path.basename(dir).toLowerCase();
+  return fs.readdirSync(path.dirname(dir), { withFileTypes: true }).some((ent) => ent.name.toLowerCase() === name && ent.isSymbolicLink());
 }
 
 /** Paths Git tracks as symlinks (mode 120000), relative to the worktree; null when Git cannot say. */
@@ -55,17 +62,35 @@ function trackedSymlinks(root: string, env?: NodeJS.ProcessEnv): Set<string> | n
   return out;
 }
 
+/** Git's own test for a repository folder: HEAD, objects and refs. A bare repository has no `.git` that would name it. */
+function isGitDirectory(entries: fs.Dirent[]): boolean {
+  const names = new Set(entries.map((ent) => ent.name.toLowerCase()));
+  return names.has("head") && names.has("objects") && names.has("refs");
+}
+
 /** Every symlink and junction under `root`, found without following any link. */
 export function findLinks(root: string, opts: ScanOptions = {}): LinkScan {
   const links: string[] = [];
   const opaque: string[] = [];
+  const repos: string[] = [];
+  const twins: string[] = [];
+  const windows = (opts.platform ?? process.platform) === "win32";
   const stack = [root];
+  let dir = root;
   try {
     while (stack.length) {
-      const dir = stack.pop() as string;
-      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      dir = stack.pop() as string;
+      // A folder with read but no search rights can be listed, but nothing in it can be looked at.
+      fs.accessSync(dir, fs.constants.R_OK | fs.constants.X_OK);
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      if (path.basename(dir).toLowerCase() !== ".git" && isGitDirectory(entries)) repos.push(path.relative(root, dir).split(path.sep).join("/") || ".");
+      const seen = new Set<string>();
+      for (const ent of entries) {
         const file = path.join(dir, ent.name);
         const rel = path.relative(root, file).split(path.sep).join("/");
+        if (windows && seen.has(ent.name.toLowerCase())) twins.push(rel);
+        seen.add(ent.name.toLowerCase());
+        if (dir !== root && ent.name.toLowerCase() === ".git") repos.push(path.posix.dirname(rel));
         if (ent.isSymbolicLink()) {
           links.push(rel);
           if (!isLink(file)) opaque.push(rel);
@@ -77,26 +102,44 @@ export function findLinks(root: string, opts: ScanOptions = {}): LinkScan {
       }
     }
   } catch (error) {
-    return { links, opaque, error: (error as Error).message };
+    const code = (error as NodeJS.ErrnoException).code;
+    const where = path.relative(root, dir).split(path.sep).join("/") || "the folder itself";
+    return { links, opaque, repos, twins, error: code === "EACCES" || code === "EPERM" ? `can't be read: ${where} (${code})` : (error as Error).message };
   }
   links.sort();
-  if (!links.length) return { links, opaque };
+  repos.sort();
+  if (!links.length) return { links, opaque, repos, twins };
   // A symlink the repo commits is Git's own: it removes it as a link on every platform, and
   // unlinking it here would only make the worktree dirty. On Windows a committed symlink is
   // not handled (it needs core.symlinks and was never tested), so the worktree is kept.
   const tracked = trackedSymlinks(root, opts.env);
-  if (tracked === null) return { links, opaque, error: "could not list the symlinks Git tracks" };
+  if (tracked === null) return { links, opaque, repos, twins, error: "could not list the symlinks Git tracks" };
   const committed = links.filter((l) => tracked.has(l));
-  if ((opts.platform ?? process.platform) === "win32" && committed.length) {
-    return { links, opaque, error: `contains a committed symlink on Windows (${committed.slice(0, 3).join(", ")}); remove it by hand` };
+  if (windows && committed.length) {
+    return { links, opaque, repos, twins, error: `contains a committed symlink on Windows (${committed.slice(0, 3).join(", ")}); remove it by hand` };
   }
-  return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)) };
+  return { links: links.filter((l) => !tracked.has(l)), opaque: opaque.filter((l) => !tracked.has(l)), repos, twins };
+}
+
+/** Why a worktree with these repositories or worktrees inside is kept, or null when there are none. */
+export function holdsRepos(repos: string[]): string | null {
+  return repos.length ? `another repository or worktree lies inside: ${repos.slice(0, 3).join(", ")}${repos.length > 3 ? `, and ${repos.length - 3} more` : ""}` : null;
+}
+
+export interface RemoveOptions extends ScanOptions {
+  /**
+   * Asked after the scan and before the first link goes, where a reason to stop keeps every link, and once more after
+   * the last one. A repository inside stops it at both points too.
+   */
+  before?: () => string | null;
 }
 
 export interface LinkRemoval {
   ok: boolean;
   /** The links removed as links. */
   removed: string[];
+  /** Why it stopped. Nothing but the links in `removed` was touched. */
+  stopped?: string;
   /** One line per problem: the link, and why it stayed. */
   problems: string[];
 }
@@ -104,19 +147,22 @@ export interface LinkRemoval {
 /**
  * Scan now and remove every link as a link. Run it as the last step before Git removes the
  * worktree, every time (also when an earlier scan found nothing): a link made since is caught
- * here. A path that stopped being a link is never removed (`unlink` refuses a folder, and
- * `rmdir` a folder with content), and a fresh scan afterwards must find nothing left.
+ * here. Each link is looked at once more right before it goes: a path that stopped being a link is
+ * not removed (`rmdir` refuses a folder with content), and a fresh scan afterwards must find nothing left.
  */
-export function removeLinks(root: string, opts: ScanOptions = {}): LinkRemoval {
+export function removeLinks(root: string, opts: RemoveOptions = {}): LinkRemoval {
   const scan = findLinks(root, opts);
   if (scan.error) return { ok: false, removed: [], problems: [scan.error] };
+  const stopped = holdsRepos(scan.repos) ?? opts.before?.();
+  if (stopped) return { ok: false, removed: [], problems: [], stopped };
   const problems: string[] = [];
   const removed: string[] = [];
   for (const rel of scan.links) {
     const file = path.join(root, ...rel.split("/"));
     try {
       if (scan.opaque.includes(rel)) fs.rmdirSync(file);
-      else fs.unlinkSync(file);
+      else if (isLink(file)) fs.unlinkSync(file);
+      else throw new Error("it is no longer a link");
       removed.push(rel);
     } catch (error) {
       problems.push(`${rel}: ${(error as Error).message}`);
@@ -125,5 +171,7 @@ export function removeLinks(root: string, opts: ScanOptions = {}): LinkRemoval {
   const left = findLinks(root, opts);
   if (left.error) problems.push(`rescan failed: ${left.error}`);
   for (const rel of left.links) if (!problems.some((p) => p.startsWith(`${rel}:`))) problems.push(`${rel}: still a link`);
-  return { ok: problems.length === 0, removed, problems };
+  // Removing thousands of links takes time: a repository can have appeared meanwhile, and Git would delete it.
+  const late = problems.length ? null : holdsRepos(left.repos) ?? opts.before?.();
+  return late ? { ok: false, removed, problems, stopped: late } : { ok: problems.length === 0, removed, problems };
 }

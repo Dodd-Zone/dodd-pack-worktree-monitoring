@@ -1,10 +1,10 @@
 schema: dodd.pack/1
 id: worktree-monitoring
-version: 0.4.7
+version: 0.5.0
 label: Worktrees
-description: The `dodd wt` command (create, list, status, verify, land, cleanup), the Stop-hook verify, the Worktrees page with brief rows and task chips, the weekly worktree health report and the stage watcher.
+description: The `dodd wt` command (create, list, status, verify, land, cleanup), the Stop-hook verify, the Worktrees page with rows in the brief and the state on tasks and project pages, the weekly worktree health report and the stage watcher.
 packApi: 1
-# The MCP tools need the core's tool dispatcher and grants. Tested on core 0.60.0, a 0.61 development build and 0.63.0.
+# The MCP tools need the core's tool dispatcher and grants. CI tests both ends of host.core.
 # The upper bound stays below 0.67 because the engine reads core modules (x-core-internals).
 host:
   core: ">=0.60.0 <0.67.0"
@@ -14,13 +14,13 @@ requires:
   # minimal set): the gh switch and the per-owner gh account map. Names, never values.
   secrets: [DODD_WT_GH, DODD_GH_ACCOUNTS]
 contributions:
-  # `dodd wt` (src/entry.ts bundled). hook-stop loads the hook logic from src/.
-  - { id: wt, type: command, entry: dist/wt.mjs, files: [src/verify-hook.mjs, src/is-main.mjs, dist/windows/] }
+  # `dodd wt` (src/entry.ts bundled).
+  - { id: wt, type: command, entry: dist/wt.mjs, files: [dist/windows/] }
   - { id: worktrees-provider, type: provider, entry: dist/provider.cjs }
   - { id: worktrees, type: page, entry: modules/worktrees/dodd.module.yaml }
   - { id: worktree-scan, type: job, entry: modules/worktrees/jobs/worktree-scan/config.yaml, files: [dist/wt.mjs] }
   - { id: worktree-health, type: job, entry: modules/worktrees/jobs/worktree-health/config.yaml, files: [dist/wt.mjs, dist/index.mjs] }
-  - { id: remote-heads, type: job, entry: modules/worktrees/jobs/remote-heads/config.yaml }
+  - { id: remote-heads, type: job, entry: modules/worktrees/jobs/remote-heads/config.yaml, files: [dist/index.mjs] }
   # MCP tools (served by core 0.51 and later). Each needs its own owner grant
   # and the pack's task.get grant, whose projects scope every git and task lookup. No wt_land.
   # files lists the handler's folder (dist/), as core 0.51 requires, so the whole bundle set is hashed.
@@ -45,7 +45,7 @@ x-core-internals:
     - "@dodd/core-lib/redact-local"
     - "@dodd/tasks"
     - "@dodd/tasks/decisions"
-    # Core 0.52 and later, loaded only when the checkout has it (src/core.ts). observeCheck and approvedCheck.
+    # observeCheck and approvedCheck.
     - "@dodd/activation"
   reads: [project documents, machine registry, gh accounts, notices, tasks, decisions, presence, activation state (the approved check lists, read-only)]
   writes: [tasks, decisions, presence, activity, pack scan file, activation requests (observed check commands, no authority)]

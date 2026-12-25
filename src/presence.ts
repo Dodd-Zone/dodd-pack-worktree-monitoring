@@ -9,8 +9,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { stateDirOf } from "./core.ts";
-import { gitInfo, isSessionId, patchPresence, readPresence } from "./core.ts";
+import { gitInfo, isSessionId, patchPresence, readPresence, stateDirOf } from "./core.ts";
 import { callerSession } from "./records.ts";
 
 /** landed[] keeps the newest this many, deduped by PR URL. */

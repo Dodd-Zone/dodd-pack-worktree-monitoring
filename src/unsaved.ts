@@ -1,0 +1,171 @@
+// Work that `git status` does not show and `git worktree remove` does not ask about: files Git
+// ignores, a stash made on the worktree's branch, a commit that only its own log knows, and a rebase or
+// merge that is not finished.
+import fs from "node:fs";
+import path from "node:path";
+import { git, gitOut, gitStatus } from "./exec.ts";
+import type { RepoProfile } from "./profiles.ts";
+
+/**
+ * Ignored folders that tools fill and can fill again. People use most of these names too, so one counts only when
+ * the ignore rule names it: `private/out` below an ignored `private` can be anybody's work.
+ */
+const REBUILT = new Set([
+  "node_modules", "dist", "build", "out", "target", "coverage", ".cache", ".next", ".nuxt", ".svelte-kit", ".turbo", ".vite",
+  ".parcel-cache", ".nyc_output", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv", ".gradle",
+  ".playwright-mcp", "test-results", "playwright-report",
+]);
+const rebuiltFolder = (name: string) => REBUILT.has(name.toLowerCase()) || /^\.next-/i.test(name);
+/** Names that only a tool gives a folder: these count inside another ignored folder too. */
+const TOOL_ONLY = new Set(["node_modules", "__pycache__"]);
+/** Whether an ignore rule names this folder itself: `out`, `/app/out/` or `[Oo]ut` does, `private/*` does not. */
+function ruleNames(pattern: string, name: string): boolean {
+  const last = pattern.toLowerCase().replace(/\/$/, "").split("/").pop()!.replace(/\[([a-z])\1\]/g, "$1");
+  return last === name.toLowerCase() || (/^\.next-/i.test(name) && last.startsWith(".next"));
+}
+
+/**
+ * The folders of `rels` that tools can fill again, by the rule that ignores each one. Not one in a folder where any
+ * name is ignored (`mine/*` beside `out/`): what lies there is private, whatever it is called.
+ */
+function rebuiltByRule(dir: string, rels: string[], longNames: string[], env: NodeJS.ProcessEnv): Set<string> {
+  const out = new Set<string>();
+  const anyName = (rel: string) => path.posix.join(path.posix.dirname(rel), "dodd-wt-any-name/");
+  const named = rels.filter((rel) => rebuiltFolder(path.posix.basename(rel)));
+  if (!named.length) return out;
+  const r = git(dir, [...longNames, "check-ignore", "-v", "-z", "--stdin"], env, named.flatMap((rel) => [rel, anyName(rel)]).join("\0") + "\0");
+  if (r.code !== 0) return out;
+  const fields = r.stdout.split("\0"); // source, line, pattern, path
+  const rule = new Map<string, string>();
+  for (let i = 0; i + 3 < fields.length; i += 4) if (!fields[i + 2]!.startsWith("!")) rule.set(fields[i + 3]!, fields[i + 2]!);
+  for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path.posix.basename(rel))) out.add(rel);
+  return out;
+}
+const rebuiltFile = (name: string) => /\.(tsbuildinfo|pyc)$/i.test(name) || /^(\.ds_store|thumbs\.db|desktop\.ini|\.eslintcache)$/i.test(name);
+
+/** Whether `wt create` put this file there and nobody changed it since: the original is still in its place. */
+function unchangedCopy(repo: Pick<RepoProfile, "base" | "copy">, dir: string, rel: string): boolean {
+  const file = path.resolve(dir, rel);
+  return repo.copy.some((cp) => {
+    if (path.relative(path.resolve(dir, cp.to), file) !== "") return false;
+    try {
+      return fs.readFileSync(path.resolve(repo.base, cp.from)).equals(fs.readFileSync(file));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Ignored files that would be lost with the worktree, and the ignored folders that may go because tools fill them again.
+ * `links` are its links, relative with `/`: losing one loses nothing.
+ */
+export function ignoredFiles(repo: Pick<RepoProfile, "base" | "copy">, dir: string, links: string[], longNames: string[], env: NodeJS.ProcessEnv): { reason: string | null; rebuilt: string[] } {
+  const r = gitStatus(dir, [...longNames, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"], env);
+  if (r.out === null) return { reason: r.denied ? `can't be read: ${r.denied}` : "git state unreadable", rebuilt: [] };
+  const isLink = new Set(links);
+  const lost: string[] = [];
+  const rebuilt: string[] = [];
+  const entries = r.out.split("\0").filter((line) => line.startsWith("!! ")).map((line) => line.slice(3).replace(/\/$/, ""));
+  const byRule = rebuiltByRule(dir, entries, longNames, env);
+  const visit = (rel: string, folder: boolean): void => {
+    if (isLink.has(rel)) return;
+    const name = path.posix.basename(rel);
+    if (!folder) {
+      if (!rebuiltFile(name) && !unchangedCopy(repo, dir, rel)) lost.push(rel);
+      return;
+    }
+    if (TOOL_ONLY.has(name.toLowerCase()) || byRule.has(rel)) {
+      rebuilt.push(rel);
+      return;
+    }
+    for (const ent of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      if (!ent.isSymbolicLink()) visit(`${rel}/${ent.name}`, ent.isDirectory());
+    }
+  };
+  try {
+    for (const rel of entries) {
+      const info = fs.lstatSync(path.join(dir, rel), { throwIfNoEntry: false });
+      // Git names it and it can't be found: a name that is not UTF-8, for one. Then nobody can tell what would go.
+      if (!info) lost.push(rel);
+      else if (!info.isSymbolicLink()) visit(rel, info.isDirectory());
+    }
+  } catch (error) {
+    return { reason: `can't be read: its ignored files (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`, rebuilt };
+  }
+  return { reason: lost.length ? `ignored files that would be lost (${lost.length}): ${lost.slice(0, 3).join(", ")}${lost.length > 3 ? ", ..." : ""}` : null, rebuilt };
+}
+
+/** Stashes made on this branch, or on this commit without a branch. They outlive the worktree, but say its work is not done. */
+function stashReason(dir: string, common: string, branch: string | null, head: string | null, env: NodeJS.ProcessEnv): string | null {
+  const out = gitOut(dir, ["stash", "list", "--format=%P %gs"], env);
+  // With the stash or its log unreadable or damaged, Git says there is none.
+  let there = gitOut(dir, ["rev-parse", "--verify", "--quiet", "refs/stash"], env) !== null;
+  for (const file of ["refs/stash", "logs/refs/stash"]) {
+    try {
+      there = fs.readFileSync(path.join(common, file)).length > 0 || there;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return "can't be read: the stash";
+    }
+  }
+  if (out === null || (there && !out)) return "can't be read: the stash";
+  const mine = out.split(/\r?\n/).filter((line) => {
+    // "<parents> WIP on <branch>: <commit>" or "<parents> On <branch>: <message>"; without a branch "(no branch)".
+    const m = /^([0-9a-f]+)(?: [0-9a-f]+)* (?:WIP on|On) (\(no branch\)|[^:]+):/.exec(line);
+    // `git stash store` takes any message: then only the commit it was made on says whose it is.
+    return m && m[2] !== "(no branch)" ? m[2] === branch : line.split(" ")[0] === head;
+  });
+  return mine.length ? `stashed work from this branch (${mine.length}): git stash list` : null;
+}
+
+/**
+ * Commits that only the log of this worktree's HEAD knows, such as one made without a branch before going back to it.
+ * Git deletes that log with the worktree. What the branch's own log knows, or a rebase copied, does not count.
+ */
+function logReason(dir: string, admin: string, branch: string | null, env: NodeJS.ProcessEnv): string | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(admin, "logs", "HEAD"), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return "can't be read: the worktree's own log";
+    // A repository in the reftable format has no such file: ask Git, in the shape of a line of it.
+    const log = gitOut(dir, ["reflog", "show", "--format=0 %H x%x09%gs", "HEAD", "--"], env);
+    if (log === null) return "can't be read: the worktree's own log";
+    text = log;
+  }
+  const copied = /^(?:rebase(?: -i)?|pull\b.*) \((?:pick|squash|fixup|start|finish|reset)\)/;
+  const ids = new Set<string>();
+  for (const line of text.split("\n")) {
+    const m = /^[0-9a-f]+ ([0-9a-f]{40,64}) [^\t]*(?:\t(.*))?$/.exec(line);
+    if (m && !/^0+$/.test(m[1]!) && !copied.test(m[2] ?? "")) ids.add(m[1]!);
+  }
+  if (!ids.size) return null;
+  const known = branch ? gitOut(dir, ["reflog", "show", "--format=%H", `refs/heads/${branch}`], env) : "";
+  const input = [...ids, ...(known ?? "").split(/\r?\n/).filter(Boolean).map((id) => `^${id}`)].join("\n") + "\n";
+  // A commit Git has already cleared away cannot be lost any more: --ignore-missing.
+  const r = git(dir, ["rev-list", "--ignore-missing", "--stdin", "--not", "--all"], env, input);
+  if (r.code !== 0) return "can't be read: the commits in the worktree's own log";
+  const only = r.stdout.split(/\r?\n/).filter(Boolean);
+  return only.length ? `commits that only this worktree's log knows (${only.length}): keep them with git branch <name> ${only[0]!.slice(0, 12)}` : null;
+}
+
+/** What Git keeps in a worktree's own Git folder while one of these is not finished. */
+const UNFINISHED: [string, string][] = [
+  ["rebase-merge", "rebase"], ["rebase-apply", "rebase"], ["MERGE_HEAD", "merge"], ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"], ["sequencer", "cherry-pick or revert"], ["BISECT_LOG", "bisect"],
+];
+export function unfinished(admin: string): string | null {
+  const found = UNFINISHED.find(([name]) => fs.existsSync(path.join(admin, name)));
+  return found ? `a ${found[1]} is not finished` : null;
+}
+
+/** Why a worktree that Git calls clean still holds unsaved work, or null, and the ignored folders that may go. Reads only. */
+export function unsavedReason(
+  repo: Pick<RepoProfile, "base" | "copy">, e: { path: string; branch: string | null; head: string | null },
+  links: string[], longNames: string[], env: NodeJS.ProcessEnv,
+): { reason: string | null; rebuilt: string[] } {
+  const [admin, common] = (gitOut(e.path, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], env) ?? "").split(/\r?\n/);
+  if (!admin || !common) return { reason: "git state unreadable", rebuilt: [] };
+  const reason = unfinished(admin) ?? stashReason(e.path, common, e.branch, e.head, env) ?? logReason(e.path, admin, e.branch, env);
+  return reason ? { reason, rebuilt: [] } : ignoredFiles(repo, e.path, links, longNames, env);
+}

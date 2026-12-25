@@ -24,7 +24,7 @@ const check = (name, cond, detail = "") => {
 
 // ---- grouping against the real reasons (this pack's engine bundle: cleanupReasons)
 const { cleanupReasons, STALE_PR_DAYS } = await import(pathToFileURL(path.join(HERE, "..", "..", "dist", "index.mjs")).href);
-const base = { repo: "r", project: "P", path: "/w/r/x", kind: "wt", exists: true, prunable: false, branch: "feat/x", head: "abc", dirty: 0, unpushed: 0, upstream: "origin/feat/x", upstreamGone: false, mergedIntoBase: true, pr: null, task: null, session: null, harness: null, created: null, ageDays: 10, isProtected: false };
+const base = { repo: "r", project: "P", path: "/w/r/x", kind: "wt", exists: true, prunable: false, branch: "feat/x", head: "abc", dirty: 0, unpushed: 0, upstream: "origin/feat/x", upstreamGone: false, mergedIntoBase: true, pr: null, task: null, session: null, harness: null, created: null, ageDays: 10, isProtected: false, locked: null, notMadeHere: null };
 const NOW = new Date("2026-11-09T12:00:00Z");
 const daysAgo = (d) => new Date(NOW.getTime() - d * 86_400_000).toISOString();
 const cases = [
@@ -39,8 +39,13 @@ const cases = [
   ["no-pr", { mergedIntoBase: false, pr: null }],
   ["no-pr", { mergedIntoBase: false, pr: null, upstream: null }],
   ["pr-unknown", { mergedIntoBase: false, pr: undefined }],
+  ["after-pr", { mergedIntoBase: false, prHasHead: true, prIntoBase: false, pr: { number: 4, state: "MERGED", url: "u", baseRefName: "feat/lower" } }],
+  ["after-pr", { mergedIntoBase: false, prHasHead: true, prIntoBase: null, pr: { number: 4, state: "MERGED", url: "u" } }],
   ["missing", { exists: false }],
   ["unregistered", { kind: "unknown" }],
+  ["locked", { locked: "" }],
+  ["locked", { locked: "on a USB drive" }],
+  ["external", { notMadeHere: "no creation record" }],
   ["young", { ageDays: 1 }],
   ["other", { isProtected: true }],
 ];
@@ -107,17 +112,17 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dodd-wt-health-"));
   const sample = path.join(tmp, "project-layout");
   const project = path.join(sample, "content", "projects", "sample");
   fs.mkdirSync(project, { recursive: true });
-  fs.writeFileSync(path.join(sample, "content", "projects", "_defaults.yaml"), "baseRef: origin/stage\n");
+  fs.writeFileSync(path.join(sample, "content", "projects", "_defaults.yaml"), `wtRoot: ${JSON.stringify(path.join(tmp, "wt"))}\nbaseRef: origin/stage\n`);
   fs.writeFileSync(path.join(project, "project.yaml"), "project: APP\nrepos:\n  - name: app\n    base: /tmp/app\n    remote: example/app\n");
   const repos = watchedRepos(sample);
   check("remote-head watcher reads repository configuration from project folders", repos.length === 1 && repos[0].repo === "example/app" && repos[0].branch === "stage");
   const legacy = path.join(tmp, "legacy-layout", "profiles");
   fs.mkdirSync(legacy, { recursive: true });
-  fs.writeFileSync(path.join(legacy, "_defaults.yaml"), "baseRef: origin/stage\n");
+  fs.writeFileSync(path.join(legacy, "_defaults.yaml"), `wtRoot: ${JSON.stringify(path.join(tmp, "wt"))}\nbaseRef: origin/stage\n`);
   fs.writeFileSync(path.join(legacy, "APP.yaml"), "repos:\n  - name: app\n    base: /tmp/app\n    remote: example/app\n");
   check("remote-head watcher retains legacy profile support", watchedRepos(path.dirname(legacy)).length === 1);
   const entry = (name, remote) => `  - name: ${name}\n    base: /tmp/${name}\n    remote: ${remote}\n`;
-  fs.writeFileSync(path.join(legacy, "APP.yaml"), `repos:\n${entry("app", ["https://user:x", "github.com/example/app.git"].join("@"))}${entry("long", `https://github.com/example/${"a".repeat(2048)}`)}${entry("none", '""')}`);
+  fs.writeFileSync(path.join(legacy, "APP.yaml"), `repos:\n${entry("app", ["https://user:x", "github.com/example/app.git"].join("@"))}${entry("long", `https://github.com/example/${"a".repeat(2048)}`)}${entry("none", "not-a-repository")}`);
   check("remote-head watcher reads owner/name by the engine's rule", JSON.stringify(watchedRepos(path.dirname(legacy)).map((r) => r.repo)) === '["example/app"]');
 }
 try {

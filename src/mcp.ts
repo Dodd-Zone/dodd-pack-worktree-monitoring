@@ -13,14 +13,14 @@
 // core's task_update). wt_cleanup is a dry run unless confirm is true, and confirm needs the
 // confirm_token of a dry run that matches what would be removed now. Its candidates are the granted
 // repos' worktrees under the wt root (there is no `all`), and min_age_days can only raise the profile's
-// age floor. The engine writes each undo line to the ledger before it removes anything, removes every
+// age floor. A worktree that Git has locked, or that `wt create` has no record of, is never one. The engine writes each undo line to the ledger before it removes anything, removes every
 // link in the worktree (node_modules or any other) as a link without following it, and never forces a
 // removal.
 
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { readTasks, scanRows, type WtRow } from "./contract.ts";
-import { findRepo, loadProfiles, ownerRepo, ProfileError, samePath } from "./profiles.ts";
+import { findRepo, loadProfiles, ownerRepo, ProfileError, samePath, withoutLinks } from "./profiles.ts";
 import { needsOf } from "./provider.ts";
 import { scopeProfiles, setProjectScope } from "./scope.ts";
 import { cleanup, create, isUnder, resolveHome, status, WtError } from "./wt.ts";
@@ -46,7 +46,7 @@ function rowOf(r: WtRow) {
   };
 }
 
-/** What makes a worktree need someone: the dashboard's Today reasons plus the worktree's own loose ends. */
+/** What makes a worktree need someone: the reasons in the dashboard's brief plus the worktree's own loose ends. */
 export function reasonsOf(r: WtRow): string[] {
   const out = needsOf(r).map((a) => a.title.slice(a.title.indexOf(": ") + 2));
   if (r.dirty) out.push(`uncommitted ${r.dirty}`);
@@ -68,7 +68,7 @@ function wtList(home: string, a: Args) {
 }
 
 function wtStatus(home: string, a: Args) {
-  const target = path.resolve(String(a.path));
+  const target = withoutLinks(String(a.path));
   // Refuse before any git call: the path must be a scoped repo's base or lie under its worktree folder.
   const profiles = scopeProfiles(loadProfiles(home));
   const ok = profiles.repos.some((r) => samePath(target, r.base) || isUnder(target, path.join(profiles.defaults.wtRoot, r.name)));
@@ -138,6 +138,7 @@ function wtCleanup(home: string, a: Args) {
     min_age_days: r.minAgeDays,
     removable: r.removable.map((x) => ({ path: x.entry.path, branch: x.entry.branch, reason: x.ledger.reason, undo: x.ledger.undo, removed: x.removed, notes: x.notes })),
     kept: r.attention.map((x) => ({ path: x.entry.path, branch: x.entry.branch, reasons: x.reasons })),
+    ...(r.skipped.length ? { skipped: r.skipped } : {}),
     ...(r.dryRun ? { confirm_token: token } : {}),
     ...(r.dryRun && r.removable.length ? { next: "Show this to the user. Call again with confirm: true and this confirm_token only after they agree." } : {}),
   };

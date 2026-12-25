@@ -2,7 +2,8 @@
 // remote, and the quoted add-folder commands. The last part runs the commands on a throwaway
 // workspace with local bare remotes and a fake gh. Every token here is made up and joined from parts.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -351,6 +352,8 @@ else if (a[0] === "pr" && a[1] === "create" && val("--title") !== "refuse") {
     commit(folder("plain", "one"), "Add work");
     for (const args of [["land", folder("plain", "one")], ["land", folder("plain", "one"), "--json"]])
       assert(clean((await cli(...args)).text).replaceAll('\\"', '"').includes(`Pushed, but remote "https://${MASK}@example.com/team/plain.git" is not a GitHub owner/name`));
+    // The next clones have a feat/one of their own: wt land would rightly keep this one.
+    sh(remote, "update-ref", "-d", "refs/heads/feat/one");
     assert.equal((await cli("create", "readonly", "one")).code, 0);
     commit(folder("readonly", "one"), "Add work");
     const refused = clean((await cli("land", folder("readonly", "one"))).text);
@@ -363,9 +366,27 @@ else if (a[0] === "pr" && a[1] === "create" && val("--title") !== "refuse") {
     assert(refused.includes("git worktree add failed:") && refused.includes(last), refused);
     assert.equal((await cli("create", "app", "locked")).code, 0);
     sh(base("app"), "worktree", "lock", "--reason", `used by https://fixture:${PASS}@example.com/job`, folder("app", "locked"));
-    const { removable } = cleanup({ yes: true, minAgeDays: 0 });
-    const notes = clean(removable.find((r) => r.entry.branch === "feat/locked")!.notes.join("\n"));
-    assert(notes.includes("git worktree remove failed: ") && notes.includes(`used by https://${MASK}@example.com/job`), notes);
+    // A locked worktree is kept, and its lock reason is masked: as text, as JSON and over MCP.
+    const reason = `locked in Git: used by https://${MASK}@example.com/job`;
+    const request = JSON.stringify({ protocol: "dodd.tool-call/1", tool: "wt_cleanup", arguments: {}, grant: { projects: ["AA"] } });
+    const mcp = spawnSync(process.execPath, [fileURLToPath(new URL("../dist/mcp.mjs", import.meta.url))], { input: request, encoding: "utf8", windowsHide: true });
+    for (const shown of [(await cli("cleanup")).text, (await cli("cleanup", "--json")).out, mcp.stdout]) assert(clean(shown).includes(reason), shown);
+    // Git refuses a removal that cleanup started: it is locked after the last check, right before Git's own command.
+    assert.equal((await cli("create", "app", "late")).code, 0);
+    const real = childProcess.spawnSync;
+    childProcess.spawnSync = ((cmd: string, args: string[], options: object) => {
+      if (args?.includes("remove") && args.includes("worktree")) real("git", ["-C", base("app"), "worktree", "lock", "--reason", `taken by https://fixture:${PASS}@example.com/late`, folder("app", "late")], options);
+      return real(cmd, args, options);
+    }) as typeof real;
+    syncBuiltinESMExports();
+    try {
+      const { removable } = cleanup({ yes: true, minAgeDays: 0 });
+      const notes = clean(removable.find((r) => r.entry.branch === "feat/late")!.notes.join("\n"));
+      assert(notes.includes("git worktree remove failed: ") && notes.includes(`taken by https://${MASK}@example.com/late`), notes);
+    } finally {
+      childProcess.spawnSync = real;
+      syncBuiltinESMExports();
+    }
   });
 
   await test("a profile error that quotes the file is masked", () => {

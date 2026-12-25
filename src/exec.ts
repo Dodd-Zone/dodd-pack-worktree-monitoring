@@ -9,9 +9,10 @@ export interface RunResult {
   stderr: string;
 }
 
-export function run(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): RunResult {
+export function run(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}): RunResult {
   const r = spawnSync(cmd, args, {
     cwd: opts.cwd,
+    input: opts.input,
     env: opts.env ?? process.env,
     encoding: "utf8",
     windowsHide: true,
@@ -21,8 +22,19 @@ export function run(cmd: string, args: string[], opts: { cwd?: string; env?: Nod
   return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
-export function git(dir: string, args: string[], env?: NodeJS.ProcessEnv): RunResult {
-  return run("git", ["-C", dir, ...args], { env });
+export function git(dir: string, args: string[], env?: NodeJS.ProcessEnv, input?: string): RunResult {
+  return run("git", ["-C", dir, ...args], { env, input });
+}
+
+/**
+ * `git status`, which leaves out what it may not read, says so on stderr only and still exits 0. `denied` is that
+ * line, masked. Git speaks English here (LC_ALL), so that its words can be recognized.
+ */
+export function gitStatus(dir: string, args: string[], env: NodeJS.ProcessEnv = process.env): { out: string | null; denied?: string } {
+  const r = git(dir, args, { ...env, LC_ALL: "C" });
+  const line = r.stderr.split(/\r?\n/).find((l) => /permission denied|access is denied|not permitted|could not open|cannot open|failed to open|unable to (?:access|open|read)/i.test(l));
+  if (line) return { out: null, denied: maskText(line).replace(/^(?:warning|error|fatal): /, "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 200) };
+  return { out: r.code === 0 ? r.stdout : null };
 }
 
 /** git output, trimmed, or null on a non-zero exit. */
@@ -96,12 +108,7 @@ export function resetUserTokens(): void {
 export function gh(args: string[], env: NodeJS.ProcessEnv = process.env, cwd?: string): RunResult | null {
   const setting = env.DODD_WT_GH?.trim();
   if (setting === "off" || setting === "0") return null;
-  let routed: NodeJS.ProcessEnv;
-  try {
-    routed = ghEnvFor(args, env);
-  } catch {
-    routed = env;
-  }
+  const routed = ghEnvFor(args, env);
   const r = setting && /\.(m?js|cjs)$/.test(setting)
     ? run(process.execPath, [setting, ...args], { env: routed, cwd })
     : run(setting || "gh", args, { env: routed, cwd });
