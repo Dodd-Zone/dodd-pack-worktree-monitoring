@@ -27877,6 +27877,19 @@ function plainMerge(dir, commit, env) {
 function mergesWithChanges(dir, baseRef, env) {
   return lines(gitOut(dir, ["rev-list", "--merges", `${baseRef}..HEAD`], env)).filter((commit) => !plainMerge(dir, commit, env));
 }
+function byAuthor(dir, revs, env) {
+  const r = git(dir, ["-c", "log.showSignature=false", "log", "--no-merges", "--ignore-missing", "--stdin", "-z", "--format=%H%n%an%n%ae%n%at%n%B"], env, revs.join("\n") + "\n");
+  const found = /* @__PURE__ */ new Map();
+  for (const entry of r.code === 0 ? r.stdout.split("\0").filter(Boolean) : []) {
+    const end = entry.indexOf("\n");
+    found.set(entry.slice(end), [...found.get(entry.slice(end)) ?? [], entry.slice(0, end)]);
+  }
+  return found;
+}
+function movedOnly(dir, own2, theirs, env) {
+  const tree = gitOut(dir, ["rev-parse", "--verify", "--quiet", `${theirs}^{tree}`], env);
+  return tree !== null && gitOut(dir, ["merge-tree", "--write-tree", `--merge-base=${own2}^`, `${theirs}^`, own2], env) === tree;
+}
 function remoteBranch(dir, remoteName, branch, baseRef, env) {
   const tip = gitOut(dir, ["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteName}/${branch}`], env);
   if (!tip) return null;
@@ -27884,7 +27897,13 @@ function remoteBranch(dir, remoteName, branch, baseRef, env) {
   const input2 = [tip, "^HEAD", `^${baseRef}`, ...log.map((id) => `^${id}`)].join("\n") + "\n";
   const r = git(dir, ["rev-list", "--ignore-missing", "--stdin"], env, input2);
   const unseen = r.code === 0 ? lines(r.stdout).filter((commit) => gitOut(dir, ["rev-parse", "--verify", "--quiet", `${commit}^2`], env) === null || !plainMerge(dir, commit, env)) : [tip];
-  return { tip, unseen };
+  if (!unseen.length) return { tip, unseen };
+  const own2 = byAuthor(dir, ["HEAD", ...log, `^${baseRef}`], env);
+  const copies = /* @__PURE__ */ new Set();
+  for (const [key, commits] of byAuthor(dir, input2.trim().split("\n"), env)) {
+    for (const commit of commits) if (own2.get(key)?.some((mine) => movedOnly(dir, mine, commit, env))) copies.add(commit);
+  }
+  return { tip, unseen: unseen.filter((commit) => !copies.has(commit)) };
 }
 function inPlace(dir, rel) {
   for (let end = rel.indexOf("/"); ; end = rel.indexOf("/", end + 1)) {

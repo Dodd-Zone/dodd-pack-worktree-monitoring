@@ -195,8 +195,9 @@ with nothing changed or pushed. The message names the command that goes on from 
 | the base has moved and the rebase would write over an ignored local file, or delete it | move the file out of the worktree |
 
 What you replaced yourself, with an amend, a squash or a rebase, does not stop it. Neither does a merge
-exactly as Git makes it, such as one from "Update branch" on GitHub. To tell a merge like that, Git 2.35
-or newer is needed; with an older one, a branch with a merge commit stops when the base has moved.
+exactly as Git makes it, or your own commits moved onto the base, such as by "Update branch" on GitHub.
+To tell a merge like that, Git 2.35 or newer is needed; with an older one, a branch with a merge commit
+stops when the base has moved. To tell moved commits, Git 2.40 or newer is needed; an older one stops.
 
 ## Add the folder to the session
 

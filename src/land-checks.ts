@@ -29,6 +29,26 @@ export function mergesWithChanges(dir: string, baseRef: string, env: NodeJS.Proc
   return lines(gitOut(dir, ["rev-list", "--merges", `${baseRef}..HEAD`], env)).filter((commit) => !plainMerge(dir, commit, env));
 }
 
+/** The commits without the merges, by what a rebase keeps: author, date and message. */
+function byAuthor(dir: string, revs: string[], env: NodeJS.ProcessEnv): Map<string, string[]> {
+  const r = git(dir, ["-c", "log.showSignature=false", "log", "--no-merges", "--ignore-missing", "--stdin", "-z", "--format=%H%n%an%n%ae%n%at%n%B"], env, revs.join("\n") + "\n");
+  const found = new Map<string, string[]>();
+  for (const entry of r.code === 0 ? r.stdout.split("\0").filter(Boolean) : []) {
+    const end = entry.indexOf("\n");
+    found.set(entry.slice(end), [...(found.get(entry.slice(end)) ?? []), entry.slice(0, end)]);
+  }
+  return found;
+}
+
+/**
+ * Whether `theirs` is exactly what Git makes of `own` when it moves it onto the parent of `theirs`: the same files, byte for byte.
+ * A patch ID would not do, it leaves out the place in the file. Git before 2.40 fails here: then it counts as another commit.
+ */
+function movedOnly(dir: string, own: string, theirs: string, env: NodeJS.ProcessEnv): boolean {
+  const tree = gitOut(dir, ["rev-parse", "--verify", "--quiet", `${theirs}^{tree}`], env);
+  return tree !== null && gitOut(dir, ["merge-tree", "--write-tree", `--merge-base=${own}^`, `${theirs}^`, own], env) === tree;
+}
+
 /**
  * The branch as it is on the remote, and the commits there that this branch never had: someone else's, which a forced
  * push would erase. What the branch's own log knows was here once and was replaced here, by an amend or a rebase.
@@ -41,7 +61,14 @@ export function remoteBranch(dir: string, remoteName: string, branch: string, ba
   const r = git(dir, ["rev-list", "--ignore-missing", "--stdin"], env, input);
   // The button "Update branch" on GitHub adds a merge of the base: that one may go.
   const unseen = r.code === 0 ? lines(r.stdout).filter((commit) => gitOut(dir, ["rev-parse", "--verify", "--quiet", `${commit}^2`], env) === null || !plainMerge(dir, commit, env)) : [tip];
-  return { tip, unseen };
+  if (!unseen.length) return { tip, unseen };
+  // The button "Update with rebase" on GitHub moves this branch's commits onto the base: such a copy may go too.
+  const own = byAuthor(dir, ["HEAD", ...log, `^${baseRef}`], env);
+  const copies = new Set<string>();
+  for (const [key, commits] of byAuthor(dir, input.trim().split("\n"), env)) {
+    for (const commit of commits) if (own.get(key)?.some((mine) => movedOnly(dir, mine, commit, env))) copies.add(commit);
+  }
+  return { tip, unseen: unseen.filter((commit) => !copies.has(commit)) };
 }
 
 /** What stands where a file is about to be written: the path itself, or a file in place of one of its folders. */

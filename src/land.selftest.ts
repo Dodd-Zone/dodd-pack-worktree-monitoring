@@ -102,6 +102,70 @@ try {
     assert.deepEqual(onRemote("feat/shared").slice(0, 3), ["more", "theirs", "mine"]);
   });
 
+  test("the button Update with rebase on GitHub does not stop the next landing", () => {
+    const dir = app.make("button");
+    commit(dir, "before.txt", "1\n", "before");
+    commit(dir, "button.txt", "1\n", "button");
+    lands(app.land(dir));
+    moveBase("base-button.txt");
+    sh(mate, "fetch", "origin");
+    sh(mate, "checkout", "-B", "feat/button", "origin/feat/button");
+    sh(mate, "rebase", "--force-rebase", "origin/main");
+    sh(mate, "push", "--force", "origin", "feat/button");
+    sh(mate, "checkout", "main");
+    put(path.join(dir, "button.txt"), "2\n");
+    sh(dir, "commit", "-a", "--amend", "--no-edit");
+    lands(app.land(dir));
+    assert.equal(sh(remote, "show", "feat/button:button.txt"), "2");
+  });
+
+  test("a change like mine by someone else still stops it: in another place, or added to my own commit", () => {
+    const block = "start\n  one\n  two\n  value: 1\n  three\n  four\nend\n";
+    moveBase("twice.txt", block + block);
+    const twice = app.make("twice");
+    commit(twice, "twice.txt", block.replace("1", "2") + block, "first place");
+    lands(app.land(twice));
+    sh(mate, "fetch", "origin");
+    sh(mate, "checkout", "-B", "feat/twice", "origin/feat/twice");
+    commit(mate, "twice.txt", (block + block).replaceAll("1", "2"), "second place");
+    sh(mate, "push", "origin", "feat/twice");
+    sh(mate, "checkout", "main");
+    commit(twice, "more.txt", "1\n", "more");
+    assert.match(app.land(twice).message, /1 commit this branch never had: \w+ second place/);
+
+    // The same with my own commit amended: author, date and message stay mine.
+    const moved = app.make("moved-place");
+    commit(moved, "twice.txt", block.replace("1", "2") + block, "one place");
+    lands(app.land(moved));
+    sh(mate, "fetch", "origin");
+    sh(mate, "checkout", "-B", "feat/moved-place", "origin/feat/moved-place");
+    put(path.join(mate, "twice.txt"), block + block.replace("1", "2"));
+    sh(mate, "commit", "-a", "--amend", "--no-edit");
+    sh(mate, "push", "--force", "origin", "feat/moved-place");
+    sh(mate, "checkout", "main");
+    commit(moved, "more.txt", "1\n", "more");
+    assert.match(app.land(moved).message, /1 commit this branch never had: \w+ one place/);
+
+    // The same with a submodule, which a plain diff does not show here.
+    const amended = app.make("amended");
+    fs.mkdirSync(path.join(amended, "sub"));
+    put(path.join(amended, ".gitmodules"), '[submodule "sub"]\n\tpath = sub\n\turl = ./sub.git\n\tignore = all\n');
+    sh(amended, "add", ".gitmodules");
+    sh(amended, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},sub`);
+    sh(amended, "commit", "-m", "add sub");
+    commit(amended, "text.txt", "1\n", "text");
+    lands(app.land(amended));
+    sh(mate, "fetch", "origin");
+    sh(mate, "checkout", "-B", "feat/amended", "origin/feat/amended");
+    sh(mate, "update-index", "--cacheinfo", `160000,${"2".repeat(40)},sub`);
+    sh(mate, "commit", "--amend", "--no-edit");
+    sh(mate, "push", "--force", "origin", "feat/amended");
+    sh(mate, "reset", "--hard");
+    sh(mate, "checkout", "main");
+    commit(amended, "more.txt", "1\n", "more");
+    assert.match(app.land(amended).message, /1 commit this branch never had: \w+ text/);
+  });
+
   test("a branch of the same name with other work is never pushed over", () => {
     sh(mate, "checkout", "-b", "feat/login", "main");
     commit(mate, "login.txt", "theirs\n", "their login");
