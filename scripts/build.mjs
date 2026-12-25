@@ -14,7 +14,7 @@
 // src/core-tsx.mjs, which registers the core's tsx before the engine loads core
 // modules. The provider loads no core module.
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -30,29 +30,28 @@ if (!coreArg) throw new Error("Pass --core <path to a compatible Dodd core check
 const core = path.resolve(coreArg);
 const env = { ...process.env, DODD_CORE_ROOT: core };
 
-// Self-tests in run order: the engine tests as core ran them (services/wt
-// package.json `selftest`), the Stop hook, then the pack's own checks.
+// The pack's self-tests, the longest first: they run side by side, so a long one must not start last.
 const SELFTESTS = [
-  ["tsx", "src/mask.selftest.ts"],
-  ["tsx", "src/selftest.ts"],
   ["tsx", "src/residual.selftest.ts"],
-  ["tsx", "src/verify.selftest.ts"],
-  ["tsx", "src/review.selftest.ts"],
-  ["tsx", "src/gh-account.selftest.ts"],
-  ["node", "src/verify-hook.selftest.mjs"],
-  ["tsx", "src/pin.selftest.ts"],
-  ["tsx", "src/links.selftest.ts"],
   ["tsx", "src/cleanup.selftest.ts"],
-  ["tsx", "src/keep.selftest.ts"],
-  ["tsx", "src/worktrees.selftest.ts"],
   ["tsx", "src/gaps.selftest.ts"],
-  ["node", "scripts/command.selftest.mjs"],
-  ["node", "modules/worktrees/selftest.mjs"],
-  ["node", "modules/worktrees/remote-heads.selftest.mjs"],
-  ["node", "scripts/contract.selftest.mjs"],
-  ["tsx", "scripts/job-config.selftest.mjs"],
-  ["tsx", "scripts/mcp-tools.selftest.mjs"],
+  ["tsx", "src/keep.selftest.ts"],
+  ["tsx", "src/mask.selftest.ts"],
+  ["tsx", "src/worktrees.selftest.ts"],
   ["tsx", "scripts/mcp-mutations.selftest.mjs"],
+  ["tsx", "src/selftest.ts"],
+  ["tsx", "src/links.selftest.ts"],
+  ["tsx", "src/verify.selftest.ts"],
+  ["node", "src/verify-hook.selftest.mjs"],
+  ["tsx", "src/review.selftest.ts"],
+  ["tsx", "scripts/mcp-tools.selftest.mjs"],
+  ["tsx", "src/gh-account.selftest.ts"],
+  ["node", "scripts/command.selftest.mjs"],
+  ["node", "modules/worktrees/remote-heads.selftest.mjs"],
+  ["node", "modules/worktrees/selftest.mjs"],
+  ["tsx", "src/pin.selftest.ts"],
+  ["tsx", "scripts/job-config.selftest.mjs"],
+  ["node", "scripts/contract.selftest.mjs"],
 ];
 
 if (action === "typecheck") {
@@ -82,12 +81,23 @@ if (action === "typecheck") {
   const built = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "build"], { cwd: root, env, stdio: "inherit" });
   if (built.status !== 0) process.exit(1);
   const failed = [];
-  for (const [runner, file] of SELFTESTS) {
-    const args = runner === "tsx" ? ["--import", "tsx", file] : [file];
-    console.log(`\n== ${file}`);
-    const r = spawnSync(process.execPath, args, { cwd: root, env, stdio: "inherit" });
-    if (r.status !== 0) failed.push(`${file} (exit ${r.status ?? r.signal})`);
-  }
+  const queue = [...SELFTESTS];
+  // Each file prints when it ends, so the output of two never mixes.
+  const run = ([runner, file]) => new Promise((resolve) => {
+    const started = Date.now();
+    const child = spawn(process.execPath, runner === "tsx" ? ["--import", "tsx", file] : [file], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    const output = [];
+    child.stdout.on("data", (chunk) => output.push(chunk));
+    child.stderr.on("data", (chunk) => output.push(chunk));
+    child.on("close", (code, signal) => {
+      process.stdout.write(`\n== ${file} (${((Date.now() - started) / 1000).toFixed(1)} s)\n${Buffer.concat(output)}`);
+      if (code !== 0) failed.push(`${file} (exit ${code ?? signal})`);
+      resolve();
+    });
+  });
+  await Promise.all(Array.from({ length: Math.min(4, os.availableParallelism()) }, async () => {
+    while (queue.length) await run(queue.shift());
+  }));
   if (failed.length) {
     console.error(`\nFailed: ${failed.join(", ")}`);
     process.exit(1);
