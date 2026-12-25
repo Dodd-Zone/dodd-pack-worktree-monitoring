@@ -33,15 +33,17 @@ const env = { ...process.env, DODD_CORE_ROOT: core };
 
 // The pack's self-tests, the longest first: they run side by side, so a long one must not start last.
 const SELFTESTS = [
-  ["tsx", "src/residual.selftest.ts"],
   ["tsx", "src/cleanup.selftest.ts"],
   ["tsx", "src/gaps.selftest.ts"],
   ["tsx", "src/keep.selftest.ts"],
+  ["tsx", "src/residual.selftest.ts", "3"],
+  ["tsx", "src/residual.selftest.ts", "2"],
   ["tsx", "src/mask.selftest.ts"],
   ["tsx", "src/worktrees.selftest.ts"],
   ["tsx", "scripts/mcp-mutations.selftest.mjs"],
   ["tsx", "src/selftest.ts"],
   ["tsx", "src/links.selftest.ts"],
+  ["tsx", "src/residual.selftest.ts", "1"],
   ["tsx", "src/verify.selftest.ts"],
   ["node", "src/verify-hook.selftest.mjs"],
   ["tsx", "src/review.selftest.ts"],
@@ -87,15 +89,15 @@ if (action === "typecheck") {
   const mine = SELFTESTS.filter((_, i) => i % parts === part - 1);
   const queue = [...mine];
   // Each file prints when it ends, so the output of two never mixes.
-  const run = ([runner, file]) => new Promise((resolve) => {
+  const run = ([runner, file, ...args]) => new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(process.execPath, runner === "tsx" ? ["--import", "tsx", file] : [file], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [...(runner === "tsx" ? ["--import", "tsx"] : []), file, ...args], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     const output = [];
     child.stdout.on("data", (chunk) => output.push(chunk));
     child.stderr.on("data", (chunk) => output.push(chunk));
     child.on("close", (code, signal) => {
-      process.stdout.write(`\n== ${file} (${((Date.now() - started) / 1000).toFixed(1)} s)\n${Buffer.concat(output)}`);
-      if (code !== 0) failed.push(`${file} (exit ${code ?? signal})`);
+      process.stdout.write(`\n== ${[file, ...args].join(" ")} (${((Date.now() - started) / 1000).toFixed(1)} s)\n${Buffer.concat(output)}`);
+      if (code !== 0) failed.push(`${[file, ...args].join(" ")} (exit ${code ?? signal})`);
       resolve();
     });
   });
