@@ -122,7 +122,7 @@ repos:
 
 Notes:
 
-- **`copy`**: a missing source is skipped with a warning. A target that is not
+- **`copy`**: a missing source is skipped with a warning, and so is a folder: list its files. A target that is not
   gitignored in the repo is refused, so a credential copy can never be committed.
   A target that already exists (a tracked file) is left alone.
 - **`setup`**: `link-node-modules` makes `<worktree>/node_modules` a link to the
@@ -559,7 +559,7 @@ locked in Git (with Git's lock reason), not made by dodd wt, uncommitted, unpush
 days with no activity on the PR), not merged with no PR, a merged or closed PR
 that does not hold HEAD (or may not),
 PR state unknown (gh unavailable), younger than the minimum age, registered but
-missing on disk (`git worktree prune`), or a folder under `wtRoot` that is not a
+missing on disk (`git worktree repair <new path>` after a move, `git worktree prune` after a deletion), or a folder under `wtRoot` that is not a
 registered worktree. A folder that an earlier removal left half deleted also shows the command that finishes it
 (Windows, see below). The dry run asks the same questions as the real run, so both list the same worktrees.
 

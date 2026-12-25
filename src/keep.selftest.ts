@@ -426,6 +426,54 @@ try {
     }
   });
 
+  await test("a file saved while cleanup runs keeps the worktree with its links", () => {
+    const dir = make("saved-late");
+    const outside = path.join(tmp, "elsewhere", "modules");
+    put(path.join(outside, "m.js"), "x\n");
+    fs.symlinkSync(outside, path.join(dir, "node_modules"), "junction");
+    const r = run({ yes: true }, (line) => { if (line.startsWith("ledger:")) put(path.join(dir, "new.txt"), "new work\n"); });
+    assert.equal(removal(r, dir)?.removed, false);
+    assert.match(notes(r, dir), /^kept: new or changed files since the check$/m);
+    assert(fs.existsSync(path.join(dir, "node_modules", "m.js")), "the link is still there");
+    assert.equal(fs.readFileSync(path.join(dir, "new.txt"), "utf8"), "new work\n");
+  });
+
+  await test("the undo command works as printed, also with a space in the path", () => {
+    const defaults = path.join(home, "profiles", "_defaults.yaml");
+    const saved = fs.readFileSync(defaults, "utf8");
+    put(defaults, stringify({ wtRoot: path.join(wtRoot, "my wt"), cleanupMinAgeDays: 0 }));
+    try {
+      const dir = make("undo");
+      const done = removal(run({ yes: true }), dir);
+      assert.equal(done?.removed, true);
+      const [shell, ...args] = windows ? ["powershell.exe", "-NoProfile", "-Command"] : ["sh", "-c"];
+      const back = spawnSync(shell!, [...args, done!.ledger.undo], { env, encoding: "utf8", windowsHide: true });
+      assert.equal(back.status, 0, back.stderr);
+      assert(fs.existsSync(path.join(dir, "README.md")));
+    } finally { put(defaults, saved); }
+  });
+
+  await test("a worktree whose folder is missing names repair before prune", () => {
+    const dir = make("moved-away");
+    const away = path.join(tmp, "elsewhere", "moved");
+    fs.mkdirSync(path.dirname(away), { recursive: true });
+    fs.renameSync(dir, away);
+    kept(dir, /^registered but its folder is missing: if you moved it, git worktree repair <new path>; if you deleted it, git worktree prune, /);
+    sh(base, "worktree", "repair", away);
+    assert(!reasons(run({ all: true }), away).includes("missing"));
+  });
+
+  await test("a folder in `copy` is skipped with a warning, and the worktree is made", () => {
+    const profile = path.join(home, "profiles", "AA.yaml");
+    const saved = fs.readFileSync(profile, "utf8");
+    put(profile, stringify({ repos: [{ name: "app", base, remote: "owner/app", copy: [{ from: "src", to: "private/src" }, { from: "README.md", to: "private/readme" }] }] }));
+    try {
+      const r = create({ repo: "app", slug: "copies", noFetch: true }, { env });
+      assert.deepEqual(r.copied.map((c) => c.status), ["not-a-file", "copied"]);
+      assert(r.warnings.includes("copy skipped: src is a folder; list the files in it one by one"), r.warnings.join("; "));
+    } finally { put(profile, saved); }
+  });
+
   if (windows) {
     const saved = (dir: string) => path.join(home, ".dodd", "wt", "residual", `${createHash("sha256").update(normPath(dir)).digest("hex")}.json`);
     const evidence = (dir: string, pid: number) => put(saved(dir), JSON.stringify({
