@@ -43,7 +43,7 @@ const SELFTESTS = [
   ["tsx", "src/selftest.ts"],
   ["tsx", "src/links.selftest.ts"],
   ["tsx", "src/verify.selftest.ts"],
-  ["node", "src/verify-hook.selftest.mjs"],
+  ["tsx", "src/verify-hook.selftest.mjs"],
   ["tsx", "src/review.selftest.ts"],
   ["tsx", "scripts/mcp-tools.selftest.mjs"],
   ["tsx", "src/gh-account.selftest.ts"],

@@ -23,9 +23,9 @@ function check(name, cond, detail = "") {
 
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "wt-command-")));
 try {
-  // The installed layout: the bundle and the hook files, no node_modules.
+  // The installed layout: the bundle, no node_modules.
   const pack = path.join(tmp, "pack");
-  for (const rel of ["dist", "src/verify-hook.mjs", "src/is-main.mjs"]) fs.cpSync(path.join(PACK, rel), path.join(pack, rel), { recursive: true });
+  fs.cpSync(path.join(PACK, "dist"), path.join(pack, "dist"), { recursive: true });
   const wt = path.join(pack, "dist", "wt.mjs");
   const base = { ...process.env };
   delete base.DODD_HOME;
@@ -150,10 +150,6 @@ try {
   const hookNoCore = run(["hook-stop"], noCore, hookInput);
   check("hook-stop without DODD_CORE_ROOT never blocks (exit is not 2)", hookNoCore.status !== 2 && /Set DODD_CORE_ROOT/.test(hookNoCore.stderr), `${hookNoCore.status} ${hookNoCore.stderr}`);
 
-  // The hook spawns the bundle for `wt verify`; DODD_CORE_ROOT must reach it (review finding 4).
-  const src = fs.readFileSync(path.join(pack, "src", "verify-hook.mjs"), "utf8");
-  check("the hook's verify call runs this pack's bundle", /const WT_BIN = path\.resolve\(HERE, "\.\.", "dist", "wt\.mjs"\);/.test(src));
-  check("…with the hook's own environment (so DODD_CORE_ROOT passes through)", /\[WT_BIN, "hook-verify"[^\]]*\], \{\s*env: \{ \.\.\.env, DODD_HOME: home \}/.test(src));
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

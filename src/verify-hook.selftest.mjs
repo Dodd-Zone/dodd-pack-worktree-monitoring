@@ -1,4 +1,4 @@
-// Selftest for the verify-on-Stop hook: node plugins/dodd/hooks/verify-hook.selftest.mjs
+// Selftest for the verify-on-Stop hook: node --import tsx src/verify-hook.selftest.mjs
 // A throwaway workspace, bare remote and base clone in the OS temp folder; worktrees
 // are made with the real `wt create`, and the hook calls the real `wt verify`.
 // Fake Stop payloads drive decide(); the last checks run the hook process itself.
@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { candidates, decide, MAX_BLOCKS, pinNote, worktreeRootFor, wtRootOf } from "./verify-hook.mjs";
+import { candidates, decide, MAX_BLOCKS, pinNote, worktreeRootFor } from "./verify-hook.ts";
 
 // Protected activation (core 0.52 and later): the Stop hook runs only the owner-approved command list.
 // On a core without @dodd/activation the same run is the 0.3.0 behaviour and the pin checks are skipped.
@@ -25,7 +25,6 @@ async function loadActivation() {
 const act = await loadActivation();
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HOOK = path.join(HERE, "verify-hook.mjs");
 const WT_BIN = path.resolve(HERE, "..", "dist", "wt.mjs");
 
 let pass = 0;
@@ -68,6 +67,7 @@ try {
   const seed = path.join(tmp, "seed");
   const base = path.join(tmp, "app");
   fs.mkdirSync(path.join(home, "content"), { recursive: true });
+  env.DODD_HOME = home;
   put(path.join(home, "dodd.config.yaml"), "{}\n");
   put(path.join(home, "profiles", "_defaults.yaml"), `# shared\nwtRoot: ${wtRoot.replace(/\\/g, "/")}  # D1\n`);
   // JSON is valid YAML, so no YAML library is needed here.
@@ -125,28 +125,28 @@ try {
   if (act) approveChecks();
 
   // ---- helpers
-  check("wtRootOf reads _defaults.yaml (comments, forward slashes)", wtRootOf(home) === path.resolve(wtRoot), wtRootOf(home));
-  {
-    const canonical = path.join(path.dirname(home), "canonical-home");
-    put(path.join(canonical, ".dodd", "machine.yaml"), `version: 1\nproviders:\n  decoy:\n    wtRoot: ${JSON.stringify(path.join(path.dirname(wtRoot), "decoy"))}\npacks:\n  other:\n    wtRoot: ${JSON.stringify(path.join(path.dirname(wtRoot), "other"))}\n  worktrees:\n    # private defaults\n    wtRoot: ${JSON.stringify(wtRoot)} # D1\n`);
-    check("wtRootOf reads packs.worktrees of the private machine registry, not another namespace", wtRootOf(canonical) === path.resolve(wtRoot), String(wtRootOf(canonical)));
-    put(path.join(canonical, ".dodd", "machine.yaml"), `version: 1\npacks:\n  other:\n    wtRoot: ${JSON.stringify(wtRoot)}\n`);
-    check("wtRootOf: no packs.worktrees entry means no root (fail open)", wtRootOf(canonical) === null);
-    put(path.join(canonical, ".dodd", "machine.yaml"), `version: 1\nprojects:\n  APP:\n    packs:\n      worktrees:\n        wtRoot: ${JSON.stringify(path.join(path.dirname(wtRoot), "nested"))}\n`);
-    check("wtRootOf: a project's nested packs.worktrees.wtRoot is not the default root", wtRootOf(canonical) === null, String(wtRootOf(canonical)));
-    put(path.join(canonical, ".dodd", "machine.yaml"), `version: 1\npacks:\n  worktrees:\n    deeper:\n      wtRoot: ${JSON.stringify(path.join(path.dirname(wtRoot), "deeper"))}\n    wtRoot: ${JSON.stringify(wtRoot)}\n`);
-    check("wtRootOf: only a direct child of packs.worktrees counts", wtRootOf(canonical) === path.resolve(wtRoot), String(wtRootOf(canonical)));
-  }
   check("worktreeRootFor maps a deep path to <wtRoot>/<repo>/<slug>", worktreeRootFor(path.join(wt, "src", "x"), wtRoot) === wt);
   check("worktreeRootFor: outside wtRoot or the repo level is null", worktreeRootFor(home, wtRoot) === null && worktreeRootFor(path.join(wtRoot, "app"), wtRoot) === null);
   check("candidates: the session's recorded worktree from the workspace cwd", candidates(home, wtRoot, home, "sess-h").length === 1);
   check("candidates: none for another session in the workspace", candidates(home, wtRoot, home, "sess-other").length === 0);
   check("candidates: cwd inside a worktree counts for any session", candidates(home, wtRoot, path.join(wt, "src"), "sess-other").length === 1);
+  {
+    const again = path.join(wtRoot, "app", "again");
+    fs.mkdirSync(again);
+    const line = (event, session) => fs.appendFileSync(path.join(home, ".dodd", "worktrees.jsonl"), `${JSON.stringify({ event, at: new Date().toISOString(), repo: "app", path: again, session })}\n`);
+    line("create", "sess-first");
+    check("candidates: a recorded worktree belongs to its session", candidates(home, wtRoot, home, "sess-first").length === 1);
+    line("remove", null);
+    line("create", null);
+    check("candidates: a new worktree at the path of a removed one does not belong to the old session", candidates(home, wtRoot, home, "sess-first").length === 0);
+    fs.rmdirSync(again);
+  }
 
   // ---- no-ops
   const stop = (over = {}) => decide({ session_id: "sess-h", cwd: home, stop_hook_active: false, hook_event_name: "Stop", ...over }, env);
   check("off with DODD_VERIFY_ON_STOP=0", decide({ session_id: "sess-h", cwd: home }, { ...env, DODD_VERIFY_ON_STOP: "0" }) === null);
-  check("no workspace: no-op", decide({ session_id: "sess-h", cwd: tmp }, env) === null);
+  check("no workspace: no-op", decide({ session_id: "sess-h", cwd: wt }, { ...env, DODD_HOME: undefined }) === null);
+  check("no worktree settings: no-op", decide({ session_id: "sess-h", cwd: wt }, { ...env, DODD_HOME: tmp }) === null);
   let t0 = Date.now();
   check("not in a worktree and none recorded: no-op", stop({ session_id: "sess-other" }) === null);
   const fastMs = Date.now() - t0;
@@ -187,11 +187,6 @@ try {
   check("the hook never ran a verify.full or verify.deep command", !fs.existsSync(`${env.HOOK_MARK}-full`) && !fs.existsSync(`${env.HOOK_MARK}-deep`));
   const side = JSON.parse(fs.readFileSync(path.join(home, ".dodd", "verify", "app", "feat-h1.json"), "utf8"));
   check("…its evidence is level quick", side.level === "quick" && side.mode === "quick", JSON.stringify({ level: side.level, mode: side.mode }));
-  const hookSrc = fs.readFileSync(HOOK, "utf8");
-  const spawnArgs = /\[WT_BIN, "hook-verify",([^\]]*)\]/.exec(hookSrc)?.[1] ?? "";
-  check("…and its wt call is hook-verify, which is quick only (no --full or --deep)", spawnArgs.includes("--home") && !/--full|--deep/.test(spawnArgs), spawnArgs);
-  const entrySrc = fs.readFileSync(path.join(HERE, "entry.ts"), "utf8");
-  check("…hook-verify asks for mode quick, if changed, pinned", /verify\(\{ path: target, mode: "quick", ifChanged: true, pinned: true \}/.test(entrySrc));
   check("…and a pin line is written for each state", pinNote({ path: "/w", skipped: "x", checkPin: { state: "match" } }) === null && /not approved \(paused\)/.test(pinNote({ path: "/w", checkPin: { state: "paused" } }) ?? "") && /differ from the approved/.test(pinNote({ path: "/w", checkPin: { state: "differs" } }) ?? ""));
 
   // ---- a worktree of an unprofiled repo under wtRoot is ignored
@@ -283,7 +278,7 @@ try {
 
   // ---- the hook process
   put(path.join(wt, "BROKEN"), "5\n");
-  const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ session_id: "sess-h", cwd: home, stop_hook_active: false, hook_event_name: "Stop" }), env, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [WT_BIN, "hook-stop"], { input: JSON.stringify({ session_id: "sess-h", cwd: home, stop_hook_active: false, hook_event_name: "Stop" }), env, encoding: "utf8" });
   let parsed = null;
   try {
     parsed = JSON.parse(r.stdout);
@@ -291,9 +286,9 @@ try {
     // checked below
   }
   check("hook process: prints {decision: block} JSON and exits 0", r.status === 0 && parsed?.decision === "block", `${r.status} ${r.stdout} ${r.stderr}`);
-  const bad = spawnSync(process.execPath, [HOOK], { input: "not json", env, encoding: "utf8" });
+  const bad = spawnSync(process.execPath, [WT_BIN, "hook-stop"], { input: "not json", env, encoding: "utf8" });
   check("hook process: unreadable input fails open (exit 0, no output)", bad.status === 0 && bad.stdout === "", bad.stdout);
-  const off = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ session_id: "sess-h", cwd: home }), env: { ...env, DODD_VERIFY_ON_STOP: "0" }, encoding: "utf8" });
+  const off = spawnSync(process.execPath, [WT_BIN, "hook-stop"], { input: JSON.stringify({ session_id: "sess-h", cwd: home }), env: { ...env, DODD_VERIFY_ON_STOP: "0" }, encoding: "utf8" });
   check("hook process: DODD_VERIFY_ON_STOP=0 prints nothing", off.status === 0 && off.stdout === "");
 } finally {
   try {
