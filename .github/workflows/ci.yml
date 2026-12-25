@@ -3,6 +3,7 @@ name: CI
 # The pack's checks against a released Dodd core, on GitHub-hosted runners. oldest and newest are the two ends
 # of host.core. A pull request runs four of the eight mixes of system, Node and core, so that every pair occurs;
 # main gets the same content and runs the other four.
+# The two Windows jobs of a pull request share the self-tests, which are slow there: each file runs once on Windows.
 on:
   pull_request:
     paths-ignore: ["**/*.md", "docs/**"]
@@ -60,7 +61,7 @@ jobs:
       # The temporary folder is on the drive of the checkout, which is much faster on Windows.
       - name: Self-tests
         shell: pwsh
-        run: node scripts/build.mjs selftest
+        run: node scripts/build.mjs selftest ${{ github.event_name == 'pull_request' && matrix.os == 'windows-latest' && (matrix.node == 24 && '--part 1/2' || '--part 2/2') || '' }}
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}

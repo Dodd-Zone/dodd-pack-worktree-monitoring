@@ -4,6 +4,7 @@
 //
 //   node scripts/build.mjs typecheck   tsc over src/, core types through `paths`
 //   node scripts/build.mjs selftest    build, then every pack self-test, core reached at runtime
+//                                      (--part 1/2: every second one, --part 2/2: the others)
 //   node scripts/build.mjs build       esbuild: dist/wt.mjs (the `wt` command), dist/index.mjs
 //                                      (the engine API, for the jobs), dist/provider.cjs (the
 //                                      dashboard provider) and dist/windows/ (the removal helper)
@@ -24,7 +25,7 @@ import { parseArgs } from "node:util";
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL("..", import.meta.url));
-const { values, positionals: [action] } = parseArgs({ options: { core: { type: "string" } }, allowPositionals: true });
+const { values, positionals: [action] } = parseArgs({ options: { core: { type: "string" }, part: { type: "string", default: "1/1" } }, allowPositionals: true });
 const coreArg = values.core ?? process.env.DODD_CORE_ROOT?.trim();
 if (!coreArg) throw new Error("Pass --core <path to a compatible Dodd core checkout with dependencies installed>, or set DODD_CORE_ROOT.");
 const core = path.resolve(coreArg);
@@ -80,8 +81,11 @@ if (action === "typecheck") {
   // The hook, the jobs and the command test run the bundles.
   const built = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "build"], { cwd: root, env, stdio: "inherit" });
   if (built.status !== 0) process.exit(1);
+  const [, part, parts] = (/^([12])\/([12])$/.exec(values.part) ?? []).map(Number);
+  if (!(part <= parts)) throw new Error(`--part must be 1/2 or 2/2, not ${values.part}`);
   const failed = [];
-  const queue = [...SELFTESTS];
+  const mine = SELFTESTS.filter((_, i) => i % parts === part - 1);
+  const queue = [...mine];
   // Each file prints when it ends, so the output of two never mixes.
   const run = ([runner, file]) => new Promise((resolve) => {
     const started = Date.now();
@@ -102,7 +106,7 @@ if (action === "typecheck") {
     console.error(`\nFailed: ${failed.join(", ")}`);
     process.exit(1);
   }
-  console.log(`\nAll ${SELFTESTS.length} self-tests passed.`);
+  console.log(`\n${mine.length} of ${SELFTESTS.length} self-tests ran, all passed.`);
 } else if (action === "build") {
   const { build } = await import("esbuild");
   const common = {
