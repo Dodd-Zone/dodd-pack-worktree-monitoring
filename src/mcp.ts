@@ -20,7 +20,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { readTasks, scanRows, type WtRow } from "./contract.ts";
-import { findRepo, loadProfiles, ownerRepo, ProfileError, samePath } from "./profiles.ts";
+import { findRepo, loadProfiles, ownerRepo, ProfileError, samePath, withoutLinks } from "./profiles.ts";
 import { needsOf } from "./provider.ts";
 import { scopeProfiles, setProjectScope } from "./scope.ts";
 import { cleanup, create, isUnder, resolveHome, status, WtError } from "./wt.ts";
@@ -68,7 +68,7 @@ function wtList(home: string, a: Args) {
 }
 
 function wtStatus(home: string, a: Args) {
-  const target = path.resolve(String(a.path));
+  const target = withoutLinks(String(a.path));
   // Refuse before any git call: the path must be a scoped repo's base or lie under its worktree folder.
   const profiles = scopeProfiles(loadProfiles(home));
   const ok = profiles.repos.some((r) => samePath(target, r.base) || isUnder(target, path.join(profiles.defaults.wtRoot, r.name)));

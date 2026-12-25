@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { presenceDir, presenceState, stateDirOf, writeFileAtomic } from "./core.ts";
 import { z } from "zod";
 import { git, gitOut } from "./exec.ts";
-import { normPath, samePath, type RepoProfile } from "./profiles.ts";
+import { mayHold, maySame, normPath, placeOf, samePath, type RepoProfile } from "./profiles.ts";
 import { psQuote, quotePath, shQuote } from "./provider.ts";
 import { appendRecord } from "./records.ts";
 import { unfinished } from "./unsaved.ts";
@@ -85,8 +85,8 @@ function scope(c: Ctx, target: string): string {
   if (!under(target, root)) throw new Error("the folder is outside the worktree root");
   for (const repo of c.profiles.repos) {
     for (const configured of [repo.base, ...repo.protected]) {
-      const real = stat(configured) ? fs.realpathSync.native(configured) : configured;
-      if ([configured, real].some((dir) => samePath(dir, target) || under(dir, target) || under(target, dir))) {
+      stat(configured); // one that may not be looked at stops here
+      if (maySame(configured, target) || mayHold(configured, target) || mayHold(target, configured)) {
         throw new Error("the folder holds a base or protected checkout, or lies in one");
       }
     }
@@ -110,8 +110,7 @@ function registrations(c: Ctx, repo: RepoProfile): string[] {
 }
 
 function isRegistered(c: Ctx, repo: RepoProfile, target: string): boolean {
-  return registrations(c, repo).some((dir) => samePath(dir, target) ||
-    (stat(dir) !== null && samePath(fs.realpathSync.native(dir), target)));
+  return registrations(c, repo).some((dir) => maySame(dir, target));
 }
 
 /** `shared`: a file with several names, or read-only. Its change time and link count change without anyone editing it. */
@@ -335,7 +334,7 @@ function readEvidence(c: Ctx, target: string): Evidence | null {
 function assertCutOff(c: Ctx, evidence: Evidence, repo: RepoProfile): void {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
   const entry = listed.code !== 0 ? undefined : listed.stdout.split("\0\0").map((text) => text.split("\0"))
-    .find(([first]) => first?.startsWith("worktree ") && samePath(first.slice(9), evidence.target));
+    .find(([first]) => first?.startsWith("worktree ") && samePath(placeOf(first.slice(9)), evidence.target));
   if (!entry || entry.some((field) => /^locked(?: |$)/.test(field)) || stat(path.join(evidence.admin, "locked"))) {
     throw new Error("Git has locked the worktree, or does not list it as before");
   }
@@ -366,8 +365,8 @@ function assertSameRepository(c: Ctx, evidence: Evidence, repo: RepoProfile): vo
 
 function assertIdle(c: Ctx, target: string): void {
   const overlaps = (dir: string) => {
-    const real = stat(dir) ? fs.realpathSync.native(dir) : dir;
-    return [dir, real].some((p) => samePath(p, target) || under(p, target));
+    stat(dir); // one that may not be looked at stops here
+    return maySame(dir, target) || mayHold(target, dir);
   };
   if (overlaps(process.cwd())) throw new Error("the current process is using this worktree");
   const dir = presenceDir(stateDirOf(c.home));

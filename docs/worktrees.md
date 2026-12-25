@@ -134,6 +134,12 @@ repos:
   `DODD_GH_ACCOUNTS`. The token is never printed or written. When gh has no such
   account signed in, commands that need gh stop and say how to fix it; there is
   no fallback. `wt list --no-pr` still works.
+- **Links**: `wtRoot`, `base`, `protected` and the path given to a command may go
+  through a symbolic link or a junction; they mean the folder behind it, and the
+  output shows that folder. A checkout is protected when any name of its folder
+  matches one in `protected`: as written, behind a link, or behind a `subst`
+  letter. Cleanup removes a worktree only when all its names say that `dodd wt`
+  made it below `wtRoot`; else it stays and is listed with the reason.
 - Unknown keys are rejected.
 
 `wt profiles` changes nothing. It checks the schema, that each base is a git

@@ -70,12 +70,22 @@ export function worktreeRootFor(p: string, wtRoot: string): string | null {
   return parts.length >= 2 ? path.join(wtRoot, parts[0]!, parts[1]!) : null;
 }
 
+/** The folder behind a link; the path as given when it can't be followed. */
+const real = (p: string): string => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
 /** The worktrees to check: cwd's, plus the ones recorded for this session. */
 export function candidates(home: string, wtRoot: string, cwd?: string, sessionId?: string): string[] {
   const out = new Map<string, string>();
   const add = (p: string) => {
-    const root = worktreeRootFor(p, wtRoot);
-    if (root && isDir(root)) out.set(normPath(root), root);
+    // The root may go through a link while a record names the folder behind it, or the other way round.
+    const root = worktreeRootFor(p, wtRoot) ?? worktreeRootFor(real(p), real(wtRoot));
+    if (root && isDir(root)) out.set(normPath(real(root)), root);
   };
   if (cwd) add(cwd);
   if (sessionId) for (const r of readRecords(home).values()) if (r.session === sessionId && r.event !== "remove") add(r.path);
