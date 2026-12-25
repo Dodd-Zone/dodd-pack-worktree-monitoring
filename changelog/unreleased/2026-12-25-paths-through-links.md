@@ -5,9 +5,9 @@ summary: "Paths through a symbolic link or a junction work — `dodd wt` recogni
 
 ## What changed
 
-- `base`, `wtRoot` and `protected` of a profile, and the path given to `wt status` and `wt land`, may go through a link. Before, the clone was not found, no worktree was cleaned up, or a protected checkout was not protected.
+- `base`, `wtRoot` and `protected` of a profile, and the path given to `wt status` and `wt land`, may go through a link.
 - The output names the folder behind the link, as Git does.
-- A checkout is protected when any name of its folder is in `protected`, also one behind a drive letter made with `subst`. Cleanup removes a worktree only when all its names agree that `dodd wt` made it.
+- A checkout is protected when any name of its folder is in `protected`, also one behind a drive letter made with `subst`. It counts for every profile that names the same clone. Cleanup removes a worktree only when all its names agree that `dodd wt` made it, and keeps a folder that Git lists more than once.
 - Verify on Stop finds a session's worktrees below a `wtRoot` that goes through a link.
 
 ## Upgrade steps

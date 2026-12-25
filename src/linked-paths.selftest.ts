@@ -158,6 +158,32 @@ try {
     assert.throws(() => land({ path: kept }, opts), /is a base or protected checkout/);
   });
 
+  test("an old entry of Git that leads to the folder of a newer worktree through a link removes nothing", () => {
+    const [old, now] = [path.join(tmp, "a-first"), path.join(tmp, "b-second")];
+    configure(base, old);
+    const first = create({ repo: "app", slug: "again", noFetch: true }, opts).path;
+    fs.rmSync(old, { recursive: true });
+    sh(base, "branch", "-m", "feat/again", "feat/first");
+    configure(base, now);
+    const second = create({ repo: "app", slug: "again", noFetch: true }, opts).path;
+    sh(base, "worktree", "lock", second);
+    link(now, old);
+    configure(base, old);
+    const r = cleanup({ yes: true, all: true }, opts);
+    assert.deepEqual(r.removable.filter((x) => x.entry.path === second), []);
+    assert(r.attention.some((x) => x.reasons[0] === `Git lists this folder more than once: ${first}, ${second}`));
+    assert(fs.existsSync(path.join(second, "README.md")));
+  });
+
+  test("a checkout that another profile of the same clone protects is protected", () => {
+    configure(base, root);
+    const kept = create({ repo: "app", slug: "shared", noFetch: true }, opts).path;
+    put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [{ name: "app", base, remote: "owner/app" }, { name: "same", base, remote: "owner/app", protected: [kept] }] }));
+    assert(!cleanup({ yes: true }, opts).removable.some((x) => x.entry.path === kept));
+    assert(fs.existsSync(path.join(kept, "README.md")));
+    assert.throws(() => land({ path: kept }, opts), /is a base or protected checkout/);
+  });
+
   test("Verify on Stop finds a session's worktree below a root that goes through a link, once", () => {
     const root = path.join(linked, "wt");
     configure(path.join(linked, "app"), root);

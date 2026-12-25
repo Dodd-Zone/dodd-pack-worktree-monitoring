@@ -139,7 +139,8 @@ repos:
   output shows that folder. A checkout is protected when any name of its folder
   matches one in `protected`: as written, behind a link, or behind a `subst`
   letter. Cleanup removes a worktree only when all its names say that `dodd wt`
-  made it below `wtRoot`; else it stays and is listed with the reason.
+  made it below `wtRoot`; else it stays and is listed with the reason. A
+  `protected` path on a server that is off makes every listing slow.
 - Unknown keys are rejected.
 
 `wt profiles` changes nothing. It checks the schema, that each base is a git
@@ -464,7 +465,8 @@ Use it when Git dropped a worktree but left files, or a cleanup was cut off.
 Cleanup names the command. It deletes only what cleanup saved a file list for,
 and refuses when:
 
-- the path is not under `wtRoot`, or touches a base or protected checkout;
+- the path is not under `wtRoot`, goes through a link (give the real path), or
+  touches a base or protected checkout;
 - anything is new or changed since that list, or is a link;
 - the repository or profile is not the one cleanup worked in;
 - Git still registers it, unless the removal was cut off and the worktree is

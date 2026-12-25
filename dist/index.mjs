@@ -29612,7 +29612,7 @@ function askGit(base, dir, env) {
 function kindOf(c, repo, p) {
   if (maySame(p.path, repo.base) || maySame(p.listed, repo.base)) return { kind: "base", doubt: null };
   const [listed, real] = [p.listed, p.path].map((dir) => [c.profiles.defaults.wtRoot, c.profiles.wtRootWritten].some((root) => isUnder(dir, root)));
-  return { kind: real ? "wt" : "other", doubt: listed === real ? null : `${CANT_TELL}Git keeps it as ${p.listed}, and the folder is ${p.path}` };
+  return { kind: real ? "wt" : "other", doubt: listed === real ? null : `${CANT_TELL}Git keeps it as ${p.listed}, and the folder is ${p.path}${real ? `; git worktree repair ${quotePath(p.path)}, run in ${repo.base}, makes them the same` : ""}` };
 }
 function isUnder(child, parent) {
   const c = normPath(child);
@@ -29725,7 +29725,8 @@ function describe3(c, repo, p, wtPath, kind, records, prs, doubt = null) {
     harness: rec?.harness ?? null,
     created: rec?.created ?? null,
     ageDays: null,
-    isProtected: repo.protected.some((x) => maySame(x, wtPath) || p !== null && maySame(x, p.listed)),
+    // By any profile: two of them can name the same clone.
+    isProtected: [...repo.protected, ...c.profiles.repos.flatMap((r) => r === repo ? [] : r.protected)].some((x) => maySame(x, wtPath) || p !== null && maySame(x, p.listed)),
     locked: p?.locked ?? null,
     notMadeHere: doubt ?? notMadeHere(records, repo.name, wtPath, p?.listed)
   };
@@ -29841,7 +29842,7 @@ function status(wtPath, opts = {}) {
   const p = (worktreeList(repo.base, c.env) ?? []).find((x) => maySame(x.path, abs)) ?? null;
   if (!p) throw new WtError(`${abs} is not registered as a worktree of ${repo.base}`);
   const { kind, doubt } = kindOf(c, repo, p);
-  const e = describe3(c, repo, p, abs, kind, loadRecords(c.home), new PrLookup(c.env), doubt);
+  const e = describe3(c, repo, p, p.path, kind, loadRecords(c.home), new PrLookup(c.env), doubt);
   const counts = gitOut(abs, ["rev-list", "--left-right", "--count", `HEAD...${repo.baseRef}`], c.env);
   const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null];
   return { ...e, aheadOfBase: ahead ?? null, behindBase: behind ?? null, baseRef: repo.baseRef, verify: repo.verify, landing: repo.landing };
@@ -29921,7 +29922,7 @@ function land(args, opts = {}) {
 function landInner(c, args, opts) {
   const abs = withoutLinks(args.path);
   const repo = repoForPath(c, abs);
-  if ([repo.base, ...repo.protected].some((p) => maySame(p, abs) || maySame(p, args.path))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
+  if ([repo.base, ...c.profiles.repos.flatMap((r2) => r2.protected)].some((p) => maySame(p, abs) || maySame(p, args.path))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
   if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
@@ -30150,6 +30151,8 @@ function placeReason(e, repo, env, others) {
   }
   const listed = worktreeList(repo.base, env);
   if (!listed?.length) return "Git could not list its worktrees";
+  const same = listed.filter((p) => samePath(p.path, e.path));
+  if (same.length > 1) return `Git lists this folder more than once: ${same.map((p) => p.listed).join(", ")}`;
   const inner = [...listed.map((p) => p.path), ...others].filter((p) => mayHold(e.path, p)).map((p) => (isUnder(p, e.path) ? path12.relative(e.path, p) : p).split(path12.sep).join("/"));
   return holdsRepos([...new Set(inner)].sort());
 }
