@@ -10,19 +10,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { candidates, decide, MAX_BLOCKS, pinNote, worktreeRootFor } from "./verify-hook.ts";
 
-// Protected activation (core 0.52 and later): the Stop hook runs only the owner-approved command list.
-// On a core without @dodd/activation the same run is the 0.3.0 behaviour and the pin checks are skipped.
-async function loadActivation() {
-  try {
-    const dir = path.join(path.resolve(process.env.DODD_CORE_ROOT ?? ""), "packages", "activation");
-    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
-    const entry = manifest.exports["."];
-    return await import(pathToFileURL(path.join(dir, typeof entry === "string" ? entry : entry.default)).href);
-  } catch {
-    return null;
-  }
-}
-const act = await loadActivation();
+// Protected activation: the Stop hook runs only the owner-approved command list.
+const act = await import(pathToFileURL(path.join(path.resolve(process.env.DODD_CORE_ROOT), "packages", "activation", "src", "index.mjs")).href);
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WT_BIN = path.resolve(HERE, "..", "dist", "wt.mjs");
@@ -122,7 +111,7 @@ try {
     const g = act.pendingGroups(home).groups.find((x) => x.group === KEY);
     if (g) act.approveGroup(home, { group: KEY, expectedCurrentDigest: g.current.digest, expectedApprovedDigest: g.approved?.effectiveDigest ?? null });
   };
-  if (act) approveChecks();
+  approveChecks();
 
   // ---- helpers
   check("worktreeRootFor maps a deep path to <wtRoot>/<repo>/<slug>", worktreeRootFor(path.join(wt, "src", "x"), wtRoot) === wt);
@@ -202,79 +191,74 @@ try {
   fs.rmSync(path.join(wt, "BROKEN"), { force: true });
   put(path.join(wt, "src", "a.js"), "export const a = 10;\n");
   stop();
-  if (!act) {
-    check("core without protected activation: the working profile runs as before (0.3.0), and the evidence says so", sidecar().checkPin?.state === "unavailable", JSON.stringify(sidecar().checkPin));
-    check("…wt checks lists the repo and says unavailable", checksJson().rows?.[0]?.state === "unavailable");
-  } else {
-    check("approved list: the evidence records a match", sidecar().checkPin?.state === "match" && /^[0-9a-f]{64}$/.test(sidecar().checkPin.digest ?? ""), JSON.stringify(sidecar().checkPin));
-    const row = checksJson().rows?.[0];
-    check("wt checks --observe lists every resolved command with its label", row?.key === KEY && row.commands.map((c) => c.label).join() === "verify.quick,verify.full,verify.deep" && row.state === "match", JSON.stringify(row));
+  check("approved list: the evidence records a match", sidecar().checkPin?.state === "match" && /^[0-9a-f]{64}$/.test(sidecar().checkPin.digest ?? ""), JSON.stringify(sidecar().checkPin));
+  const row = checksJson().rows?.[0];
+  check("wt checks --observe lists every resolved command with its label", row?.key === KEY && row.commands.map((c) => c.label).join() === "verify.quick,verify.full,verify.deep" && row.state === "match", JSON.stringify(row));
 
-    // C3: the working profile is edited (a quick command that fails): the approved list still runs, one line says the edit waits.
-    const profileFile = path.join(home, "profiles", "AA.yaml");
-    const original = fs.readFileSync(profileFile, "utf8");
-    const edited = JSON.parse(original);
-    edited.repos[0].verify.quick = ["node -e \"process.exit(9)\""];
-    put(profileFile, JSON.stringify(edited));
-    put(path.join(wt, "src", "a.js"), "export const a = 11;\n");
+  // C3: the working profile is edited (a quick command that fails): the approved list still runs, one line says the edit waits.
+  const profileFile = path.join(home, "profiles", "AA.yaml");
+  const original = fs.readFileSync(profileFile, "utf8");
+  const edited = JSON.parse(original);
+  edited.repos[0].verify.quick = ["node -e \"process.exit(9)\""];
+  put(profileFile, JSON.stringify(edited));
+  put(path.join(wt, "src", "a.js"), "export const a = 11;\n");
+  out = stop();
+  check("edited list: the approved list runs, so a failing edit does not block", out === null || (!out.decision && /differ from the approved list/.test(out.systemMessage ?? "")), JSON.stringify(out));
+  check("…the evidence says differs and the approved command ran", sidecar().checkPin?.state === "differs" && sidecar().commands.every((c) => !/exit\(9\)/.test(c.command)), JSON.stringify(sidecar().checkPin));
+  const manual = spawnSync(process.execPath, [WT_BIN, "verify", "--quick", "--home", home, wt], { env, encoding: "utf8" });
+  check("wt verify typed by a person runs the working profile (it fails) and records differs", manual.status === 1 && /exit\(9\)/.test(manual.stdout) && sidecar().checkPin?.state === "differs", `${manual.status} ${manual.stdout.slice(-300)}`);
+  const seen = checksJson().rows?.[0];
+  const pend = act.pendingGroups(home).groups.find((g) => g.group === KEY);
+  check("wt checks --observe records the edit for Review as a change", seen?.state === "differs" && seen.recorded === true && pend?.state === "change" && pend.commands.current[0].command.includes("exit(9)"), JSON.stringify(seen));
+  check("…a second observe records nothing new", checksJson().rows?.[0]?.recorded === false);
+
+  // C5: a forged observation is only a Review row. Another key has no approval whatever requests.json says.
+  const reqFile = path.join(home, ".dodd", "activation", "requests.json");
+  const reqs = JSON.parse(fs.readFileSync(reqFile, "utf8"));
+  reqs.checks["check:AA/other"] = { commands: [{ label: "verify.quick", command: "node -e \"process.exit(0)\"" }], observedAt: new Date().toISOString() };
+  fs.writeFileSync(reqFile, JSON.stringify(reqs));
+  const forged = act.approvedCheck(home, { key: "check:AA/other", commands: reqs.checks["check:AA/other"].commands });
+  check("a forged requests.json entry approves nothing", forged.run === false && forged.state === "new", JSON.stringify(forged));
+  put(profileFile, original);
+
+  // An over-long repo name makes the core refuse the check key. The edit must not run an unapproved command: it fails closed.
+  {
+    const longName = JSON.parse(original);
+    longName.repos[0].name = "n".repeat(160);
+    longName.repos[0].verify.quick = ["node -e \"require('fs').writeFileSync(process.env.HOOK_MARK + '-longname', 'x')\""];
+    put(profileFile, JSON.stringify(longName));
+    put(path.join(wt, "src", "a.js"), "export const a = 20;\n");
     out = stop();
-    check("edited list: the approved list runs, so a failing edit does not block", out === null || (!out.decision && /differ from the approved list/.test(out.systemMessage ?? "")), JSON.stringify(out));
-    check("…the evidence says differs and the approved command ran", sidecar().checkPin?.state === "differs" && sidecar().commands.every((c) => !/exit\(9\)/.test(c.command)), JSON.stringify(sidecar().checkPin));
-    const manual = spawnSync(process.execPath, [WT_BIN, "verify", "--quick", "--home", home, wt], { env, encoding: "utf8" });
-    check("wt verify typed by a person runs the working profile (it fails) and records differs", manual.status === 1 && /exit\(9\)/.test(manual.stdout) && sidecar().checkPin?.state === "differs", `${manual.status} ${manual.stdout.slice(-300)}`);
-    const seen = checksJson().rows?.[0];
-    const pend = act.pendingGroups(home).groups.find((g) => g.group === KEY);
-    check("wt checks --observe records the edit for Review as a change", seen?.state === "differs" && seen.recorded === true && pend?.state === "change" && pend.commands.current[0].command.includes("exit(9)"), JSON.stringify(seen));
-    check("…a second observe records nothing new", checksJson().rows?.[0]?.recorded === false);
-
-    // C5: a forged observation is only a Review row. Another key has no approval whatever requests.json says.
-    const reqFile = path.join(home, ".dodd", "activation", "requests.json");
-    const reqs = JSON.parse(fs.readFileSync(reqFile, "utf8"));
-    reqs.checks["check:AA/other"] = { commands: [{ label: "verify.quick", command: "node -e \"process.exit(0)\"" }], observedAt: new Date().toISOString() };
-    fs.writeFileSync(reqFile, JSON.stringify(reqs));
-    const forged = act.approvedCheck(home, { key: "check:AA/other", commands: reqs.checks["check:AA/other"].commands });
-    check("a forged requests.json entry approves nothing", forged.run === false && forged.state === "new", JSON.stringify(forged));
+    check("an over-long repo name: the unapproved command does not run, one line says it could not be checked, the stop is allowed", !fs.existsSync(`${env.HOOK_MARK}-longname`) && out && !out.decision && /could not be checked/.test(out.systemMessage ?? "") && /\/review\/activation/.test(out.systemMessage ?? ""), JSON.stringify(out));
+    check("…and the evidence says invalid", sidecarOrNull()?.checkPin?.state === "invalid" || /could not be checked/.test(out?.systemMessage ?? ""), JSON.stringify(sidecarOrNull()?.checkPin));
     put(profileFile, original);
+  }
 
-    // An over-long repo name makes the core refuse the check key. The edit must not run an unapproved command: it fails closed.
-    {
-      const longName = JSON.parse(original);
-      longName.repos[0].name = "n".repeat(160);
-      longName.repos[0].verify.quick = ["node -e \"require('fs').writeFileSync(process.env.HOOK_MARK + '-longname', 'x')\""];
-      put(profileFile, JSON.stringify(longName));
-      put(path.join(wt, "src", "a.js"), "export const a = 20;\n");
-      out = stop();
-      check("an over-long repo name: the unapproved command does not run, one line says it could not be checked, the stop is allowed", !fs.existsSync(`${env.HOOK_MARK}-longname`) && out && !out.decision && /could not be checked/.test(out.systemMessage ?? "") && /\/review\/activation/.test(out.systemMessage ?? ""), JSON.stringify(out));
-      check("…and the evidence says invalid", sidecarOrNull()?.checkPin?.state === "invalid" || /could not be checked/.test(out?.systemMessage ?? ""), JSON.stringify(sidecarOrNull()?.checkPin));
-      put(profileFile, original);
-    }
-
-    // C1: no usable state: nothing runs, one line names the Review page, the stop is allowed.
-    const dir = path.join(home, ".dodd", "activation");
-    const aside = path.join(home, ".dodd", "activation-aside");
-    fs.renameSync(dir, aside);
-    try {
-      put(path.join(wt, "BROKEN"), "paused\n");
-      put(path.join(wt, "src", "a.js"), "export const a = 12;\n");
-      out = stop();
-      check("paused state: nothing runs, the stop is allowed, one line names /review/activation", out && !out.decision && /not approved \(paused\)/.test(out.systemMessage ?? "") && /\/review\/activation/.test(out.systemMessage ?? ""), JSON.stringify(out));
-      // C4: a usable state with no approval for this repo: new.
-      act.approveCurrentGroups(home, { expected: {} });
-      put(path.join(wt, "src", "a.js"), "export const a = 13;\n");
-      out = stop();
-      check("a repo with no approved list: nothing runs (new), BROKEN does not block", out && !out.decision && /not approved \(new\)/.test(out.systemMessage ?? ""), JSON.stringify(out));
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.renameSync(aside, dir);
-      fs.rmSync(path.join(wt, "BROKEN"), { force: true });
-    }
-    // The approved list is in effect again.
-    put(path.join(wt, "src", "a.js"), "export const a = 14;\n");
-    check("state restored: the approved list runs again", stop() === null && sidecar().checkPin?.state === "match", JSON.stringify(sidecar().checkPin));
-    put(path.join(wt, "BROKEN"), "again\n");
-    check("…and a failing change blocks as before", stop()?.decision === "block");
+  // C1: no usable state: nothing runs, one line names the Review page, the stop is allowed.
+  const dir = path.join(home, ".dodd", "activation");
+  const aside = path.join(home, ".dodd", "activation-aside");
+  fs.renameSync(dir, aside);
+  try {
+    put(path.join(wt, "BROKEN"), "paused\n");
+    put(path.join(wt, "src", "a.js"), "export const a = 12;\n");
+    out = stop();
+    check("paused state: nothing runs, the stop is allowed, one line names /review/activation", out && !out.decision && /not approved \(paused\)/.test(out.systemMessage ?? "") && /\/review\/activation/.test(out.systemMessage ?? ""), JSON.stringify(out));
+    // C4: a usable state with no approval for this repo: new.
+    act.approveCurrentGroups(home, { expected: {} });
+    put(path.join(wt, "src", "a.js"), "export const a = 13;\n");
+    out = stop();
+    check("a repo with no approved list: nothing runs (new), BROKEN does not block", out && !out.decision && /not approved \(new\)/.test(out.systemMessage ?? ""), JSON.stringify(out));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(aside, dir);
     fs.rmSync(path.join(wt, "BROKEN"), { force: true });
   }
+  // The approved list is in effect again.
+  put(path.join(wt, "src", "a.js"), "export const a = 14;\n");
+  check("state restored: the approved list runs again", stop() === null && sidecar().checkPin?.state === "match", JSON.stringify(sidecar().checkPin));
+  put(path.join(wt, "BROKEN"), "again\n");
+  check("…and a failing change blocks as before", stop()?.decision === "block");
+  fs.rmSync(path.join(wt, "BROKEN"), { force: true });
 
   // ---- the hook process
   put(path.join(wt, "BROKEN"), "5\n");
