@@ -45,10 +45,11 @@ jobs:
         working-directory: pack
         shell: bash
     steps:
-      - uses: Dodd-Zone/.github/actions/pack-setup@2e0dddd59128641d30bc72f1db8fad46eeff2a60
+      - uses: Dodd-Zone/.github/actions/pack-setup@f31ddd4443be63000c463527f50c58fd1010bb1a
         with:
           core: ${{ inputs.core-ref || matrix.core-ref }}
           node: ${{ matrix.node }}
+          packages: "" # one test reads the dashboard
       - name: Install the pack
         run: pnpm install --frozen-lockfile
       - name: Typecheck
