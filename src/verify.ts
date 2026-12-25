@@ -15,8 +15,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { writeFileAtomic } from "./core.ts";
-import { stateDirOf } from "./core.ts";
+import { stateDirOf, writeFileAtomic } from "./core.ts";
 import { git, gitOut, runShell, tail } from "./exec.ts";
 import { globToRegExp, matchesAny } from "./glob.ts";
 import { maskText } from "./mask.ts";
@@ -148,7 +147,7 @@ export interface VerifyResult {
   /** The first failing command, if any. */
   failed?: { command: string; exit: number; tail: string };
   evidenceFile: string;
-  /** Whether the commands matched what the owner approved (core 0.52 and later; "unavailable" on a core without it). */
+  /** Whether the commands matched what the owner approved. */
   checkPin?: CheckPinInfo;
   markdown: string;
   fingerprint: string;

@@ -108,12 +108,7 @@ export function resetUserTokens(): void {
 export function gh(args: string[], env: NodeJS.ProcessEnv = process.env, cwd?: string): RunResult | null {
   const setting = env.DODD_WT_GH?.trim();
   if (setting === "off" || setting === "0") return null;
-  let routed: NodeJS.ProcessEnv;
-  try {
-    routed = ghEnvFor(args, env);
-  } catch {
-    routed = env;
-  }
+  const routed = ghEnvFor(args, env);
   const r = setting && /\.(m?js|cjs)$/.test(setting)
     ? run(process.execPath, [setting, ...args], { env: routed, cwd })
     : run(setting || "gh", args, { env: routed, cwd });

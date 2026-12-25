@@ -7,7 +7,7 @@
 //   wt hook-verify [--home <ws>] <path>          what the Stop hook runs per worktree: verify --quick
 //                                                --if-changed --json with only the owner-approved commands
 //   wt checks [--observe] [--json] [--home <ws>] every profiled repo's resolved commands, and with
-//                                                --observe record them for the Review page (core 0.52)
+//                                                --observe record them for the Review page
 //
 // The core runs it with DODD_CORE_ROOT set (dodd wt, the Stop hook shim); the
 // bundle registers the core's tsx before anything loads (scripts/build.mjs).

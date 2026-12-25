@@ -111,7 +111,7 @@ export function listRows(opts: EnrichOptions = {}): WtRow[] {
 /** listRows, plus why PR state could not be read when gh failed (the rows are then listed without gh). */
 export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: string; skipped: { name: string; reason: string }[] } {
   const env = opts.env ?? process.env;
-  const home = path.resolve((opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME ?? "").trim());
+  const home = path.resolve((opts.home ?? env.DODD_HOME ?? "").trim());
   const now = opts.now?.() ?? new Date();
   const profiles = loadProfiles(home);
   const stateDir = stateDirOf(home);

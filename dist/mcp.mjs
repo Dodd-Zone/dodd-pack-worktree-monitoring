@@ -7440,10 +7440,8 @@ var { findProject, loadTaskSettings, openTaskStore } = tasks;
 var { askDecision, listDecisions } = decisions;
 async function loadActivationFrom(root) {
   const dir = path.join(root, "packages", "activation");
-  const manifestFile = path.join(dir, "package.json");
-  if (!fs.existsSync(manifestFile)) return { api: null, unusable: null };
   try {
-    const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
     const entry = manifest.exports?.["."];
     const target = typeof entry === "string" ? entry : entry?.default;
     if (typeof target !== "string") return { api: null, unusable: "packages/activation exports no entry point" };
@@ -7454,9 +7452,7 @@ async function loadActivationFrom(root) {
     return { api: null, unusable: `packages/activation could not be loaded: ${e.message.split("\n")[0]}` };
   }
 }
-var loaded = await loadActivationFrom(coreRoot);
-var activation = loaded.api;
-var activationUnusable = loaded.unusable;
+var activationLoad = await loadActivationFrom(coreRoot);
 
 // src/exec.ts
 import { spawnSync } from "node:child_process";
@@ -7657,12 +7653,7 @@ function ghTokenFor(user, env = process.env) {
 function gh(args, env = process.env, cwd) {
   const setting = env.DODD_WT_GH?.trim();
   if (setting === "off" || setting === "0") return null;
-  let routed;
-  try {
-    routed = ghEnvFor(args, env);
-  } catch {
-    routed = env;
-  }
+  const routed = ghEnvFor(args, env);
   const r = setting && /\.(m?js|cjs)$/.test(setting) ? run(process.execPath, [setting, ...args], { env: routed, cwd }) : run(setting || "gh", args, { env: routed, cwd });
   if (r.code === 127) return null;
   return r;
@@ -29409,7 +29400,7 @@ function landQuestionOpen(contexts, url2) {
 }
 function scanRows(opts = {}) {
   const env = opts.env ?? process.env;
-  const home = path13.resolve((opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME ?? "").trim());
+  const home = path13.resolve((opts.home ?? env.DODD_HOME ?? "").trim());
   const now = opts.now?.() ?? /* @__PURE__ */ new Date();
   const profiles = loadProfiles(home);
   const stateDir = stateDirOf(home);

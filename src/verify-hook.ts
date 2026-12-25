@@ -1,5 +1,5 @@
 // Claude Code hook (Stop): run `wt verify --quick --if-changed` (as `wt hook-verify`: only the
-// commands the owner approved on the dashboard's Review page, when the core supports that) in the `dodd wt`
+// commands the owner approved on the dashboard's Review page) in the `dodd wt`
 // worktrees this session works in, and block the stop on a failure so the agent
 // fixes it before handing back (docs/worktrees.md, "Verify on Stop").
 //
@@ -16,9 +16,8 @@
 //
 // A check list that is not approved (new, paused or damaged state) runs nothing: one line names the
 // Review page and the stop is allowed. A working list that differs from the approved one runs the
-// approved list, and one line says the edit waits in Review. On a core without protected activation
-// (core 0.51) the working profile runs, as before (0.3.0). A core that has the package but cannot use it,
-// or refuses the repo's check key, runs nothing.
+// approved list, and one line says the edit waits in Review. When the core
+// cannot check the list, or refuses the repo's check key, nothing runs.
 //
 // Fail open, always: a missing workspace, no profiles, a wt error or a timeout
 // allows the stop (and notes it on stderr or as a system message).

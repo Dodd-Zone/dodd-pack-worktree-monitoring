@@ -45,7 +45,7 @@ x-core-internals:
     - "@dodd/core-lib/redact-local"
     - "@dodd/tasks"
     - "@dodd/tasks/decisions"
-    # Core 0.52 and later, loaded only when the checkout has it (src/core.ts). observeCheck and approvedCheck.
+    # observeCheck and approvedCheck.
     - "@dodd/activation"
   reads: [project documents, machine registry, gh accounts, notices, tasks, decisions, presence, activation state (the approved check lists, read-only)]
   writes: [tasks, decisions, presence, activity, pack scan file, activation requests (observed check commands, no authority)]

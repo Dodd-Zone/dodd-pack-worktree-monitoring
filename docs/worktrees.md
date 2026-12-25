@@ -467,9 +467,9 @@ until it holds and belongs in `verify.full`. The hook entry's timeout is 600 s;
 the hook's own deadline per worktree is `DODD_VERIFY_TIMEOUT_S` (default 480),
 after which it gives up and allows the stop with a system message.
 
-### Pinned checks (Dodd 0.52 and later)
+### Pinned checks
 
-The Stop hook starts commands on its own, so on a core with protected activation it runs only
+The Stop hook starts commands on its own, so it runs only
 the command list **you approved** on the dashboard's Review page (`/review/activation`), not
 whatever the working profile says now. The hook calls `wt hook-verify`, which reads the repo's
 group `check:<PROJECT>/<repo>` (every list the pack may run, as `{ label, command }`: `setup`,
@@ -488,8 +488,9 @@ every run). Recording gives no authority: the hook compares the commands it reso
 approved list. What `wt verify` and `wt land` run is **not** pinned: they are your own shell, and
 they only record in the evidence (`checkPin: { state, digest }`, and a "check pin" line) whether the
 commands were the approved ones. The pin covers the command line, not the program it runs: `pnpm test`
-is pinned, what `pnpm test` runs is the repository's own code. On a core without protected
-activation (core 0.51) the working profile runs as before (0.3.0) and the evidence says `unavailable`. A core that has the package but cannot use it, or refuses the repo's key (a repo name over 160 characters, say), is `invalid`, never `unavailable`: the hook runs nothing, prints one line and allows the stop, and the evidence records why.
+is pinned, what `pnpm test` runs is the repository's own code.
+When the core cannot check the list, or refuses the repo's key (a repo name over 160 characters, say), the state is
+`invalid`: the hook runs nothing, prints one line and allows the stop, and the evidence records why.
 
 | Variable | Effect |
 |---|---|
