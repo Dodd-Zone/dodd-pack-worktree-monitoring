@@ -335,8 +335,8 @@ at the end of a turn:
    lines (or the test-gaming findings) and the evidence path.
 
 It blocks at most twice in a row per session, then only warns. A wt error or a
-timeout allows the stop with a message. Keep `verify.quick` fast and true for
-work in progress.
+timeout never blocks the stop. Keep `verify.quick` fast and true for work in
+progress.
 
 | Variable | Effect |
 |---|---|
