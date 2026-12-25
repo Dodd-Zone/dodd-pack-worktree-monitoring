@@ -18,6 +18,8 @@ import { maskText, safeRemote } from "./mask.ts";
 import { findRepo, loadProfiles, normPath, ownerRepo, ProfileError, samePath, type Profiles, type RepoProfile } from "./profiles.ts";
 import { projectScope, scopeProfiles } from "./scope.ts";
 import { pathState } from "./fsstate.ts";
+import { filesInTheWay, isSharedBranch, mergesWithChanges, remoteBranch } from "./land-checks.ts";
+import { quotePath } from "./provider.ts";
 import { appendLedger, appendRecord, callerSession, CANT_TELL, loadRecords, notMadeHere, readRecords, writeMarker, type LedgerLine, type WorktreeRecord } from "./records.ts";
 import { askDecision, listDecisions } from "./core.ts";
 import { findProject, loadTaskSettings, openTaskStore } from "./core.ts";
@@ -915,6 +917,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   landNotices(c.home, ownerRepo(repo.remote), abs, repo.baseBranch, c.log);
   const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
   if (!branch) throw new WtError(`${abs} is on a detached HEAD; check out a branch first.`);
+  if (isSharedBranch(repo, abs, branch, c.env)) throw new WtError(`${abs} is on ${branch}, the base branch, the default branch or a protected one; wt land never pushes those. Move the work to a branch of its own first: git -C ${quotePath(abs)} switch -c <name>`);
   const base: Omit<LandResult, "stage" | "ok" | "message"> = { repo: repo.name, path: abs, branch, verify: [] };
   const dirty = gitOut(abs, ["status", "--porcelain"], c.env);
   if (dirty) return { ...base, stage: "verify", ok: false, message: `Uncommitted changes (${dirty.split(/\r?\n/).length}); commit them first.` };
@@ -943,8 +946,23 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   c.log(`fetch ${repo.remoteName}; rebase onto ${repo.baseRef}`);
   const f = git(abs, ["fetch", repo.remoteName, "--prune"], c.env);
   if (f.code !== 0) return { ...base, stage: "rebase", ok: false, message: `git fetch failed: ${tail(f.stderr, 3)}` };
-  const rb = git(abs, ["rebase", repo.baseRef], c.env);
-  if (rb.code !== 0) {
+  const stop = (message: string): LandResult => ({ ...base, stage: "rebase", ok: false, message: `${message} Nothing was changed or pushed.` });
+  const onRemote = remoteBranch(abs, repo.remoteName, branch, repo.baseRef, c.env);
+  if (onRemote?.unseen.length) {
+    const shown = onRemote.unseen.slice(0, 3).map((id) => gitOut(abs, ["log", "-1", "--format=%h %s (%an)", id], c.env) ?? id.slice(0, 12)).join("; ");
+    return stop(`${repo.remoteName}/${branch} has ${onRemote.unseen.length} commit${onRemote.unseen.length === 1 ? "" : "s"} this branch never had: ${maskText(shown)}. To keep them, take them in and land again: git -C ${quotePath(abs)} rebase ${repo.remoteName}/${branch}. If they belong to other work, use another branch name.`);
+  }
+  // With the base already in the branch there is nothing to rebase, and the branch goes up as it is.
+  const current = git(abs, ["merge-base", "--is-ancestor", repo.baseRef, "HEAD"], c.env).code === 0;
+  if (!current) {
+    const merges = mergesWithChanges(abs, repo.baseRef, c.env);
+    if (merges.length) return stop(`The merge commit ${merges[0]!.slice(0, 12)} holds changes of its own, and a rebase would drop them. Merge the base instead and land again: git -C ${quotePath(abs)} merge ${repo.baseRef}.`);
+    const inTheWay = filesInTheWay(abs, repo.baseRef, c.env, LONG_NAMES);
+    if (inTheWay === null) return stop("Git could not say which files the rebase would write.");
+    if (inTheWay.length) return stop(`The rebase would overwrite or delete ignored files that exist only here (${inTheWay.length}): ${inTheWay.slice(0, 3).join(", ")}${inTheWay.length > 3 ? ", ..." : ""}. Move them out of the worktree and land again.`);
+  }
+  const rb = current ? null : git(abs, ["rebase", repo.baseRef], c.env);
+  if (rb && rb.code !== 0) {
     const conflicts = (gitOut(abs, ["diff", "--name-only", "--diff-filter=U"], c.env) ?? "").split(/\r?\n/).filter(Boolean);
     git(abs, ["rebase", "--abort"], c.env);
     return { ...base, stage: "rebase", ok: false, conflicts, message: `Rebase onto ${repo.baseRef} stopped on conflicts and was aborted; the branch is as it was. Resolve with: git -C ${abs} rebase ${repo.baseRef}` };
@@ -996,7 +1014,8 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
-  const push = git(abs, ["push", "-u", repo.remoteName, branch, "--force-with-lease"], c.env);
+  // Only over the commit looked at above, or over none: whatever came since stops the push.
+  const push = git(abs, ["push", "-u", repo.remoteName, branch, `--force-with-lease=refs/heads/${branch}:${onRemote?.tip ?? ""}`], c.env);
   if (push.code !== 0) return { ...base, stage: "push", ok: false, message: `git push failed: ${tail(push.stderr, 5)}` };
 
   const slug = ownerRepo(repo.remote);

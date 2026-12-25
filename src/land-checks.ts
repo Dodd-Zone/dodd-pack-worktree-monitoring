@@ -1,0 +1,75 @@
+// What `wt land` asks before it rebases and pushes, so that no commit, change or file is lost on the way.
+
+import fs from "node:fs";
+import path from "node:path";
+import { git, gitOut } from "./exec.ts";
+import type { RepoProfile } from "./profiles.ts";
+
+const lines = (text: string | null): string[] => (text ?? "").split(/\r?\n/).filter(Boolean);
+const names = (text: string): string[] => text.split("\0").map((name) => name.replace(/^\n/, "")).filter(Boolean);
+
+/** Whether the branch belongs to everyone: the base branch, the remote's default branch or a protected one. */
+export function isSharedBranch(repo: Pick<RepoProfile, "remoteName" | "baseBranch" | "protectedBranches">, dir: string, branch: string, env: NodeJS.ProcessEnv): boolean {
+  const head = gitOut(dir, ["symbolic-ref", "--quiet", `refs/remotes/${repo.remoteName}/HEAD`], env);
+  // A clone that was never told the default branch: the two usual names.
+  const usual = head ? [head.slice(`refs/remotes/${repo.remoteName}/`.length)] : ["main", "master"];
+  return [repo.baseBranch, ...repo.protectedBranches, ...usual].includes(branch);
+}
+
+/** Whether a merge commit is exactly what Git makes of its two parents, so that nothing in it is lost without it. */
+function plainMerge(dir: string, commit: string, env: NodeJS.ProcessEnv): boolean {
+  if (gitOut(dir, ["rev-parse", "--verify", "--quiet", `${commit}^3`], env) !== null) return false;
+  // Git before 2.35 does not know the option and fails: then it can't be told, and counts as not plain.
+  const r = git(dir, ["-c", "log.showSignature=false", "show", "--remerge-diff", "--no-ext-diff", "--no-textconv", "--format=", commit], env);
+  return r.code === 0 && r.stdout.trim() === "";
+}
+
+/** The merge commits since the base that hold a change of their own. A rebase leaves merge commits out, and such a change with them. */
+export function mergesWithChanges(dir: string, baseRef: string, env: NodeJS.ProcessEnv): string[] {
+  return lines(gitOut(dir, ["rev-list", "--merges", `${baseRef}..HEAD`], env)).filter((commit) => !plainMerge(dir, commit, env));
+}
+
+/**
+ * The branch as it is on the remote, and the commits there that this branch never had: someone else's, which a forced
+ * push would erase. What the branch's own log knows was here once and was replaced here, by an amend or a rebase.
+ */
+export function remoteBranch(dir: string, remoteName: string, branch: string, baseRef: string, env: NodeJS.ProcessEnv): { tip: string; unseen: string[] } | null {
+  const tip = gitOut(dir, ["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteName}/${branch}`], env);
+  if (!tip) return null;
+  const log = lines(gitOut(dir, ["reflog", "show", "--format=%H", `refs/heads/${branch}`, "--"], env));
+  const input = [tip, "^HEAD", `^${baseRef}`, ...log.map((id) => `^${id}`)].join("\n") + "\n";
+  const r = git(dir, ["rev-list", "--ignore-missing", "--stdin"], env, input);
+  // The button "Update branch" on GitHub adds a merge of the base: that one may go.
+  const unseen = r.code === 0 ? lines(r.stdout).filter((commit) => gitOut(dir, ["rev-parse", "--verify", "--quiet", `${commit}^2`], env) === null || !plainMerge(dir, commit, env)) : [tip];
+  return { tip, unseen };
+}
+
+/** What stands where a file is about to be written: the path itself, or a file in place of one of its folders. */
+function inPlace(dir: string, rel: string): string | null {
+  for (let p = rel; p !== "."; p = path.posix.dirname(p)) {
+    const info = fs.lstatSync(path.join(dir, p), { throwIfNoEntry: false });
+    if (info) return p === rel || !info.isDirectory() ? p : null;
+  }
+  return null;
+}
+
+/**
+ * Local files Git does not track here but the rebase writes to: files of the base, and files that a commit of this branch
+ * once had. They are ignored ones (others count as uncommitted), and Git overwrites or deletes those without a word.
+ * null when Git can't tell.
+ */
+export function filesInTheWay(dir: string, baseRef: string, env: NodeJS.ProcessEnv, longNames: string[] = []): string[] | null {
+  const added = git(dir, ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", "HEAD", baseRef], env);
+  const passed = git(dir, ["log", "--no-merges", "--name-only", "--no-renames", "--format=", "-z", `${baseRef}..HEAD`], env);
+  if (added.code !== 0 || passed.code !== 0) return null;
+  const there = [...new Set([...names(added.stdout), ...names(passed.stdout)].map((rel) => inPlace(dir, rel)).filter((rel) => rel !== null))];
+  // Windows and macOS usually don't tell README from readme: ask for either.
+  const magic = process.platform === "linux" ? ":(literal)" : ":(icase,literal)";
+  const found: string[] = [];
+  for (let i = 0; i < there.length; i += 50) {
+    const r = git(dir, [...longNames, "ls-files", "--others", "-z", "--", ...there.slice(i, i + 50).map((rel) => magic + rel)], env);
+    if (r.code !== 0) return null;
+    found.push(...names(r.stdout));
+  }
+  return [...new Set(found)];
+}
