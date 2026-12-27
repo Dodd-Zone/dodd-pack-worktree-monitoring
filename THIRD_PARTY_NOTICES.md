@@ -6,8 +6,8 @@ notice to travel with copies, so the texts are below. `node scripts/build.mjs
 build` also copies this file to `dist/THIRD_PARTY_NOTICES.md`, and each of those two
 bundles starts with a comment that points here.
 
-Everything else in this repository is covered by the license of this pack (the
-`LICENSE` file, once published). The development tools in `devDependencies`
+Everything else in this repository is covered by the license of this pack (MIT,
+see the `LICENSE` file). The development tools in `devDependencies`
 (esbuild, tsx, TypeScript, `@types/node`) are not bundled.
 
 ## yaml 2.9.0 (ISC)

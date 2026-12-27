@@ -484,6 +484,7 @@ leave a partial tree; run it again. The branch stays.
 The pack serves five tools (`tools/*.json`). Each works only while the owner has
 granted it and the pack's `task.get` grant, whose projects limit every call: a
 path, repo or task outside them is refused before git runs.
+How to grant them: [Tools from installed packs](https://github.com/Dodd-Zone/dodd/blob/main/docs/tasks-and-mcp.md#tools-from-installed-packs).
 
 | Tool | Arguments | What it does |
 |---|---|---|
