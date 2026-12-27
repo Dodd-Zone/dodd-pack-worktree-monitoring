@@ -63,7 +63,7 @@ dashboard with its branch, linked task, pull request, verify evidence and cleanu
 
 <div align="center">
 
-<img src="docs/assets/screens/worktrees.jpg" width="100%" alt="The Worktrees register with sample data: five managed worktrees grouped by repository, each with its branch, linked task, state words such as Uncommitted, Proof stale, Verified full and Verify failed, and its pull request state.">
+<img src="docs/assets/screens/worktrees.jpg" width="100%" alt="The Worktrees register with sample data: seven managed worktrees in four repositories, each with its branch, linked task, state words such as Uncommitted, Proof stale, Verified full and Verify failed, and its pull request.">
 
 <sub>The Worktrees register, with sample data.</sub>
 
