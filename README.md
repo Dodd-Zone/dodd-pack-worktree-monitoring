@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
-  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd Worktrees pack. Track branches, pull requests and review evidence.">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dodd Worktrees pack. Track branches, pull requests and review evidence.">
 </picture>
 
 <p>
@@ -15,7 +15,7 @@
 
 </div>
 
-An optional pack for [Dōdd](https://github.com/Dodd-Zone/dodd): pack id `worktree-monitoring`,
+An optional pack for [Dodd](https://github.com/Dodd-Zone/dodd): pack id `worktree-monitoring`,
 module `worktrees`. It provides `dodd wt`, the worktree tool, and shows every worktree on the
 dashboard with its branch, linked task, pull request, verify evidence and cleanup answer.
 
@@ -217,7 +217,7 @@ differs from a fresh build.
 
 ## Development
 
-Needs Node 24 or later, pnpm, and a Dōdd core checkout with its dependencies installed.
+Needs Node 24 or later, pnpm, and a Dodd core checkout with its dependencies installed.
 
 ```sh
 pnpm install
@@ -251,5 +251,5 @@ MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Dodd contributors.
 
 <div align="center">
 <br>
-<sub><a href="https://dodd.zone">dodd.zone</a> · A pack for the <a href="https://github.com/Dodd-Zone/dodd">Dōdd core</a> · MIT licensed</sub>
+<sub><a href="https://dodd.zone">dodd.zone</a> · A pack for the <a href="https://github.com/Dodd-Zone/dodd">Dodd core</a> · MIT licensed</sub>
 </div>
