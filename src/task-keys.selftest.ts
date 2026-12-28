@@ -81,19 +81,19 @@ try {
     assert.deepEqual(["by-id", "no-key", "without"].map((s) => rows.find((r) => r.branch === `feat/${s}`)).map((r) => [r!.task, r!.taskKey]), [["T-0001", "ATLAS-12"], ["T-0002", null], [null, null]]);
     assert.match((await run("status", path.join(tmp, "wt", "app", "by-id"))).text, / \| ATLAS-12 \| /);
   });
-  await test("the page shows the key, keeps the id for the search and gives the core the id", () => {
+  await test("the page shows the key, has the id in the detail and gives the core the id", () => {
     const { scan } = runScan(opts);
     const row = (slug: string) => scan.rows.find((r) => r.branch === `feat/${slug}`)!;
-    const cells = (slug: string, of = scan) => tableOf(of).items[row(slug).path].cells[0].filter((c) => c.icon === "task").map((c) => [c.text, (c as { title?: string }).title]);
+    const cells = (slug: string, of = scan) => tableOf(of).items[row(slug).path].cells[0].filter((c) => c.icon === "task").map((c) => c.text);
     const fact = (slug: string) => detailOf(row(slug), scan.at).facts!.find((f) => f.label === "Task")!.cells.map((c) => c.text);
-    assert.deepEqual(cells("by-id"), [["ATLAS-12", "T-0001"]]);
+    assert.deepEqual(cells("by-id"), ["ATLAS-12"]);
     assert.deepEqual(fact("by-id"), ["ATLAS-12", "T-0001"]);
-    assert.deepEqual([cells("no-key"), fact("no-key"), cells("without"), fact("without")], [[["T-0002", undefined]], ["T-0002"], [], ["none"]]);
+    assert.deepEqual([cells("no-key"), fact("no-key"), cells("without"), fact("without")], [["T-0002"], ["T-0002"], [], ["none"]]);
     assert.equal(factOf(row("by-id")).task, "T-0001");
     assert.equal(chipsOf(scan, ["T-0001"])["T-0001"].length > 0, true);
     // A scan from before the key was in it.
     const old = { ...scan, rows: scan.rows.map(({ linkedTaskKey: _, ...r }) => r) };
-    assert.deepEqual(cells("by-id", old), [["T-0001", undefined]]);
+    assert.deepEqual(cells("by-id", old), ["T-0001"]);
   });
   await test("a task that moved to another project shows its new key, and its old one finds nothing", async () => {
     task("T-0001", "BETA-3", "project: BETA\n");

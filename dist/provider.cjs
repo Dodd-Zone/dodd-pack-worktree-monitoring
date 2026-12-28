@@ -310,9 +310,9 @@ function tableOf(scan, now = Date.now(), first, lookingSince) {
       cells: [
         // The branch first, then the end of the path and the linked task as quiet chips: one column, so the branch
         // keeps its room when the inspector narrows the register. Session and Age return as columns once the core
-        // hides secondary columns beside the inspector on pack pages. The task shows by its key; its id is the tooltip, so the search finds both.
+        // hides secondary columns beside the inspector on pack pages. The task shows by its key; its id is in the detail. No `title` on a cell: core 0.60 refuses the whole table for it.
         // Not a mono column: the core hides mono and dim columns beside the inspector, and this one must stay.
-        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true }), ...r.linkedTask ? [chip(r.linkedTaskKey ?? r.linkedTask, { icon: "task", quiet: true, ...r.linkedTaskKey ? { title: r.linkedTask } : {} })] : []],
+        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true }), ...r.linkedTask ? [chip(r.linkedTaskKey ?? r.linkedTask, { icon: "task", quiet: true })] : []],
         stateCells(r, now),
         prCells(r, first)
       ],
