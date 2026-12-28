@@ -20,7 +20,7 @@ import { git, gitOut, runShell, tail } from "./exec.ts";
 import { globToRegExp, matchesAny } from "./glob.ts";
 import { maskText } from "./mask.ts";
 import type { RepoProfile } from "./profiles.ts";
-import { readPin, type CheckPinInfo } from "./pin.ts";
+import { approvedList, readPin, type CheckPinInfo } from "./pin.ts";
 import { context, repoForPath, type VerifyEvidence, type WtOptions } from "./wt.ts";
 
 /** Lines of output kept per command. */
@@ -96,7 +96,7 @@ export interface VerifyArgs {
   /** Replay a run: the seed for DODD_TEST_SEED and `{seed}` (default: a random 32-bit one). */
   seed?: number;
   /**
-   * Run only the approved command list (the Stop hook, `wt hook-verify`): a list that is not approved runs nothing,
+   * Run only the approved command list (the Stop hook, `wt land`, `--approved`): a list that is not approved runs nothing,
    * and a changed working list runs the approved one. Without it the working profile runs, as a person typing `wt verify` expects.
    */
   pinned?: boolean;
@@ -444,7 +444,13 @@ export interface Sidecar {
   head: string | null;
   seed?: number | null;
   checkPin?: CheckPinInfo;
+  /** The digest of the approved list whose commands ran; null or absent when the working profile's own ran. */
+  ranApproved?: string | null;
+  commands?: { level?: VerifyMode; status?: CommandStatus }[];
 }
+
+/** Whether a deep command really ran: one whose `{changed}` found no file is skipped, and says nothing about the change. */
+export const deepRan = (s: Pick<Sidecar, "commands">): boolean => (s.commands ?? []).some((x) => x.level === "deep" && x.status === "pass");
 
 export function readSidecar(file: string): (Sidecar & { level: VerifyMode }) | null {
   try {
@@ -459,15 +465,18 @@ export interface FreshEvidence {
   ok: boolean;
   /** Why the saved evidence does not count (when ok is false). */
   reason?: string;
+  /** The approved deep commands were all skipped for exactly this worktree: the same verify again changes nothing. */
+  deepSkipped?: true;
   sidecar?: Sidecar & { level: VerifyMode };
   evidenceFile: string;
 }
 
 /**
  * Whether the saved evidence of a worktree counts for `want`: written for the
- * worktree as it is now (same fingerprint), at that level or higher, and passing.
+ * worktree as it is now (same fingerprint), at that level or higher, passing, and with the
+ * commands of the approved list `approved` (its digest; null: the repo has none).
  */
-export function freshEvidence(home: string, repoName: string, wt: string, want: VerifyMode, env: NodeJS.ProcessEnv): FreshEvidence {
+export function freshEvidence(home: string, repoName: string, wt: string, want: VerifyMode, approved: string | null, env: NodeJS.ProcessEnv): FreshEvidence {
   const branch = gitOut(wt, ["symbolic-ref", "--short", "HEAD"], env);
   const head = gitOut(wt, ["rev-parse", "HEAD"], env);
   const files = evidencePaths(home, repoName, branch, head);
@@ -476,6 +485,10 @@ export function freshEvidence(home: string, repoName: string, wt: string, want: 
   if (s.fingerprint !== fingerprint(wt, env)) return { ok: false, reason: `the saved evidence (${s.level}, ${s.at}) is for an older state of the worktree`, sidecar: s, evidenceFile: files.md };
   if (!levelCovers(s.level, want)) return { ok: false, reason: `the saved evidence is ${s.level}, not ${want}`, sidecar: s, evidenceFile: files.md };
   if (!s.ok) return { ok: false, reason: `the saved ${s.level} verify failed (${s.at})`, sidecar: s, evidenceFile: files.md };
+  // Evidence from before `ranApproved` counts when the working commands were the approved ones.
+  const ran = s.ranApproved !== undefined ? s.ranApproved : s.checkPin?.state === "match" ? s.checkPin.digest : null;
+  if (ran !== approved) return { ok: false, reason: "the saved evidence is from other commands than the approved ones", sidecar: s, evidenceFile: files.md };
+  if (want === "deep" && !deepRan(s)) return { ok: false, deepSkipped: true, reason: "every verify.deep command was skipped, because no changed file matched it", sidecar: s, evidenceFile: files.md };
   return { ok: true, sidecar: s, evidenceFile: files.md };
 }
 
@@ -518,9 +531,8 @@ export function verify(args: VerifyArgs = {}, opts: WtOptions = {}): VerifyResul
   }
   if (args.pinned && pin && !pin.run) {
     // Nothing the owner approved: nothing runs, and the stop is allowed (the hook is fail-open for the session).
-    const why = checkPin.state === "invalid"
-      ? `the check list for ${repo.project}/${repo.name} could not be checked (${checkPin.reason ?? "invalid"}), so nothing ran; see the dashboard's Review page (/review/activation)`
-      : `the check list for ${repo.project}/${repo.name} is not approved (${pin.state}); approve it on the dashboard's Review page (/review/activation)`;
+    const list = approvedList(c.home, repo);
+    const why = "refused" in list ? list.refused : `${repo.project}/${repo.name} has no check commands, so there is nothing to approve; run it without --approved`;
     const r = {
       repo: repo.name, path: abs, branch, head: headBefore, mode, level: mode, seed: null, seedExported: false, at, skipped: why, ok: true,
       commands: [], notRun: [], gaming: { mergeBase: null, findings: [], allowed: null, ok: true }, quarantine, evidenceFile: files.md, fingerprint: fingerprint(abs, c.env), checkPin,
@@ -564,7 +576,10 @@ export function verify(args: VerifyArgs = {}, opts: WtOptions = {}): VerifyResul
   const bad = commands.find((x) => x.status === "fail");
   const ok = !bad && gaming.ok;
   const head = gitOut(abs, ["rev-parse", "HEAD"], c.env);
-  const fp = fingerprint(abs, c.env);
+  // A commit made while the commands ran was not in front of all of them: this evidence then fits no state of the worktree.
+  const moved = head !== headBefore;
+  if (moved) c.log("note: the worktree got another commit while the checks ran, so this evidence does not count for it; run verify again");
+  const fp = moved ? `moved from ${headBefore ?? "no commit"} during the run` : fingerprint(abs, c.env);
   const base: Omit<VerifyResult, "markdown"> = {
     repo: repo.name, path: abs, branch, head, mode, level: mode, seed, seedExported, at, ok, commands, notRun, gaming, quarantine,
     ...(bad ? { failed: { command: bad.command, exit: bad.exit, tail: bad.tail } } : {}),
@@ -573,8 +588,9 @@ export function verify(args: VerifyArgs = {}, opts: WtOptions = {}): VerifyResul
   const markdown = verifyMarkdown(base);
   fs.mkdirSync(path.dirname(files.md), { recursive: true });
   writeFileAtomic(files.md, markdown);
-  const sidecar: Sidecar & { commands: CommandEvidence[]; gaming: GamingCheck; quarantine: QuarantineNote[] } = {
+  const sidecar: Sidecar & { gaming: GamingCheck; quarantine: QuarantineNote[] } = {
     fingerprint: fp, mode, level: mode, ok, at, head, seed, commands, gaming, quarantine, checkPin,
+    ranApproved: args.pinned || checkPin.state === "match" ? checkPin.digest : null,
   };
   writeFileAtomic(files.json, `${JSON.stringify(sidecar, null, 2)}\n`);
   return { ...base, markdown };

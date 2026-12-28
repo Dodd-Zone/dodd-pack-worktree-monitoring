@@ -155,7 +155,7 @@ fetch), and reports whether copy sources and `node_modules` are there.
 | `wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>] [--no-fetch]` | Fetches, then makes `<wtRoot>/<repo>/<slug>` on a new branch `<prefix><slug>` from `baseRef` (or `--from`), records it, copies and sets up, and prints how to [add the folder](#add-the-folder-to-the-session). `--fix` takes the fix prefix. A failed fetch is a warning. An existing folder or branch is refused. |
 | `wt list [--all] [--no-pr] [--json]` | Worktrees under `wtRoot`, and folders there that git does not know. `--all` adds other worktrees and the base clones. Each row: branch, uncommitted and unpushed counts, upstream, merged, PR state, task, session, age. |
 | `wt status <path> [--json]` | One worktree: the list row, ahead and behind `baseRef`, the quick verify commands and the landing mode. |
-| `wt verify [--quick \| --full \| --deep] [--if-changed] [--seed N] [--json] [path]` | See [Verify](#verify). |
+| `wt verify [--quick \| --full \| --deep] [--approved] [--if-changed] [--seed N] [--json] [path]` | See [Verify](#verify). `--approved` runs the [approved](#pinned-checks) commands, as `wt land` asks for. |
 | `wt review-tier [--harness <name>] [--json] [path]` | See [Review tiers](#review-tiers). |
 | `wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]` | See [Landing](#landing). |
 | `wt cleanup [--dry-run \| --yes] [--all] [--min-age <days>] [--json]` | See [Cleanup policy](#cleanup-policy). A dry run unless `--yes`. |
@@ -178,13 +178,15 @@ records the error.
 
 ## Landing
 
-`wt land <path>` works on a repo with `landing: pr`. It refuses a base or
+`wt land <path>` works on a repo with `landing: pr`, in a worktree made by
+`wt create`. It refuses any other worktree ([how it tells](#cleanup-policy)), a base or
 protected checkout, a detached HEAD and uncommitted changes, and the base, the
-default and the protected branches. Then it:
+default and the protected branches. It also stops when the repo's check commands
+are [not approved](#pinned-checks); a repo without any has nothing to approve. Then it:
 
 1. fetches, and rebases onto `baseRef` when that has moved (a conflict aborts
    the rebase and lists the files);
-2. runs `verify.quick` and stops on the first failure;
+2. runs the approved `verify.quick` and stops on the first failure;
 3. checks the evidence the [review tier](#review-tiers) needs;
 4. pushes with `-u --force-with-lease`, over exactly the commit it checked;
 5. opens a PR into the base branch, assigned to `prAssignee`, with the review
@@ -321,19 +323,19 @@ expired, and the tests still run and fail as usual.
 Profiles live in the workspace, so no review of a repo's diff shows a change to
 `generated` or `quarantine`. Check those edits yourself.
 
-**Evidence `wt land` requires**, after its own `verify.quick`:
+**Evidence `wt land` requires**, after its own `verify.quick`, always from the approved commands:
 
 | Tier | Evidence required before the push |
 |---|---|
 | T0, T1, T2 | land's own quick run |
 | T3 | a passing `verify --full` |
-| T4 | a passing `verify --full`, or `--deep` when the profile defines `verify.deep` |
+| T4 | a passing `verify --deep`. A repo whose approved list has no `verify.deep`, or only ones that were skipped, can't land a T4 change |
 
 The evidence must be for the rebased worktree exactly (same fingerprint).
 Otherwise `land` stops before pushing and names the command, or with
 `--run-missing` runs that verify itself. So rebase, verify, then land. Every
 `fix/` branch is T3, so it needs full evidence. When the tier cannot be
-computed, quick is enough.
+computed, nothing is pushed.
 
 ## Review tiers
 
@@ -380,19 +382,21 @@ progress.
 
 ### Pinned checks
 
-The hook starts commands on its own, so it runs only the list **you approved**
+The hook starts commands on its own, and `wt land` decides what may go up, so both run only the list **you approved**
 on the dashboard's Review page (`/review/activation`). The list of a repo is
 `setup`, `verify.quick`, `verify.full` and `verify.deep`.
 
-| State | What the hook runs | What it says |
+| State | What runs | What it says |
 |---|---|---|
 | `match` | the approved list, which is the working one | nothing |
 | `differs` | the **approved** list; the edit waits in Review | that the commands differ |
-| `new`, `paused`, `damaged`, `invalid` | nothing; the stop is allowed | a line naming `/review/activation` |
+| `new`, `paused`, `damaged`, `invalid` | nothing. The hook allows the stop; `wt land` stops before it changes anything | a line naming `/review/activation` |
 
 `wt checks --observe` (which the `worktree-scan` job runs) records the commands
-so Review can show them. It approves nothing. `wt verify` and `wt land`, typed
-by you, run the working profile and record in the evidence whether it matched.
+so Review can show them; `wt land` does it for its repo when the list is new or changed. It approves nothing. `wt verify` runs the working
+profile and records in the evidence whether it matched; with `--approved` it runs
+the approved list, and exits 1 without one. `wt land` counts only evidence from
+approved commands.
 The pin covers the command line, not what the program it runs does.
 
 ## Cleanup policy

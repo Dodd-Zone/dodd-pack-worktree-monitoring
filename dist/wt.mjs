@@ -141,17 +141,17 @@ var require_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    function visit_(key, node2, visitor, path17) {
-      const ctrl = callVisitor(key, node2, visitor, path17);
+    function visit_(key, node2, visitor, path18) {
+      const ctrl = callVisitor(key, node2, visitor, path18);
       if (identity2.isNode(ctrl) || identity2.isPair(ctrl)) {
-        replaceNode(key, path17, ctrl);
-        return visit_(key, ctrl, visitor, path17);
+        replaceNode(key, path18, ctrl);
+        return visit_(key, ctrl, visitor, path18);
       }
       if (typeof ctrl !== "symbol") {
         if (identity2.isCollection(node2)) {
-          path17 = Object.freeze(path17.concat(node2));
+          path18 = Object.freeze(path18.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = visit_(i, node2.items[i], visitor, path17);
+            const ci = visit_(i, node2.items[i], visitor, path18);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -162,13 +162,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity2.isPair(node2)) {
-          path17 = Object.freeze(path17.concat(node2));
-          const ck = visit_("key", node2.key, visitor, path17);
+          path18 = Object.freeze(path18.concat(node2));
+          const ck = visit_("key", node2.key, visitor, path18);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = visit_("value", node2.value, visitor, path17);
+          const cv = visit_("value", node2.value, visitor, path18);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -189,17 +189,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node2, visitor, path17) {
-      const ctrl = await callVisitor(key, node2, visitor, path17);
+    async function visitAsync_(key, node2, visitor, path18) {
+      const ctrl = await callVisitor(key, node2, visitor, path18);
       if (identity2.isNode(ctrl) || identity2.isPair(ctrl)) {
-        replaceNode(key, path17, ctrl);
-        return visitAsync_(key, ctrl, visitor, path17);
+        replaceNode(key, path18, ctrl);
+        return visitAsync_(key, ctrl, visitor, path18);
       }
       if (typeof ctrl !== "symbol") {
         if (identity2.isCollection(node2)) {
-          path17 = Object.freeze(path17.concat(node2));
+          path18 = Object.freeze(path18.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = await visitAsync_(i, node2.items[i], visitor, path17);
+            const ci = await visitAsync_(i, node2.items[i], visitor, path18);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -210,13 +210,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity2.isPair(node2)) {
-          path17 = Object.freeze(path17.concat(node2));
-          const ck = await visitAsync_("key", node2.key, visitor, path17);
+          path18 = Object.freeze(path18.concat(node2));
+          const ck = await visitAsync_("key", node2.key, visitor, path18);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = await visitAsync_("value", node2.value, visitor, path17);
+          const cv = await visitAsync_("value", node2.value, visitor, path18);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -243,23 +243,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node2, visitor, path17) {
+    function callVisitor(key, node2, visitor, path18) {
       if (typeof visitor === "function")
-        return visitor(key, node2, path17);
+        return visitor(key, node2, path18);
       if (identity2.isMap(node2))
-        return visitor.Map?.(key, node2, path17);
+        return visitor.Map?.(key, node2, path18);
       if (identity2.isSeq(node2))
-        return visitor.Seq?.(key, node2, path17);
+        return visitor.Seq?.(key, node2, path18);
       if (identity2.isPair(node2))
-        return visitor.Pair?.(key, node2, path17);
+        return visitor.Pair?.(key, node2, path18);
       if (identity2.isScalar(node2))
-        return visitor.Scalar?.(key, node2, path17);
+        return visitor.Scalar?.(key, node2, path18);
       if (identity2.isAlias(node2))
-        return visitor.Alias?.(key, node2, path17);
+        return visitor.Alias?.(key, node2, path18);
       return void 0;
     }
-    function replaceNode(key, path17, node2) {
-      const parent = path17[path17.length - 1];
+    function replaceNode(key, path18, node2) {
+      const parent = path18[path18.length - 1];
       if (identity2.isCollection(parent)) {
         parent.items[key] = node2;
       } else if (identity2.isPair(parent)) {
@@ -869,10 +869,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity2 = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path17, value) {
+    function collectionFromPath(schema, path18, value) {
       let v = value;
-      for (let i = path17.length - 1; i >= 0; --i) {
-        const k = path17[i];
+      for (let i = path18.length - 1; i >= 0; --i) {
+        const k = path18[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -891,7 +891,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path17) => path17 == null || typeof path17 === "object" && !!path17[Symbol.iterator]().next().done;
+    var isEmptyPath = (path18) => path18 == null || typeof path18 === "object" && !!path18[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -921,11 +921,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path17, value) {
-        if (isEmptyPath(path17))
+      addIn(path18, value) {
+        if (isEmptyPath(path18))
           this.add(value);
         else {
-          const [key, ...rest] = path17;
+          const [key, ...rest] = path18;
           const node2 = this.get(key, true);
           if (identity2.isCollection(node2))
             node2.addIn(rest, value);
@@ -939,8 +939,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path17) {
-        const [key, ...rest] = path17;
+      deleteIn(path18) {
+        const [key, ...rest] = path18;
         if (rest.length === 0)
           return this.delete(key);
         const node2 = this.get(key, true);
@@ -954,8 +954,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path17, keepScalar) {
-        const [key, ...rest] = path17;
+      getIn(path18, keepScalar) {
+        const [key, ...rest] = path18;
         const node2 = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity2.isScalar(node2) ? node2.value : node2;
@@ -973,8 +973,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path17) {
-        const [key, ...rest] = path17;
+      hasIn(path18) {
+        const [key, ...rest] = path18;
         if (rest.length === 0)
           return this.has(key);
         const node2 = this.get(key, true);
@@ -984,8 +984,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path17, value) {
-        const [key, ...rest] = path17;
+      setIn(path18, value) {
+        const [key, ...rest] = path18;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3500,9 +3500,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path17, value) {
+      addIn(path18, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path17, value);
+          this.contents.addIn(path18, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3577,14 +3577,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path17) {
-        if (Collection.isEmptyPath(path17)) {
+      deleteIn(path18) {
+        if (Collection.isEmptyPath(path18)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path17) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path18) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3599,10 +3599,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path17, keepScalar) {
-        if (Collection.isEmptyPath(path17))
+      getIn(path18, keepScalar) {
+        if (Collection.isEmptyPath(path18))
           return !keepScalar && identity2.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity2.isCollection(this.contents) ? this.contents.getIn(path17, keepScalar) : void 0;
+        return identity2.isCollection(this.contents) ? this.contents.getIn(path18, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3613,10 +3613,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path17) {
-        if (Collection.isEmptyPath(path17))
+      hasIn(path18) {
+        if (Collection.isEmptyPath(path18))
           return this.contents !== void 0;
-        return identity2.isCollection(this.contents) ? this.contents.hasIn(path17) : false;
+        return identity2.isCollection(this.contents) ? this.contents.hasIn(path18) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3633,13 +3633,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path17, value) {
-        if (Collection.isEmptyPath(path17)) {
+      setIn(path18, value) {
+        if (Collection.isEmptyPath(path18)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path17), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path18), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path17, value);
+          this.contents.setIn(path18, value);
         }
       }
       /**
@@ -5599,9 +5599,9 @@ var require_cst_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    visit2.itemAtPath = (cst, path17) => {
+    visit2.itemAtPath = (cst, path18) => {
       let item = cst;
-      for (const [field, index] of path17) {
+      for (const [field, index] of path18) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5610,23 +5610,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit2.parentCollection = (cst, path17) => {
-      const parent = visit2.itemAtPath(cst, path17.slice(0, -1));
-      const field = path17[path17.length - 1][0];
+    visit2.parentCollection = (cst, path18) => {
+      const parent = visit2.itemAtPath(cst, path18.slice(0, -1));
+      const field = path18[path18.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path17, item, visitor) {
-      let ctrl = visitor(item, path17);
+    function _visit(path18, item, visitor) {
+      let ctrl = visitor(item, path18);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path17.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path18.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5637,10 +5637,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path17);
+            ctrl = ctrl(item, path18);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path17) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path18) : ctrl;
     }
     exports.visit = visit2;
   }
@@ -7392,7 +7392,7 @@ var require_dist = __commonJS({
 });
 
 // src/cli.ts
-import path13 from "node:path";
+import path14 from "node:path";
 
 // src/profiles.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -8216,10 +8216,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path17) {
-  if (!path17)
+function getElementAtPath(obj, path18) {
+  if (!path18)
     return obj;
-  return path17.reduce((acc, key) => acc?.[key], obj);
+  return path18.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8559,11 +8559,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path17, issues) {
+function prefixIssues(path18, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path17);
+    iss.path.unshift(path18);
     return iss;
   });
 }
@@ -9025,16 +9025,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path17 = []) => {
+  const processError = (error63, path18 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path17, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path18, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path17, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path18, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path17, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path18, ...issue2.path]);
       } else {
-        const fullpath = [...path17, ...issue2.path];
+        const fullpath = [...path18, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -9073,17 +9073,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path17 = []) => {
+  const processError = (error63, path18 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path17, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path18, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path17, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path18, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path17, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path18, ...issue2.path]);
       } else {
-        const fullpath = [...path17, ...issue2.path];
+        const fullpath = [...path18, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -9122,8 +9122,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path17 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path17) {
+  const path18 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path18) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -26261,13 +26261,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path17 = ref.slice(1).split("/").filter(Boolean);
-  if (path17.length === 0) {
+  const path18 = ref.slice(1).split("/").filter(Boolean);
+  if (path18.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path17[0] === defsKey) {
-    const key = path17[1] === void 0 ? void 0 : decodeJSONPointerSegment(path17[1]);
+  if (path18[0] === defsKey) {
+    const key = path18[1] === void 0 ? void 0 : decodeJSONPointerSegment(path18[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -27852,7 +27852,7 @@ function addFolderLines(h) {
 
 // src/wt.ts
 import fs12 from "node:fs";
-import path12 from "node:path";
+import path13 from "node:path";
 
 // src/links.ts
 import { spawnSync } from "node:child_process";
@@ -28238,12 +28238,12 @@ function callerSession(env) {
 
 // src/review.ts
 import fs8 from "node:fs";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/verify.ts
 import crypto from "node:crypto";
 import fs7 from "node:fs";
-import path7 from "node:path";
+import path8 from "node:path";
 
 // src/glob.ts
 function globToRegExp(glob) {
@@ -28273,6 +28273,7 @@ function matchesAny(file2, globs) {
 }
 
 // src/pin.ts
+import path7 from "node:path";
 var checkKeyOf = (repo) => `check:${repo.project}/${repo.name}`;
 function resolvedCommands(repo) {
   const out = [];
@@ -28289,6 +28290,18 @@ function readPin(home, repo, source = activationLoad) {
   } catch (e) {
     return { info: { state: "invalid", digest: null, reason: `the core could not check ${checkKeyOf(repo).slice(0, 80)}: ${e.message.split("\n")[0]}` }, pin: FAIL_CLOSED };
   }
+}
+function notApproved(repo, info) {
+  return info.state === "invalid" ? `the check list for ${repo.project}/${repo.name} could not be checked (${info.reason ?? "invalid"}), so nothing ran; see the dashboard's Review page (/review/activation)` : `the check list for ${repo.project}/${repo.name} is not approved (${info.state}); approve it on the dashboard's Review page (/review/activation)`;
+}
+function approvedList(home, repo, source) {
+  const { info, pin } = readPin(home, repo, source);
+  const checks = (list2) => list2.some((x) => x.label.startsWith("verify."));
+  if (pin.run && !checks(pin.commands) && checks(resolvedCommands(repo))) return { refused: `the approved list for ${repo.project}/${repo.name} has no check commands yet; approve the changed list on the dashboard's Review page (/review/activation)` };
+  if (pin.run) return { commands: pin.commands, digest: pin.digest, differs: pin.state === "differs" };
+  const none = info.state === "new" || info.state === "paused" && pathState(path7.join(stateDirOf(home), "activation", "state.json")) === "missing";
+  if (none && !checks(resolvedCommands(repo))) return { commands: [], digest: null, differs: false };
+  return { refused: notApproved(repo, info) };
 }
 function checksOf(home, repos, { observe }) {
   return repos.map((repo) => {
@@ -28339,8 +28352,8 @@ function levelCovers(have, want) {
 }
 function evidencePaths(home, repo, branch, head) {
   const slug = (branch ?? `detached-${(head ?? "unknown").slice(0, 8)}`).replace(/[\\/:*?"<>|\s]+/g, "-");
-  const dir = path7.join(stateDirOf(home), "verify", repo);
-  return { md: path7.join(dir, `${slug}.md`), json: path7.join(dir, `${slug}.json`) };
+  const dir = path8.join(stateDirOf(home), "verify", repo);
+  return { md: path8.join(dir, `${slug}.md`), json: path8.join(dir, `${slug}.json`) };
 }
 function fingerprint(wt, env) {
   const h = crypto.createHash("sha256");
@@ -28350,7 +28363,7 @@ function fingerprint(wt, env) {
   h.update("\0");
   h.update(git(wt, ["-c", "core.quotepath=off", "diff", "HEAD", "--no-color", "--no-ext-diff", "--binary"], env).stdout);
   for (const rel of untracked(wt, env)) {
-    const abs = path7.join(wt, rel);
+    const abs = path8.join(wt, rel);
     h.update(`\0${rel}\0`);
     try {
       const st = fs7.statSync(abs);
@@ -28428,9 +28441,9 @@ function gamingCheck(wt, baseRef, env, generated = []) {
   for (const rel of untracked(wt, env)) {
     if (!isTestFile(rel)) continue;
     try {
-      const st = fs7.statSync(path7.join(wt, rel));
+      const st = fs7.statSync(path8.join(wt, rel));
       if (!st.isFile() || st.size > FINGERPRINT_MAX_BYTES) continue;
-      for (const l of fs7.readFileSync(path7.join(wt, rel), "utf8").split(/\r?\n/)) push(added, rel.replace(/\\/g, "/"), l);
+      for (const l of fs7.readFileSync(path8.join(wt, rel), "utf8").split(/\r?\n/)) push(added, rel.replace(/\\/g, "/"), l);
     } catch {
     }
   }
@@ -28562,6 +28575,7 @@ function verifyMarkdown(r) {
   }
   return out.join("\n");
 }
+var deepRan = (s) => (s.commands ?? []).some((x) => x.level === "deep" && x.status === "pass");
 function readSidecar(file2) {
   try {
     const s = JSON.parse(fs7.readFileSync(file2, "utf8"));
@@ -28570,7 +28584,7 @@ function readSidecar(file2) {
     return null;
   }
 }
-function freshEvidence(home, repoName, wt, want, env) {
+function freshEvidence(home, repoName, wt, want, approved, env) {
   const branch = gitOut(wt, ["symbolic-ref", "--short", "HEAD"], env);
   const head = gitOut(wt, ["rev-parse", "HEAD"], env);
   const files = evidencePaths(home, repoName, branch, head);
@@ -28579,13 +28593,16 @@ function freshEvidence(home, repoName, wt, want, env) {
   if (s.fingerprint !== fingerprint(wt, env)) return { ok: false, reason: `the saved evidence (${s.level}, ${s.at}) is for an older state of the worktree`, sidecar: s, evidenceFile: files.md };
   if (!levelCovers(s.level, want)) return { ok: false, reason: `the saved evidence is ${s.level}, not ${want}`, sidecar: s, evidenceFile: files.md };
   if (!s.ok) return { ok: false, reason: `the saved ${s.level} verify failed (${s.at})`, sidecar: s, evidenceFile: files.md };
+  const ran = s.ranApproved !== void 0 ? s.ranApproved : s.checkPin?.state === "match" ? s.checkPin.digest : null;
+  if (ran !== approved) return { ok: false, reason: "the saved evidence is from other commands than the approved ones", sidecar: s, evidenceFile: files.md };
+  if (want === "deep" && !deepRan(s)) return { ok: false, deepSkipped: true, reason: "every verify.deep command was skipped, because no changed file matched it", sidecar: s, evidenceFile: files.md };
   return { ok: true, sidecar: s, evidenceFile: files.md };
 }
 function verify(args = {}, opts = {}) {
   const c = context(opts);
   const mode = args.mode ?? "quick";
-  const top = gitOut(path7.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
-  const abs = path7.resolve(top ?? args.path ?? process.cwd());
+  const top = gitOut(path8.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
+  const abs = path8.resolve(top ?? args.path ?? process.cwd());
   const repo = repoForPath(c, abs);
   const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
   const headBefore = gitOut(abs, ["rev-parse", "HEAD"], c.env);
@@ -28631,7 +28648,8 @@ function verify(args = {}, opts = {}) {
     }
   }
   if (args.pinned && pin && !pin.run) {
-    const why = checkPin.state === "invalid" ? `the check list for ${repo.project}/${repo.name} could not be checked (${checkPin.reason ?? "invalid"}), so nothing ran; see the dashboard's Review page (/review/activation)` : `the check list for ${repo.project}/${repo.name} is not approved (${pin.state}); approve it on the dashboard's Review page (/review/activation)`;
+    const list2 = approvedList(c.home, repo);
+    const why = "refused" in list2 ? list2.refused : `${repo.project}/${repo.name} has no check commands, so there is nothing to approve; run it without --approved`;
     const r = {
       repo: repo.name,
       path: abs,
@@ -28696,7 +28714,9 @@ ${r.stderr}` : ""}`, VERIFY_TAIL_LINES),
   const bad = commands.find((x) => x.status === "fail");
   const ok = !bad && gaming.ok;
   const head = gitOut(abs, ["rev-parse", "HEAD"], c.env);
-  const fp = fingerprint(abs, c.env);
+  const moved = head !== headBefore;
+  if (moved) c.log("note: the worktree got another commit while the checks ran, so this evidence does not count for it; run verify again");
+  const fp = moved ? `moved from ${headBefore ?? "no commit"} during the run` : fingerprint(abs, c.env);
   const base = {
     repo: repo.name,
     path: abs,
@@ -28718,7 +28738,7 @@ ${r.stderr}` : ""}`, VERIFY_TAIL_LINES),
     checkPin
   };
   const markdown = verifyMarkdown(base);
-  fs7.mkdirSync(path7.dirname(files.md), { recursive: true });
+  fs7.mkdirSync(path8.dirname(files.md), { recursive: true });
   writeFileAtomic(files.md, markdown);
   const sidecar = {
     fingerprint: fp,
@@ -28731,7 +28751,8 @@ ${r.stderr}` : ""}`, VERIFY_TAIL_LINES),
     commands,
     gaming,
     quarantine,
-    checkPin
+    checkPin,
+    ranApproved: args.pinned || checkPin.state === "match" ? checkPin.digest : null
   };
   writeFileAtomic(files.json, `${JSON.stringify(sidecar, null, 2)}
 `);
@@ -28824,8 +28845,8 @@ function changedFiles(wt, mergeBase, env) {
   for (const rel of others) {
     let added = 0;
     try {
-      const st = fs8.statSync(path8.join(wt, rel));
-      if (st.isFile() && st.size < 2 * 1024 * 1024) added = fs8.readFileSync(path8.join(wt, rel), "utf8").split(/\r?\n/).filter((l, i, a) => i < a.length - 1 || l !== "").length;
+      const st = fs8.statSync(path9.join(wt, rel));
+      if (st.isFile() && st.size < 2 * 1024 * 1024) added = fs8.readFileSync(path9.join(wt, rel), "utf8").split(/\r?\n/).filter((l, i, a) => i < a.length - 1 || l !== "").length;
     } catch {
     }
     files.push({ path: rel.replace(/\\/g, "/"), status: "A", added, deleted: 0 });
@@ -28834,8 +28855,8 @@ function changedFiles(wt, mergeBase, env) {
 }
 function reviewTier(args = {}, opts = {}) {
   const c = context(opts);
-  const top = gitOut(path8.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
-  const abs = path8.resolve(top ?? args.path ?? process.cwd());
+  const top = gitOut(path9.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
+  const abs = path9.resolve(top ?? args.path ?? process.cwd());
   const repo = repoForPath(c, abs);
   const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
   const mergeBase = mergeBaseOf(abs, repo.baseRef, c.env);
@@ -28857,7 +28878,7 @@ function reviewMarkdown(t, reviewer) {
 
 // src/presence.ts
 import fs9 from "node:fs";
-import path9 from "node:path";
+import path10 from "node:path";
 var LANDED_MAX = 5;
 function nextLanded(prev, entry) {
   const old = Array.isArray(prev) ? prev.filter((x) => x && typeof x.pr === "string" && x.pr !== entry.pr) : [];
@@ -28870,7 +28891,7 @@ function notePresence(u) {
     const stateDir = stateDirOf(u.home);
     const prev = readPresence(stateDir, session);
     if (!prev) return false;
-    const worktree = gitInfo(u.worktree).worktree ?? path9.resolve(u.worktree);
+    const worktree = gitInfo(u.worktree).worktree ?? path10.resolve(u.worktree);
     const patch = { worktree, branch: u.branch };
     if (u.pr) patch.landed = nextLanded(prev.landed, { branch: u.branch, pr: u.pr, at: u.at });
     if (!patchPresence(stateDir, session, patch)) return false;
@@ -28885,9 +28906,9 @@ function notePresence(u) {
         pr: u.pr,
         branch: u.branch
       };
-      const dir = path9.join(stateDir, "activity");
+      const dir = path10.join(stateDir, "activity");
       fs9.mkdirSync(dir, { recursive: true });
-      fs9.appendFileSync(path9.join(dir, `${u.at.slice(0, 7)}.jsonl`), `${JSON.stringify(line)}
+      fs9.appendFileSync(path10.join(dir, `${u.at.slice(0, 7)}.jsonl`), `${JSON.stringify(line)}
 `);
     }
     return true;
@@ -28900,13 +28921,13 @@ function notePresence(u) {
 import { createHash, randomUUID as randomUUID2 } from "node:crypto";
 import { spawn, spawnSync as spawnSync3 } from "node:child_process";
 import fs11 from "node:fs";
-import path11 from "node:path";
+import path12 from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 // src/unsaved.ts
 import fs10 from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 var REBUILT = /* @__PURE__ */ new Set([
   "node_modules",
   "dist",
@@ -28941,24 +28962,24 @@ function ruleNames(pattern, name) {
 }
 function rebuiltByRule(dir, rels, longNames, env) {
   const out = /* @__PURE__ */ new Set();
-  const anyName = (rel) => path10.posix.join(path10.posix.dirname(rel), "dodd-wt-any-name/");
-  const named = rels.filter((rel) => rebuiltFolder(path10.posix.basename(rel)));
+  const anyName = (rel) => path11.posix.join(path11.posix.dirname(rel), "dodd-wt-any-name/");
+  const named = rels.filter((rel) => rebuiltFolder(path11.posix.basename(rel)));
   if (!named.length) return out;
   const r = git(dir, [...longNames, "check-ignore", "-v", "-z", "--stdin"], env, named.flatMap((rel) => [rel, anyName(rel)]).join("\0") + "\0");
   if (r.code !== 0) return out;
   const fields = r.stdout.split("\0");
   const rule = /* @__PURE__ */ new Map();
   for (let i = 0; i + 3 < fields.length; i += 4) if (!fields[i + 2].startsWith("!")) rule.set(fields[i + 3], fields[i + 2]);
-  for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path10.posix.basename(rel))) out.add(rel);
+  for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path11.posix.basename(rel))) out.add(rel);
   return out;
 }
 var rebuiltFile = (name) => /\.(tsbuildinfo|pyc)$/i.test(name) || /^(\.ds_store|thumbs\.db|desktop\.ini|\.eslintcache)$/i.test(name);
 function unchangedCopy(repo, dir, rel) {
-  const file2 = path10.resolve(dir, rel);
+  const file2 = path11.resolve(dir, rel);
   return repo.copy.some((cp) => {
-    if (path10.relative(path10.resolve(dir, cp.to), file2) !== "") return false;
+    if (path11.relative(path11.resolve(dir, cp.to), file2) !== "") return false;
     try {
-      return fs10.readFileSync(path10.resolve(repo.base, cp.from)).equals(fs10.readFileSync(file2));
+      return fs10.readFileSync(path11.resolve(repo.base, cp.from)).equals(fs10.readFileSync(file2));
     } catch {
       return false;
     }
@@ -28974,7 +28995,7 @@ function ignoredFiles(repo, dir, links, longNames, env) {
   const byRule = rebuiltByRule(dir, entries, longNames, env);
   const visit2 = (rel, folder) => {
     if (isLink2.has(rel)) return;
-    const name = path10.posix.basename(rel);
+    const name = path11.posix.basename(rel);
     if (!folder) {
       if (!rebuiltFile(name) && !unchangedCopy(repo, dir, rel)) lost.push(rel);
       return;
@@ -28983,13 +29004,13 @@ function ignoredFiles(repo, dir, links, longNames, env) {
       rebuilt.push(rel);
       return;
     }
-    for (const ent of fs10.readdirSync(path10.join(dir, rel), { withFileTypes: true })) {
+    for (const ent of fs10.readdirSync(path11.join(dir, rel), { withFileTypes: true })) {
       if (!ent.isSymbolicLink()) visit2(`${rel}/${ent.name}`, ent.isDirectory());
     }
   };
   try {
     for (const rel of entries) {
-      const info = fs10.lstatSync(path10.join(dir, rel), { throwIfNoEntry: false });
+      const info = fs10.lstatSync(path11.join(dir, rel), { throwIfNoEntry: false });
       if (!info) lost.push(rel);
       else if (!info.isSymbolicLink()) visit2(rel, info.isDirectory());
     }
@@ -29003,7 +29024,7 @@ function stashReason(dir, common, branch, head, env) {
   let there = gitOut(dir, ["rev-parse", "--verify", "--quiet", "refs/stash"], env) !== null;
   for (const file2 of ["refs/stash", "logs/refs/stash"]) {
     try {
-      there = fs10.readFileSync(path10.join(common, file2)).length > 0 || there;
+      there = fs10.readFileSync(path11.join(common, file2)).length > 0 || there;
     } catch (error62) {
       if (error62.code !== "ENOENT") return "can't be read: the stash";
     }
@@ -29018,7 +29039,7 @@ function stashReason(dir, common, branch, head, env) {
 function logReason(dir, admin, branch, env) {
   let text;
   try {
-    text = fs10.readFileSync(path10.join(admin, "logs", "HEAD"), "utf8");
+    text = fs10.readFileSync(path11.join(admin, "logs", "HEAD"), "utf8");
   } catch (error62) {
     if (error62.code !== "ENOENT") return "can't be read: the worktree's own log";
     const log = gitOut(dir, ["reflog", "show", "--format=0 %H x%x09%gs", "HEAD", "--"], env);
@@ -29049,7 +29070,7 @@ var UNFINISHED = [
   ["BISECT_LOG", "bisect"]
 ];
 function unfinished(admin) {
-  const found = UNFINISHED.find(([name]) => fs10.existsSync(path10.join(admin, name)));
+  const found = UNFINISHED.find(([name]) => fs10.existsSync(path11.join(admin, name)));
   return found ? `a ${found[1]} is not finished` : null;
 }
 function unsavedReason(repo, e, links, longNames, env) {
@@ -29084,7 +29105,7 @@ var evidenceSchema = external_exports.object({
 });
 function evidenceFile(c, target) {
   const key = createHash("sha256").update(normPath(target)).digest("hex");
-  return path11.join(stateDirOf(c.home), "wt", "residual", key + ".json");
+  return path12.join(stateDirOf(c.home), "wt", "residual", key + ".json");
 }
 function stat(file2) {
   try {
@@ -29107,7 +29128,7 @@ function canonicalDirectory(dir) {
   return real2;
 }
 function scope2(c, target) {
-  const root = path11.resolve(c.profiles.defaults.wtRoot);
+  const root = path12.resolve(c.profiles.defaults.wtRoot);
   if (!under(target, root)) throw new Error("the folder is outside the worktree root");
   for (const repo of c.profiles.repos) {
     for (const configured2 of [repo.base, ...repo.protected]) {
@@ -29121,13 +29142,13 @@ function scope2(c, target) {
 }
 function gitDirectory(c, cwd, flag) {
   const dir = gitOut(cwd, ["rev-parse", "--path-format=absolute", flag], c.env);
-  if (!dir || !path11.isAbsolute(dir)) throw new Error("Git can't say which repository the folder belongs to");
+  if (!dir || !path12.isAbsolute(dir)) throw new Error("Git can't say which repository the folder belongs to");
   return fs11.realpathSync.native(dir);
 }
 function registrations(c, repo) {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
   const paths = listed.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice(9));
-  if (listed.code !== 0 || !paths.length || paths.some((dir) => !path11.isAbsolute(dir))) {
+  if (listed.code !== 0 || !paths.length || paths.some((dir) => !path12.isAbsolute(dir))) {
     throw new Error("Git could not list its worktrees");
   }
   return paths;
@@ -29148,7 +29169,7 @@ function inventory(target, { links, previous: previous2 }) {
   function visit2(file2, depth) {
     if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error(`the folder has more than ${MAX_ENTRIES} entries or ${MAX_DEPTH} levels`);
     const info = stat(file2);
-    const name = path11.relative(target, file2);
+    const name = path12.relative(target, file2);
     if (links && (info?.isSymbolicLink() || skip.has(name.replace(/\\/g, "/")))) return;
     if (!info || !info.isDirectory() && !info.isFile() || !samePath(fs11.realpathSync.native(file2), file2)) {
       throw new Error(`it holds a link or a special file: ${shown(name)}`);
@@ -29163,7 +29184,7 @@ function inventory(target, { links, previous: previous2 }) {
       const dir = fs11.opendirSync(file2);
       try {
         for (let child = dir.readSync(); child; child = dir.readSync()) {
-          visit2(path11.join(file2, child.name), depth + 1);
+          visit2(path12.join(file2, child.name), depth + 1);
         }
       } finally {
         dir.closeSync();
@@ -29175,10 +29196,10 @@ function inventory(target, { links, previous: previous2 }) {
 }
 function helper() {
   const { SystemRoot, TEMP, TMP } = process.env;
-  if (!SystemRoot || !path11.isAbsolute(SystemRoot)) throw new Error("Windows PowerShell was not found");
-  const system = path11.join(SystemRoot, "System32");
+  if (!SystemRoot || !path12.isAbsolute(SystemRoot)) throw new Error("Windows PowerShell was not found");
+  const system = path12.join(SystemRoot, "System32");
   return {
-    host: path11.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+    host: path12.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
     args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
     options: { cwd: system, windowsHide: true, timeout: 3e5, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } }
   };
@@ -29211,7 +29232,7 @@ function prepareResidual(c, repo, e, links) {
   const target = canonicalDirectory(e.path);
   const common = gitDirectory(c, repo.base, "--git-common-dir");
   const admin = gitDirectory(c, target, "--git-dir");
-  if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) || !samePath(path11.dirname(admin), path11.join(common, "worktrees")) || !isRegistered(c, repo, target) || !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) || !samePath(path11.resolve(admin, fs11.readFileSync(path11.join(admin, "gitdir"), "utf8").trim()), path11.join(target, ".git"))) {
+  if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) || !samePath(path12.dirname(admin), path12.join(common, "worktrees")) || !isRegistered(c, repo, target) || !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) || !samePath(path12.resolve(admin, fs11.readFileSync(path12.join(admin, "gitdir"), "utf8").trim()), path12.join(target, ".git"))) {
     throw new Error("Git does not confirm that the folder belongs to this repository");
   }
   const evidence = {
@@ -29237,7 +29258,7 @@ function markRemoving(c, evidence) {
   evidence.state = "removing";
   writeFileAtomic(evidenceFile(c, evidence.target), JSON.stringify(evidence));
 }
-var someGone = (evidence) => evidence.entries.some((entry) => !stat(path11.join(evidence.target, entry.name)));
+var someGone = (evidence) => evidence.entries.some((entry) => !stat(path12.join(evidence.target, entry.name)));
 var homeFlag = (c) => c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
 var recoverCommand = (c, target) => `dodd wt cleanup --recover ${quotePath(target)}${homeFlag(c)}`;
 var TWICE = "This command shows what would go. Add --yes to delete it: ";
@@ -29278,7 +29299,7 @@ function recordRemovalOutcome(c, repo, evidence) {
   if (stat(evidence.target)) {
     for (const entry of evidence.entries) {
       if (!entry.file || entry.directory || entry.identity.endsWith(":*")) continue;
-      const info = stat(path11.join(evidence.target, entry.name));
+      const info = stat(path12.join(evidence.target, entry.name));
       if (info?.isFile() && identity(info, true) === entry.identity.replace(/[^:]+$/, "*")) entry.identity = identity(info, false);
     }
     writeFileAtomic(file2, JSON.stringify({ ...evidence, state: "deregistered" }));
@@ -29297,16 +29318,16 @@ function leftoverNote(c, target, noRecovery) {
     } catch {
     }
     for (const entry of entries) {
-      const file2 = path11.join(dir, entry.name);
+      const file2 = path12.join(dir, entry.name);
       if (entry.isDirectory()) walk(file2);
-      else if (!files++) first = path11.relative(target, file2).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ");
+      else if (!files++) first = path12.relative(target, file2).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ");
     }
   };
   walk(target);
   const stayed = files ? `${files} file${files === 1 ? "" : "s"} stayed in ${target}, the first is ${first}` : `empty folders stayed in ${target}`;
   const windows = process.platform === "win32";
   const why = windows ? noRecovery : "it is for Windows";
-  const rd = `$env:WT_LEFT = ${psQuote(path11.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
+  const rd = `$env:WT_LEFT = ${psQuote(path12.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
   const next = !why ? `. ${TWICE}${recoverCommand(c, target)}` : `, then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
   return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it${next}`;
 }
@@ -29320,7 +29341,7 @@ function readEvidence(c, target) {
 function assertCutOff(c, evidence, repo) {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
   const entry = listed.code !== 0 ? void 0 : listed.stdout.split("\0\0").map((text) => text.split("\0")).find(([first]) => first?.startsWith("worktree ") && samePath(placeOf(first.slice(9)), evidence.target));
-  if (!entry || entry.some((field) => /^locked(?: |$)/.test(field)) || stat(path11.join(evidence.admin, "locked"))) {
+  if (!entry || entry.some((field) => /^locked(?: |$)/.test(field)) || stat(path12.join(evidence.admin, "locked"))) {
     throw new Error("Git has locked the worktree, or does not list it as before");
   }
   const own2 = ["--git-dir", evidence.admin, "--work-tree", evidence.target];
@@ -29339,7 +29360,7 @@ function assertRemoval(c, evidence, repo) {
 }
 function assertSameRepository(c, evidence, repo) {
   const common = gitDirectory(c, repo.base, "--git-common-dir");
-  if (!samePath(common, evidence.common) || !samePath(path11.dirname(evidence.admin), path11.join(common, "worktrees")) || identity(fs11.lstatSync(common, { bigint: true }), false) !== evidence.commonIdentity) {
+  if (!samePath(common, evidence.common) || !samePath(path12.dirname(evidence.admin), path12.join(common, "worktrees")) || identity(fs11.lstatSync(common, { bigint: true }), false) !== evidence.commonIdentity) {
     throw new Error("the repository in the profile is not the one that cleanup worked in");
   }
 }
@@ -29352,7 +29373,7 @@ function assertIdle(c, target) {
   const dir = presenceDir(stateDirOf(c.home));
   if (!stat(dir)) return;
   for (const name of fs11.readdirSync(dir).filter((name2) => name2.endsWith(".json"))) {
-    const rec = JSON.parse(fs11.readFileSync(path11.join(dir, name), "utf8"));
+    const rec = JSON.parse(fs11.readFileSync(path12.join(dir, name), "utf8"));
     if (typeof rec?.worktree !== "string" || rec.lastEvent === "stop") continue;
     const state = presenceState(rec, c.now().getTime());
     if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using this worktree");
@@ -29409,12 +29430,12 @@ async function removePinned(root, target, entries, confirm) {
   }
 }
 async function recoverResidual(c, requested, yes) {
-  const target = path11.resolve(requested);
+  const target = path12.resolve(requested);
   const result = (status2, message) => ({ path: target, dryRun: !yes, status: status2, message });
   try {
     if (process.platform !== "win32") throw new Error("--recover works on Windows only");
     const root = scope2(c, target);
-    canonicalDirectory(path11.dirname(target));
+    canonicalDirectory(path12.dirname(target));
     if (!stat(target)) return result("absent", "the folder is already gone");
     canonicalDirectory(target);
     const evidence = readEvidence(c, target);
@@ -29455,7 +29476,7 @@ function resolveHome(opts = {}) {
   const env = opts.env ?? process.env;
   const home = (opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME)?.trim();
   if (!home) throw new WtError("DODD_HOME is not set: wt needs the workspace (where profiles/ and .dodd/ live). Set DODD_HOME or pass --home.");
-  const abs = path12.resolve(home);
+  const abs = path13.resolve(home);
   if (!fs12.existsSync(abs)) throw new WtError(`Workspace not found: ${abs}`);
   return abs;
 }
@@ -29500,7 +29521,7 @@ function checkCanonicalBase(repo, env) {
 }
 function checkCanonicalBindings(repo, home, taskId) {
   if (!repo.canonical) return;
-  const content = path12.join(home, "content");
+  const content = path13.join(home, "content");
   const settings = loadTaskSettings(content);
   if (settings.error) throw new WtError("Task project settings are invalid; fix them before creating a worktree.");
   if (taskId) {
@@ -29559,7 +29580,7 @@ function isIgnored(worktree, rel, env) {
   return git(worktree, ["check-ignore", "-q", "--no-index", rel.replace(/\\/g, "/")], env).code === 0;
 }
 function wtPathFor(profiles, repo, slug) {
-  return path12.join(profiles.defaults.wtRoot, repo.name, slug);
+  return path13.join(profiles.defaults.wtRoot, repo.name, slug);
 }
 function validateProfiles(opts = {}) {
   const c = context(opts);
@@ -29583,10 +29604,10 @@ function validateProfiles(opts = {}) {
       } else if (!url2) problems.push(`the base has no remote "${r.remoteName}"`);
       else if (want && have && want.toLowerCase() !== have.toLowerCase()) problems.push(`remote ${safeRemote(r.remote)} does not match the base's ${r.remoteName} (${have})`);
       for (const cp of r.copy) {
-        const src = path12.isAbsolute(cp.from) ? cp.from : path12.join(r.base, cp.from);
+        const src = path13.isAbsolute(cp.from) ? cp.from : path13.join(r.base, cp.from);
         notes.push(`copy ${cp.from} -> ${cp.to}: ${fs12.existsSync(src) ? "present" : "missing (will be skipped)"}`);
       }
-      if (r.setup === "link-node-modules") notes.push(`node_modules in base: ${fs12.existsSync(path12.join(r.base, "node_modules")) ? "present" : "missing"}`);
+      if (r.setup === "link-node-modules") notes.push(`node_modules in base: ${fs12.existsSync(path13.join(r.base, "node_modules")) ? "present" : "missing"}`);
     }
     for (const p of r.protected) if (!fs12.existsSync(p)) notes.push(`protected path not found: ${p}`);
     if (!ownerRepo(r.remote)) notes.push(`remote "${safeRemote(r.remote)}" is not owner/name or a GitHub URL: gh calls will be skipped`);
@@ -29617,7 +29638,7 @@ function create(args, opts = {}) {
   const from = args.from ?? repo.baseRef;
   if (gitOut(repo.base, ["rev-parse", "--verify", "--quiet", `${from}^{commit}`], c.env) === null)
     throw new WtError(`${from} does not resolve in ${repo.base}.`);
-  fs12.mkdirSync(path12.dirname(wtPath), { recursive: true });
+  fs12.mkdirSync(path13.dirname(wtPath), { recursive: true });
   c.log(`git -C ${repo.base} worktree add --no-track -b ${branch} ${wtPath} ${from}`);
   const add = git(repo.base, ["worktree", "add", "--no-track", "-b", branch, wtPath, from], c.env);
   if (add.code !== 0) throw new WtError(`git worktree add failed:
@@ -29650,8 +29671,8 @@ ${tail(add.stderr || add.stdout, 10)}`);
   appendRecord(c.home, record2);
   const copied = [];
   for (const cp of repo.copy) {
-    const src = path12.isAbsolute(cp.from) ? cp.from : path12.join(repo.base, cp.from);
-    const dst = path12.join(wtPath, cp.to);
+    const src = path13.isAbsolute(cp.from) ? cp.from : path13.join(repo.base, cp.from);
+    const dst = path13.join(wtPath, cp.to);
     if (!fs12.existsSync(src)) {
       copied.push({ from: cp.from, to: cp.to, status: "missing" });
       warnings.push(`copy skipped: ${cp.from} not found`);
@@ -29672,14 +29693,14 @@ ${tail(add.stderr || add.stdout, 10)}`);
       warnings.push(`copy refused: ${cp.to} is not gitignored in ${repo.name}, so it could be committed`);
       continue;
     }
-    fs12.mkdirSync(path12.dirname(dst), { recursive: true });
+    fs12.mkdirSync(path13.dirname(dst), { recursive: true });
     fs12.copyFileSync(src, dst);
     copied.push({ from: cp.from, to: cp.to, status: "copied" });
   }
   let setup = { kind: repo.setup, status: "skipped" };
   if (repo.setup === "link-node-modules") {
-    const target = path12.join(repo.base, "node_modules");
-    const link = path12.join(wtPath, "node_modules");
+    const target = path13.join(repo.base, "node_modules");
+    const link = path13.join(wtPath, "node_modules");
     if (!fs12.existsSync(target)) {
       setup = { kind: repo.setup, status: "skipped", detail: `no node_modules in ${repo.base}` };
       warnings.push(`setup skipped: no node_modules in the base; install there first`);
@@ -29693,7 +29714,7 @@ ${tail(add.stderr || add.stdout, 10)}`);
       if (shown2) {
         const exclude = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], c.env);
         if (exclude) {
-          fs12.mkdirSync(path12.dirname(exclude), { recursive: true });
+          fs12.mkdirSync(path13.dirname(exclude), { recursive: true });
           const prev = fs12.existsSync(exclude) ? fs12.readFileSync(exclude, "utf8") : "";
           fs12.appendFileSync(exclude, `${prev && !prev.endsWith("\n") ? "\n" : ""}/node_modules
 `, "utf8");
@@ -29740,7 +29761,7 @@ function worktreeList(base, env) {
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith("worktree ")) {
       if (cur) entries.push(cur);
-      const listed = path12.resolve(line.slice(9));
+      const listed = path13.resolve(line.slice(9));
       cur = { path: placeOf(listed), listed, head: null, branch: null, bare: false, prunable: false, locked: null };
     } else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5);
     else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
@@ -29925,9 +29946,9 @@ function listWith(c, args) {
     try {
       const entry = describe3(c, repo, p, dir, kind, records, prs, doubt);
       out.push(entry);
-      if (kind !== "unknown" && entry.exists && entry.dirty === null) skip(path12.basename(dir), "worktree folder unreadable");
+      if (kind !== "unknown" && entry.exists && entry.dirty === null) skip(path13.basename(dir), "worktree folder unreadable");
     } catch (error62) {
-      denied(path12.basename(dir), error62);
+      denied(path13.basename(dir), error62);
     }
   };
   for (const repo of c.profiles.repos) {
@@ -29957,14 +29978,14 @@ function listWith(c, args) {
       }
       let children;
       try {
-        children = fs12.readdirSync(path12.join(wtRoot, repoDir.name), { withFileTypes: true });
+        children = fs12.readdirSync(path13.join(wtRoot, repoDir.name), { withFileTypes: true });
       } catch (error62) {
         denied(repoDir.name, error62);
         continue;
       }
       for (const d of children) {
         if (!d.isDirectory()) continue;
-        const p = path12.join(wtRoot, repoDir.name, d.name);
+        const p = path13.join(wtRoot, repoDir.name, d.name);
         if (known.has(normPath(p))) continue;
         const stub = repo ?? { name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" };
         add(stub, null, p, "unknown");
@@ -29976,7 +29997,7 @@ function listWith(c, args) {
 function repoForPath(c, wtPath) {
   const common = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"], c.env);
   if (common === null) throw new WtError(`Not a git worktree: ${wtPath}`);
-  const base = path12.dirname(path12.resolve(common));
+  const base = path13.dirname(path13.resolve(common));
   const repo = c.profiles.repos.find((r) => samePath(r.base, base));
   if (!repo) throw new WtError(`${wtPath} belongs to ${base}, which no profile lists as a base.`);
   return repo;
@@ -29993,8 +30014,8 @@ function status(wtPath, opts = {}) {
   const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null];
   return { ...e, aheadOfBase: ahead ?? null, behindBase: behind ?? null, baseRef: repo.baseRef, verify: repo.verify, landing: repo.landing };
 }
-function requiredLevel(tier, repo) {
-  if (tier === "T4") return repo.verify.deep.length ? "deep" : "full";
+function requiredLevel(tier) {
+  if (tier === "T4") return "deep";
   if (tier === "T3") return "full";
   return "quick";
 }
@@ -30029,7 +30050,7 @@ ${r.stderr}` : ""}`, 30) });
   return out;
 }
 function evidenceMarkdown(ev) {
-  if (!ev.length) return "No `verify.quick` commands in the profile.\n";
+  if (!ev.length) return "No `verify.quick` commands in the approved list.\n";
   return ev.map((e) => `### \`${e.command}\`: exit ${e.exit}
 
 \`\`\`text
@@ -30066,10 +30087,13 @@ function land(args, opts = {}) {
   return r;
 }
 function landInner(c, args, opts) {
-  const abs = withoutLinks(args.path);
+  const given = withoutLinks(args.path);
+  const abs = withoutLinks(gitOut(given, ["rev-parse", "--show-toplevel"], c.env) ?? given);
   const repo = repoForPath(c, abs);
   if ([repo.base, ...c.profiles.repos.flatMap((r2) => r2.protected)].some((p) => maySame(p, abs) || maySame(p, args.path))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
   if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
+  const foreign = notMadeHere(loadRecords(c.home), repo.name, abs);
+  if (foreign) throw new WtError(`${foreign.startsWith(CANT_TELL) ? `${abs}: ${foreign}` : `${abs} was not made by dodd wt: ${foreign}`}. wt land only lands worktrees made by \`dodd wt create\`; nothing was changed or pushed. Push this one and open its PR with git and gh, or move the commits to a worktree from \`dodd wt create\`.`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
   landNotices(c.home, ownerRepo(repo.remote), abs, repo.baseBranch, c.log);
@@ -30080,6 +30104,11 @@ function landInner(c, args, opts) {
   const base = { repo: repo.name, path: abs, branch, verify: [] };
   const dirty = gitOut(abs, ["status", "--porcelain"], c.env);
   if (dirty) return { ...base, stage: "verify", ok: false, message: `Uncommitted changes (${dirty.split(/\r?\n/).length}); commit them first.` };
+  const approved = approvedList(c.home, repo);
+  if ("refused" in approved || approved.differs) checksOf(c.home, [repo], { observe: true });
+  if ("refused" in approved) return { ...base, stage: "verify", ok: false, message: `wt land runs only approved checks, and ${approved.refused}. Nothing was changed or pushed.` };
+  if (approved.differs) c.log("note: the profile's check commands differ from the approved list; the approved ones run, and the change waits on the dashboard's Review page (/review/activation)");
+  const commandsOf = (level) => approved.commands.filter((x) => x.label === `verify.${level}`).map((x) => x.command);
   const preferred = repo.ghUser ?? (repo.canonical && !c.env.GH_TOKEN ? parseGhAccounts(c.env.DODD_GH_ACCOUNTS).get(repo.remote.split("/")[0].toLowerCase()) : void 0);
   const ghEnv = repoGhEnv({ ...repo, ghUser: preferred }, repo.canonical ? { ...c.env, GH_HOST: "github.com" } : c.env);
   if (repo.canonical) {
@@ -30127,7 +30156,9 @@ function landInner(c, args, opts) {
     git(abs, ["rebase", "--abort"], c.env);
     return { ...base, stage: "rebase", ok: false, conflicts, message: `Rebase onto ${repo.baseRef} stopped on conflicts and was aborted; the branch is as it was. Resolve with: git -C ${abs} rebase ${repo.baseRef}` };
   }
-  const verify2 = runVerify(repo.verify.quick, abs, c.env, c.log);
+  const tip = () => gitOut(abs, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], c.env);
+  const checked = tip();
+  const verify2 = runVerify(commandsOf("quick"), abs, c.env, c.log);
   base.verify = verify2;
   const failed = verify2.find((v) => v.exit !== 0);
   if (failed) return { ...base, stage: "verify", ok: false, message: `verify.quick failed: ${failed.command} (exit ${failed.exit}); nothing pushed.` };
@@ -30136,31 +30167,43 @@ function landInner(c, args, opts) {
     review = reviewTier({ path: abs }, opts);
     base.review = review;
   } catch (e) {
-    c.log(`review tier: ${e.message}`);
+    return { ...base, stage: "verify", ok: false, message: `Could not work out the review tier (${e.message}), so it is not known which evidence is needed; nothing pushed.` };
   }
-  const t4 = review?.tier === "T4";
+  const t4 = review.tier === "T4";
   const reviewer = assignee === "@me" ? void 0 : `@${assignee.replace(/^@/, "")}`;
-  const tierNote = review ? ` Review tier ${review.tier} (${review.name}).` : "";
-  const required2 = requiredLevel(review?.tier, repo);
+  const tierNote = ` Review tier ${review.tier} (${review.name}).`;
+  const required2 = requiredLevel(review.tier);
   let evidence = { required: required2, satisfiedBy: "land-quick" };
+  if (required2 === "deep" && !commandsOf("deep").length) {
+    base.evidence = { required: required2, satisfiedBy: "saved" };
+    const why = repo.verify.deep.length ? "has none yet: approve the changed list on the dashboard's Review page (/review/activation)" : "has none: add one to the profile, approve the list on the dashboard's Review page (/review/activation)";
+    return { ...base, stage: "verify", ok: false, message: `Review tier T4 needs a passing \`verify --deep\`, and the approved check list of ${repo.project}/${repo.name} ${why} and land again. Nothing pushed.` };
+  }
+  const allSkipped = (file2) => `Review tier T4 needs a \`verify.deep\` command that runs, and every one was skipped, because no changed file matched it; nothing pushed. Add one without \`{changed}\` to the profile, approve the list on the dashboard's Review page (/review/activation) and land again. Evidence: ${file2}`;
   if (required2 !== "quick") {
-    const fresh = freshEvidence(c.home, repo.name, abs, required2, c.env);
+    const fresh = freshEvidence(c.home, repo.name, abs, required2, approved.digest, c.env);
     if (fresh.ok) {
       evidence = { required: required2, satisfiedBy: "saved", at: fresh.sidecar?.at, seed: fresh.sidecar?.seed ?? null, evidenceFile: fresh.evidenceFile };
     } else if (!args.runMissing) {
       base.evidence = { required: required2, satisfiedBy: "saved" };
+      if (fresh.deepSkipped) return { ...base, stage: "verify", ok: false, message: allSkipped(fresh.evidenceFile) };
       return {
         ...base,
         stage: "verify",
         ok: false,
-        message: `Review tier ${review.tier} needs a passing \`verify --${required2}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required2} ${abs} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`
+        message: `Review tier ${review.tier} needs a passing \`verify --${required2}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required2}${approved.digest ? " --approved" : ""} ${quotePath(abs)} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`
       };
     } else {
       c.log(`review tier ${review.tier}: running verify --${required2} (${fresh.reason})`);
-      const v = verify({ path: abs, mode: required2 }, opts);
+      const v = verify({ path: abs, mode: required2, pinned: approved.digest !== null }, opts);
+      if (v.skipped || (v.checkPin?.digest ?? null) !== approved.digest) return { ...base, stage: "verify", ok: false, message: `The approved check list changed during the landing${v.skipped ? `: ${v.skipped}` : ""}. Nothing pushed; land again.` };
       if (!v.ok) {
         base.evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
         return { ...base, stage: "verify", ok: false, message: `verify --${required2} failed${v.failed ? `: ${v.failed.command} (exit ${v.failed.exit})` : " (test-gaming check)"}; nothing pushed. Evidence: ${v.evidenceFile}` };
+      }
+      if (required2 === "deep" && !deepRan(v)) {
+        base.evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
+        return { ...base, stage: "verify", ok: false, message: allSkipped(v.evidenceFile) };
       }
       evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
     }
@@ -30170,6 +30213,9 @@ function landInner(c, args, opts) {
     const shown3 = onRemote.returning.slice(0, 3).map((id) => gitOut(abs, ["log", "-1", "--format=%h %s", id], c.env) ?? id.slice(0, 12)).join("; ");
     c.log(`note: ${repo.remoteName}/${branch} no longer had ${maskText(shown3)}${onRemote.returning.length > 3 ? ` and ${onRemote.returning.length - 3} more` : ""}; this landing puts ${onRemote.returning.length === 1 ? "it" : "them"} back`);
   }
+  if (!checked || tip() !== checked || gitOut(abs, ["rev-parse", "HEAD"], c.env) !== checked) return { ...base, stage: "verify", ok: false, message: `${branch} got other commits, or another branch was checked out, while the checks ran; nothing pushed. Land again, so that the checks see them.` };
+  const still = approvedList(c.home, repo);
+  if ("refused" in still || still.digest !== approved.digest) return { ...base, stage: "verify", ok: false, message: `The approved check list changed during the landing${"refused" in still ? `: ${still.refused}` : ""}. Nothing pushed; land again.` };
   c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
@@ -30204,15 +30250,16 @@ function landInner(c, args, opts) {
   const body = redactLocal(
     maskText(intro + (rec?.task ? `Task: ${rec.task}
 
-` : "") + (review ? reviewMarkdown(review, reviewer) + "\n" : "") + `## Verification (verify.quick, after rebase onto ${repo.baseRef})
+` : "") + reviewMarkdown(review, reviewer) + `
+## Verification (verify.quick, after rebase onto ${repo.baseRef})
 
 ` + evidenceMarkdown(verify2) + landEvidenceMarkdown(evidence) + `
-Opened by \`dodd wt land\` from the worktree \`${path12.basename(abs)}\`.
+Opened by \`dodd wt land\` from the worktree \`${path13.basename(abs)}\`.
 `),
     { roots: [[abs, "<worktree>"], [c.home, "<workspace>"]] }
   );
-  const bodyFile = path12.join(stateDirOf(c.home), "wt", "pr-bodies", `${repo.name}--${branch.replace(/[\\/]/g, "-")}.md`);
-  fs12.mkdirSync(path12.dirname(bodyFile), { recursive: true });
+  const bodyFile = path13.join(stateDirOf(c.home), "wt", "pr-bodies", `${repo.name}--${branch.replace(/[\\/]/g, "-")}.md`);
+  fs12.mkdirSync(path13.dirname(bodyFile), { recursive: true });
   writeFileAtomic(bodyFile, body);
   const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", maskText(args.title ?? head), "--body-file", bodyFile, "--assignee", assignee];
   const draft = Boolean(args.draft) || t4;
@@ -30271,7 +30318,7 @@ function indexReason(dir, env) {
   if (r.code !== 0) return "git state unreadable";
   const files = r.stdout.split("\0");
   if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
-  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => f.includes("\uFFFD") || fs12.existsSync(path12.join(dir, f)));
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => f.includes("\uFFFD") || fs12.existsSync(path13.join(dir, f)));
   return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
 function insideReason(e, repo, env, others = []) {
@@ -30299,7 +30346,7 @@ function placeReason(e, repo, env, others) {
   if (!listed?.length) return "Git could not list its worktrees";
   const same = listed.filter((p) => samePath(p.path, e.path));
   if (same.length > 1) return `Git lists this folder more than once: ${same.map((p) => p.listed).join(", ")}`;
-  const inner = [...listed.map((p) => p.path), ...others].filter((p) => mayHold(e.path, p)).map((p) => (isUnder(p, e.path) ? path12.relative(e.path, p) : p).split(path12.sep).join("/"));
+  const inner = [...listed.map((p) => p.path), ...others].filter((p) => mayHold(e.path, p)).map((p) => (isUnder(p, e.path) ? path13.relative(e.path, p) : p).split(path13.sep).join("/"));
   return holdsRepos([...new Set(inner)].sort());
 }
 function changedSince(e, base, env) {
@@ -30436,7 +30483,7 @@ function cleanup(args = {}, opts = {}) {
       }
     }
     const halfway = evidence && !deregistered && residual && !/--force|remove -f/.test(rm.stderr) && someGone(evidence);
-    if (evidence && !halfway && !deregistered && fs12.existsSync(path12.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
+    if (evidence && !halfway && !deregistered && fs12.existsSync(path13.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
     const said = tail(rm.stderr, 3).replace(/\s+/g, " ").trim();
     const failed = rm.code === 0 ? "" : said ? `git worktree remove failed: ${said}. ` : "git worktree remove failed and gave no reason. ";
     if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
@@ -30466,8 +30513,8 @@ var HELP = `dodd wt: worktrees of profiled repos (docs/worktrees.md)
   wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>] [--no-fetch]
   wt list [--all] [--no-pr] [--json]  worktrees under wtRoot (--all: every worktree of every profiled repo)
   wt status <path> [--json]
-  wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]   (T3 needs full evidence, T4 full + deep; T4: always a draft PR)
-  wt verify [--quick|--full|--deep] [--if-changed] [--seed N] [--json] [path]   run the profile verify commands + test-gaming check; evidence in .dodd/verify/
+  wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]   (runs the approved checks; T3 needs full evidence, T4 deep; T4: always a draft PR)
+  wt verify [--quick|--full|--deep] [--approved] [--if-changed] [--seed N] [--json] [path]   run the profile verify commands (--approved: the approved ones, as wt land asks for) + test-gaming check; evidence in .dodd/verify/
   wt review-tier [--harness <name>] [--json] [path]   the review tier T0-T4 of the change and why (docs/worktrees.md, "Review tiers")
   wt cleanup [--dry-run | --yes] [--all] [--min-age <days>] [--json]   dry run unless --yes
   wt cleanup --recover <path> [--dry-run | --yes] [--json]           one Windows residual directory
@@ -30639,10 +30686,12 @@ ${also.map((m) => `    ${m.tier}: ${m.reason}`).join("\n")}`);
       case "verify": {
         const levels = ["quick", "full", "deep"].filter((l) => p.flags.has(l));
         if (levels.length > 1) throw new WtError(`--${levels.join(" and --")} together make no sense: pick one level`);
-        if (rest.length > 1) throw new WtError("usage: wt verify [--quick|--full|--deep] [--if-changed] [--seed N] [path]");
+        if (rest.length > 1) throw new WtError("usage: wt verify [--quick|--full|--deep] [--approved] [--if-changed] [--seed N] [path]");
+        const approved = p.flags.has("approved");
+        if (approved && p.flags.has("if-changed")) throw new WtError("--approved and --if-changed together make no sense: --if-changed also accepts a run of the working commands");
         const seedText = str(p, "seed");
         if (seedText !== void 0 && (!/^\d+$/.test(seedText) || Number(seedText) >= 2 ** 32)) throw new WtError("--seed takes a whole number from 0 to 4294967295");
-        const r = verify({ path: rest[0], mode: levels[0] ?? "quick", ifChanged: p.flags.has("if-changed"), seed: seedText === void 0 ? void 0 : Number(seedText) }, opts);
+        const r = verify({ path: rest[0], mode: levels[0] ?? "quick", pinned: approved, ifChanged: p.flags.has("if-changed"), seed: seedText === void 0 ? void 0 : Number(seedText) }, opts);
         if (json2) {
           const { markdown: _md, ...data } = r;
           out(JSON.stringify(data, null, 2));
@@ -30651,7 +30700,7 @@ ${also.map((m) => `    ${m.tier}: ${m.reason}`).join("\n")}`);
           if (!r.skipped) out(`
 evidence: ${r.evidenceFile}`);
         }
-        return r.ok ? 0 : 1;
+        return r.ok && !(approved && r.skipped) ? 0 : 1;
       }
       case "cleanup": {
         const minAge = str(p, "min-age");
@@ -30659,7 +30708,7 @@ evidence: ${r.evidenceFile}`);
         if (p.flags.has("yes") && p.flags.has("dry-run")) throw new WtError("--yes and --dry-run together make no sense");
         if (p.flags.has("recover")) {
           const target = str(p, "recover");
-          if (!target || !path13.isAbsolute(target) || rest.length || p.flags.has("all") || p.flags.has("min-age")) {
+          if (!target || !path14.isAbsolute(target) || rest.length || p.flags.has("all") || p.flags.has("min-age")) {
             throw new WtError("usage: wt cleanup --recover <absolute-path> [--dry-run | --yes] [--json]");
           }
           if (str(p, "yes") !== void 0 || str(p, "dry-run") !== void 0) throw new WtError("--yes and --dry-run take no value");
@@ -30707,13 +30756,13 @@ ${HELP}`);
 
 // src/scan.ts
 import fs13 from "node:fs";
-import path15 from "node:path";
+import path16 from "node:path";
 
 // src/contract.ts
-import path14 from "node:path";
+import path15 from "node:path";
 function readTasks(home) {
   try {
-    const store = openTaskStore({ contentDir: path14.join(home, "content"), stateDir: stateDirOf(home) });
+    const store = openTaskStore({ contentDir: path15.join(home, "content"), stateDir: stateDirOf(home) });
     return store.list().filter((t) => inProjectScope(t.project)).map((t) => ({ id: t.id, worktree: t.worktree, branch: t.branch, repo: t.repo }));
   } catch {
     return [];
@@ -30751,7 +30800,7 @@ function landQuestionOpen(contexts, url2) {
 }
 function scanRows(opts = {}) {
   const env = opts.env ?? process.env;
-  const home = path14.resolve((opts.home ?? env.DODD_HOME ?? "").trim());
+  const home = path15.resolve((opts.home ?? env.DODD_HOME ?? "").trim());
   const now = opts.now?.() ?? /* @__PURE__ */ new Date();
   const profiles = loadProfiles(home);
   const stateDir = stateDirOf(home);
@@ -30834,7 +30883,7 @@ function scanRows(opts = {}) {
 var PACK_ID = "worktree-monitoring";
 var SCAN_VERSION = 1;
 function scanFile(home) {
-  return path15.join(stateDirOf(home), "packs", PACK_ID, "scan.json");
+  return path16.join(stateDirOf(home), "packs", PACK_ID, "scan.json");
 }
 function previous(file2) {
   try {
@@ -30864,13 +30913,13 @@ function runScan(opts = {}) {
 
 // src/verify-hook.ts
 import fs14 from "node:fs";
-import path16 from "node:path";
+import path17 from "node:path";
 import { spawnSync as spawnSync4 } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 var MAX_BLOCKS = 2;
 var TAIL_IN_REASON = 15;
-var HERE = path16.dirname(fileURLToPath2(import.meta.url));
-var WT_BIN = path16.resolve(HERE, "..", "dist", "wt.mjs");
+var HERE = path17.dirname(fileURLToPath2(import.meta.url));
+var WT_BIN = path17.resolve(HERE, "..", "dist", "wt.mjs");
 var isDir = (p) => fs14.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
 function wtRootOf(home) {
   try {
@@ -30880,16 +30929,16 @@ function wtRootOf(home) {
   }
 }
 function worktreeRootFor(p, wtRoot) {
-  const rel = path16.relative(wtRoot, path16.resolve(p));
-  if (!rel || rel.startsWith("..") || path16.isAbsolute(rel)) return null;
+  const rel = path17.relative(wtRoot, path17.resolve(p));
+  if (!rel || rel.startsWith("..") || path17.isAbsolute(rel)) return null;
   const parts = rel.split(/[\\/]/).filter(Boolean);
-  return parts.length >= 2 ? path16.join(wtRoot, parts[0], parts[1]) : null;
+  return parts.length >= 2 ? path17.join(wtRoot, parts[0], parts[1]) : null;
 }
 var real = (p) => {
   try {
     return fs14.realpathSync.native(p);
   } catch {
-    return path16.resolve(p);
+    return path17.resolve(p);
   }
 };
 function candidates(home, wtRoot, cwd, sessionId) {
@@ -30905,7 +30954,7 @@ function candidates(home, wtRoot, cwd, sessionId) {
   return [...out.values()];
 }
 function stateFile(home, sessionId) {
-  return path16.join(home, ".dodd", "verify", "sessions", `${String(sessionId || "unknown").replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+  return path17.join(home, ".dodd", "verify", "sessions", `${String(sessionId || "unknown").replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
 }
 function readState(file2) {
   try {
@@ -30916,7 +30965,7 @@ function readState(file2) {
 }
 function writeState(file2, state) {
   try {
-    fs14.mkdirSync(path16.dirname(file2), { recursive: true });
+    fs14.mkdirSync(path17.dirname(file2), { recursive: true });
     fs14.writeFileSync(file2, JSON.stringify(state));
   } catch {
   }

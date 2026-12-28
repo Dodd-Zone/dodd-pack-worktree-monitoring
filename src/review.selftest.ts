@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { stringify } from "yaml";
+import { approveChecks } from "./approve.testkit.ts";
 import { listDecisions } from "./core.ts";
 import { main } from "./cli.ts";
 import { classify, globToRegExp, LARGE_CHANGE_LINES, SMALL_CHANGE_LINES, reviewTier, type ChangedFile, type ClassifyInput } from "./review.ts";
@@ -145,10 +146,18 @@ try {
   env.FAKE_GH_STATE = ghState;
   put(path.join(home, "content", "tasks", "settings.yaml"), stringify({ projects: [{ key: "AA", name: "A" }] }));
   put(path.join(home, "profiles", "_defaults.yaml"), stringify({ wtRoot, prAssignee: "reviewer1" }));
-  put(
+  // Each check command writes its name, so that a test can say which ones ran.
+  const ran = path.join(tmp, "ran.txt");
+  const says = path.join(tmp, "says.mjs");
+  env.RAN = ran;
+  put(says, 'import fs from "node:fs"; fs.appendFileSync(process.env.RAN, process.argv[2] + "\\n"); if (process.env.DROP) fs.rmSync(process.env.DROP);');
+  const cmd = (name: string) => `node "${says}" ${name}`;
+  const names = () => { const text = fs.existsSync(ran) ? fs.readFileSync(ran, "utf8").trim() : ""; fs.rmSync(ran, { force: true }); return text ? text.split("\n") : []; };
+  const profile = (checks: object) => put(
     path.join(home, "profiles", "AA.yaml"),
-    stringify({ repos: [{ name: "app", base, remote: "owner/app", verify: { quick: ['node -e "process.exit(0)"'] }, review: { "high-risk": ["infra/**"], "run-app": ["web/**"] } }] }),
+    stringify({ repos: [{ name: "app", base, remote: "owner/app", verify: checks, review: { "high-risk": ["infra/**"], "run-app": ["web/**"] } }] }),
   );
+  profile({ quick: [cmd("quick")] });
   fs.writeFileSync(ghState, "[]");
   put(
     fakeGh,
@@ -198,6 +207,220 @@ try {
     assert.equal(reviewTier({ path: wt }, opts).tier, "T4");
   });
 
+  const onRemote = (branch: string) => spawnSync("git", ["-C", base, "ls-remote", "--exit-code", "--heads", "origin", branch], { env }).status === 0;
+  /** A worktree with one commit, and the base moved since, so that a landing would rebase it. */
+  const change = (slug: string, file: string) => {
+    const wt = create({ repo: "app", slug }, opts).path;
+    put(path.join(wt, file), "x\n".repeat(30));
+    sh(wt, ["add", "-A"]);
+    sh(wt, ["commit", "-m", `Add ${file}`]);
+    put(path.join(seed, "src", `base-${slug}.js`), "x\n");
+    sh(seed, ["add", "-A"]);
+    sh(seed, ["commit", "-m", `base moves for ${slug}`]);
+    sh(seed, ["push", "origin", "main"]);
+    return wt;
+  };
+
+  /** The names of the commands that Review can show for the repo. */
+  const waiting = () => (JSON.parse(fs.readFileSync(path.join(home, ".dodd", "activation", "requests.json"), "utf8")).checks["check:AA/app"]?.commands ?? [])
+    .map((x: { command: string }) => x.command.split(" ").at(-1));
+
+  test("land: a repo without check commands needs no approval, also when it has a setup command", () => {
+    for (const [slug, setup] of [["n1", "none"], ["n2", cmd("setup")]]) {
+      put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [{ name: "app", base, remote: "owner/app", setup, review: { "run-app": ["web/**"] } }] }));
+      const wt = change(slug!, `web/${slug}.js`); // T3: full
+      const r = land({ path: wt, runMissing: true }, opts);
+      assert.equal(r.ok, true, r.message);
+      assert(onRemote(`feat/${slug}`));
+      const without = verify({ path: wt, mode: "full", pinned: true }, opts);
+      assert.match(without.skipped ?? "", /has no check commands, so there is nothing to approve/);
+    }
+    names();
+    profile({ quick: [cmd("quick")] });
+  });
+
+  test("land: without an approved check list nothing runs, and nothing is rebased or pushed", () => {
+    const wt = change("a1", "src/a1.js");
+    const head = sh(wt, ["rev-parse", "HEAD"]);
+    const r = land({ path: wt, runMissing: true }, opts);
+    assert.equal(r.ok, false);
+    assert.equal(r.stage, "verify");
+    assert.match(r.message, /runs only approved checks.*AA\/app is not approved.*\/review\/activation.*Nothing was changed or pushed/);
+    assert.deepEqual(names(), []);
+    assert.equal(sh(wt, ["rev-parse", "HEAD"]), head);
+    assert(!onRemote("feat/a1"));
+    // The message sends the owner to Review, so the list is there now, without a run of the scan job.
+    assert.deepEqual(waiting(), ["quick"]);
+    approveChecks(home, env);
+    const again = land({ path: wt }, opts);
+    assert.equal(again.ok, true, again.message);
+    assert.deepEqual(names(), ["quick"]);
+  });
+
+  test("land: a changed check list waits; the approved commands run, and evidence from the changed ones does not count", () => {
+    profile({ quick: [cmd("quick")], full: [cmd("full")] });
+    approveChecks(home, env);
+    profile({ quick: [cmd("weaker-quick")], full: [] });
+    const quick = change("a2", "src/a2.js");
+    const said: string[] = [];
+    const r = land({ path: quick }, { env, log: (line) => said.push(line) });
+    assert.equal(r.ok, true, r.message);
+    assert.deepEqual(names(), ["quick"]);
+    assert(said.some((line) => /differ from the approved list/.test(line)), said.join("\n"));
+    assert.deepEqual(waiting(), ["weaker-quick"]);
+    assert.match(ghPrs().at(-1).body, /says\.mjs" quick`: exit 0/);
+
+    const wt = change("a3", "web/a3.js"); // T3: full
+    sh(wt, ["fetch", "origin"]);
+    sh(wt, ["rebase", "origin/main"]);
+    assert.equal(verify({ path: wt, mode: "full" }, opts).ok, true);
+    assert.deepEqual(names(), ["weaker-quick"]);
+    const refused = land({ path: wt }, opts);
+    assert.equal(refused.ok, false);
+    assert.match(refused.message, /from other commands than the approved ones.*verify --full --approved /);
+    assert(!onRemote("feat/a3"));
+    names();
+    assert.equal(verify({ path: wt, mode: "full", pinned: true }, opts).ok, true);
+    assert.deepEqual(names(), ["quick", "full"]);
+    const ok = land({ path: wt }, opts);
+    assert.equal(ok.ok, true, ok.message);
+    assert.equal(ok.evidence?.satisfiedBy, "saved");
+
+    names();
+    const missing = land({ path: change("a4", "web/a4.js"), runMissing: true }, opts);
+    assert.equal(missing.ok, true, missing.message);
+    assert.deepEqual(names(), ["quick", "quick", "full"]);
+
+    // The approval goes away while the landing runs.
+    const state = path.join(home, ".dodd", "activation", "state.json");
+    const kept = fs.readFileSync(state);
+    const gone = land({ path: change("a5", "web/a5.js"), runMissing: true }, { env: { ...env, DROP: state } });
+    fs.writeFileSync(state, kept, { mode: 0o600 }); // the core refuses one that others can read
+    const quickOnly = land({ path: change("a5q", "src/a5q.js") }, { env: { ...env, DROP: state } });
+    fs.writeFileSync(state, kept, { mode: 0o600 });
+    assert.match(quickOnly.message, /changed during the landing.*Nothing pushed/);
+    assert(!onRemote("feat/a5q"));
+    assert.equal(gone.ok, false);
+    assert.match(gone.message, /changed during the landing.*Nothing pushed/);
+    assert(!onRemote("feat/a5"));
+
+    // Taking every command out does not get around the list either.
+    profile({ quick: [] });
+    names();
+    assert.equal(land({ path: change("a6", "src/a6.js") }, opts).ok, true);
+    assert.deepEqual(names(), ["quick"]);
+    fs.writeFileSync(state, "damaged");
+    assert.match(land({ path: change("a7", "src/a7.js") }, opts).message, /is not approved \(paused\)/);
+    fs.writeFileSync(state, kept);
+
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
+    names();
+  });
+
+  test("land: a worktree that wt create did not make stays as it is, also from a folder inside it", () => {
+    const hand = path.join(wtRoot, "app", "by-hand");
+    sh(base, ["worktree", "add", "-b", "feat/by-hand", hand, "origin/main~1"]);
+    put(path.join(hand, "src", "hand.js"), "x\n");
+    sh(hand, ["add", "-A"]);
+    sh(hand, ["commit", "-m", "by hand"]);
+    const head = sh(hand, ["rev-parse", "HEAD"]);
+    for (const at of [hand, path.join(hand, "src")])
+      assert.throws(() => land({ path: at, runMissing: true }, opts), /was not made by dodd wt: no creation record.*nothing was changed or pushed/);
+    assert.equal(sh(hand, ["rev-parse", "HEAD"]), head);
+    assert(!onRemote("feat/by-hand"));
+    assert.deepEqual(names(), []);
+    // A folder inside a worktree of wt create lands as before.
+    const own = change("own", "src/own.js");
+    assert.equal(land({ path: path.join(own, "src") }, opts).ok, true);
+    names();
+  });
+
+  test("land: from a folder inside the worktree the checks run at its top, and an ignored file there is kept", () => {
+    const wt = change("inside", "src/inside.js");
+    // Relative, as most profiles write it: the same line finds another program in another folder.
+    put(path.join(wt, "check.mjs"), "process.exit(1);\n");
+    put(path.join(wt, "src", "check.mjs"), "process.exit(0);\n");
+    sh(wt, ["add", "-A"]);
+    sh(wt, ["commit", "-m", "Add two checks"]);
+    profile({ quick: ["node check.mjs"] });
+    approveChecks(home, env);
+    assert.match(land({ path: path.join(wt, "src") }, opts).message, /verify\.quick failed: node check\.mjs/);
+    assert(!onRemote("feat/inside"));
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
+
+    const kept = change("kept", "src/kept.js");
+    fs.appendFileSync(path.join(base, ".git", "info", "exclude"), "local.cfg\n");
+    put(path.join(kept, "local.cfg"), "mine\n");
+    put(path.join(seed, "local.cfg"), "from the base\n");
+    sh(seed, ["add", "-A"]);
+    sh(seed, ["commit", "-m", "base adds local.cfg"]);
+    sh(seed, ["push", "origin", "main"]);
+    assert.match(land({ path: path.join(kept, "src") }, opts).message, /would overwrite or delete ignored files.*local\.cfg/);
+    assert.equal(fs.readFileSync(path.join(kept, "local.cfg"), "utf8"), "mine\n");
+    names();
+  });
+
+  test("a commit made while the checks run: evidence does not count for it, and a landing does not push it", () => {
+    const late = path.join(tmp, "late.mjs");
+    put(late, 'import fs from "node:fs"; import { execFileSync as run } from "node:child_process"; if (process.env.LATE && !fs.existsSync("web/late.js")) { fs.writeFileSync("web/late.js", "x\\n"); run("git", ["add", "-A"]); run("git", ["commit", "-qm", "late"]); }');
+    profile({ quick: [cmd("quick")], full: [`node "${late}"`] });
+    approveChecks(home, env);
+    const during = { env: { ...env, LATE: "1" } };
+    const saved = change("late1", "web/late1.js");
+    sh(saved, ["fetch", "origin"]);
+    sh(saved, ["rebase", "origin/main"]);
+    assert.equal(verify({ path: saved, mode: "full", pinned: true }, during).ok, true);
+    assert.match(land({ path: saved }, opts).message, /for an older state of the worktree/);
+    assert(!onRemote("feat/late1"));
+
+    const landing = change("late2", "web/late2.js");
+    assert.match(land({ path: landing, runMissing: true }, during).message, /got other commits.*while the checks ran; nothing pushed/);
+    assert(!onRemote("feat/late2"));
+    const again = land({ path: landing, runMissing: true }, during);
+    assert.equal(again.ok, true, again.message);
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
+    names();
+  });
+
+  test("land: T4 does not land when every verify.deep command was skipped", () => {
+    profile({ quick: [cmd("quick")], deep: [`${cmd("deep")} {changed:test/**}`] });
+    approveChecks(home, env);
+    const wt = change("skip", "infra/skip.tf");
+    assert.match(land({ path: wt, runMissing: true }, opts).message, /needs a `verify\.deep` command that runs.*nothing pushed/);
+    // The same verify again would be skipped again, so the message doesn't ask for it.
+    const saved = land({ path: wt }, opts).message;
+    assert.match(saved, /every one was skipped.*Add one without `\{changed\}`/);
+    assert.doesNotMatch(saved, /Run: dodd wt verify/);
+    // Skipped commands of a changed list say nothing about the approved one.
+    profile({ quick: [cmd("quick")], deep: [cmd("deep")] });
+    approveChecks(home, env);
+    profile({ quick: [cmd("quick")], deep: [`${cmd("deep")} {changed:test/**}`] });
+    assert.equal(verify({ path: wt, mode: "deep" }, opts).ok, true);
+    assert.match(land({ path: wt }, opts).message, /from other commands than the approved ones.*verify --deep --approved /);
+    assert(!onRemote("feat/skip"));
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
+    names();
+  });
+
+  test("land: checks added to an approved list that had only a setup are not passed over", () => {
+    const only = (verify: object) => put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [{ name: "app", base, remote: "owner/app", setup: cmd("setup"), verify }] }));
+    only({});
+    approveChecks(home, env);
+    const wt = change("n3", "src/n3.js");
+    only({ quick: ["exit 1"] });
+    assert.match(land({ path: wt }, opts).message, /has no check commands yet.*Nothing was changed or pushed/);
+    assert(!onRemote("feat/n3"));
+    only({});
+    assert.equal(land({ path: wt }, opts).ok, true);
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
+    names();
+  });
+
   test("land: a T1 change gets the tier and its reasons in the PR body, not a draft", () => {
     const wt = create({ repo: "app", slug: "r2", noFetch: true }, opts).path;
     put(path.join(wt, "src", "b.js"), "line\n".repeat(25));
@@ -218,14 +441,25 @@ try {
     fs.rmSync(path.join(wt, "test", "a.test.js"));
     sh(wt, ["add", "-A"]);
     sh(wt, ["commit", "-m", "Remove a test\n\nverify-allow: the feature it covered is gone"]);
-    // V-N2: T4 needs a passing verify --full (no verify.deep in this profile) of the rebased worktree.
+    // T4 always needs a deep verify, so a repo without an approved verify.deep can't land one.
+    for (const runMissing of [false, true]) {
+      const none = land({ path: wt, runMissing }, opts);
+      assert.equal(none.ok, false);
+      assert.match(none.message, /T4 needs a passing `verify --deep`.*AA\/app has none: add one to the profile/);
+    }
+    profile({ quick: [cmd("quick")], deep: [cmd("deep")] });
+    assert.match(land({ path: wt, runMissing: true }, opts).message, /has none yet: approve the changed list/);
+    approveChecks(home, env);
+    assert.equal(verify({ path: wt, mode: "full" }, opts).ok, true);
+    assert.match(land({ path: wt }, opts).message, /the saved evidence is full, not deep/);
+    fs.rmSync(path.join(home, ".dodd", "verify"), { recursive: true });
     const refused = land({ path: wt }, opts);
     assert.equal(refused.ok, false);
     assert.equal(refused.stage, "verify");
-    assert.equal(refused.evidence?.required, "full");
-    assert.match(refused.message, /Review tier T4 needs a passing `verify --full`.*no saved verify evidence.*nothing pushed.*--run-missing/);
+    assert.equal(refused.evidence?.required, "deep");
+    assert.match(refused.message, /Review tier T4 needs a passing `verify --deep`.*no saved verify evidence.*nothing pushed.*--run-missing/);
     assert.equal(ghPrs().filter((p: { head: string }) => p.head === "feat/r3").length, 0, "nothing opened");
-    const v = verify({ path: wt, mode: "full" }, opts);
+    const v = verify({ path: wt, mode: "deep" }, opts);
     assert.equal(v.ok, true, v.markdown);
     const r = land({ path: wt }, opts);
     assert.equal(r.ok, true, r.message);
@@ -237,7 +471,7 @@ try {
     const pr = ghPrs().find((p: { head: string }) => p.head === "feat/r3");
     assert.equal(pr.isDraft, true);
     assert.match(pr.body, /## Review tier: T4[\s\S]*test file deleted[\s\S]*opened as a draft\. @reviewer1 must review/);
-    assert.match(pr.body, /The review tier required `verify --full`:\*\* passed \(saved evidence of the rebased worktree/);
+    assert.match(pr.body, /The review tier required `verify --deep`:\*\* passed \(saved evidence of the rebased worktree/);
     const qs = listDecisions(path.join(home, ".dodd"));
     assert.equal(qs.length, 1);
     assert.equal(r.decision, qs[0].id);
@@ -283,12 +517,8 @@ try {
     assert.match(pr.body, /required `verify --full`:\*\* passed \(run by `wt land --run-missing`/);
   });
 
-  test("requiredLevel follows V-N2: T0-T2 quick, T3 full, T4 full or deep when the profile has verify.deep", () => {
-    const none = { verify: { quick: [], full: [], deep: [], generated: [], seed: "env" as const } };
-    const deep = { verify: { ...none.verify, deep: ["node deep.mjs"] } };
-    assert.deepEqual((["T0", "T1", "T2", "T3", "T4"] as const).map((t) => requiredLevel(t, none)), ["quick", "quick", "quick", "full", "full"]);
-    assert.deepEqual((["T0", "T3", "T4"] as const).map((t) => requiredLevel(t, deep)), ["quick", "full", "deep"]);
-    assert.equal(requiredLevel(undefined, deep), "quick", "an unknown tier never blocks");
+  test("requiredLevel: T0-T2 quick, T3 full, T4 always deep", () => {
+    assert.deepEqual((["T0", "T1", "T2", "T3", "T4"] as const).map(requiredLevel), ["quick", "quick", "quick", "full", "deep"]);
   });
 
   test("classify: a test deleted under verify.generated is no T4 reason; other T4 rules still apply there", () => {
@@ -315,12 +545,24 @@ try {
       assert.equal(j.tier, "T2");
       assert.equal(j.harness, "codex");
       assert.equal(await main(["review-tier", "a", "b"], (s) => lines.push(s), (s) => errs.push(s)), 2);
+      // wt verify --approved: the approved commands, exit 1 without an approved list, and not together with --if-changed.
+      const wt = path.join(wtRoot, "app", "r2");
+      const run = (...args: string[]) => main(["verify", ...args, wt], (s) => lines.push(s), (s) => errs.push(s));
+      profile({ quick: [cmd("weaker-quick")] });
+      names();
+      assert.equal(await run("--approved"), 0, errs.join("\n"));
+      assert.deepEqual(names(), ["quick"]);
+      assert.equal(await run("--approved", "--if-changed"), 2);
+      fs.rmSync(path.join(home, ".dodd", "activation", "state.json"));
+      assert.equal(await run("--approved"), 1);
+      assert.match(lines.at(-1)!, /not approved/);
+      assert.deepEqual(names(), []);
     } finally {
       for (const k of Object.keys(process.env)) if (!(k in oldEnv)) delete process.env[k];
       Object.assign(process.env, oldEnv);
     }
     count++;
-    process.stdout.write(`ok ${count}: CLI review-tier output and exit codes\n`);
+    process.stdout.write(`ok ${count}: CLI review-tier and verify --approved: output and exit codes\n`);
   };
   await cliRun();
   process.stdout.write(`wt review: ${count} hermetic checks passed\n`);
