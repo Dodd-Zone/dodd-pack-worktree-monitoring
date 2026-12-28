@@ -28298,7 +28298,7 @@ function approvedList(home, repo, source) {
   const { info, pin } = readPin(home, repo, source);
   if (pin.run) return { commands: pin.commands, digest: pin.digest, differs: pin.state === "differs" };
   const none = info.state === "new" || info.state === "paused" && pathState(path7.join(stateDirOf(home), "activation", "state.json")) === "missing";
-  if (none && !resolvedCommands(repo).length) return { commands: [], digest: null, differs: false };
+  if (none && !resolvedCommands(repo).some((x) => x.label.startsWith("verify."))) return { commands: [], digest: null, differs: false };
   return { refused: notApproved(repo, info) };
 }
 function checksOf(home, repos, { observe }) {
@@ -28573,6 +28573,7 @@ function verifyMarkdown(r) {
   }
   return out.join("\n");
 }
+var deepRan = (s) => (s.commands ?? []).some((x) => x.level === "deep" && x.status === "pass");
 function readSidecar(file2) {
   try {
     const s = JSON.parse(fs7.readFileSync(file2, "utf8"));
@@ -28590,6 +28591,7 @@ function freshEvidence(home, repoName, wt, want, approved, env) {
   if (s.fingerprint !== fingerprint(wt, env)) return { ok: false, reason: `the saved evidence (${s.level}, ${s.at}) is for an older state of the worktree`, sidecar: s, evidenceFile: files.md };
   if (!levelCovers(s.level, want)) return { ok: false, reason: `the saved evidence is ${s.level}, not ${want}`, sidecar: s, evidenceFile: files.md };
   if (!s.ok) return { ok: false, reason: `the saved ${s.level} verify failed (${s.at})`, sidecar: s, evidenceFile: files.md };
+  if (want === "deep" && !deepRan(s)) return { ok: false, reason: "every verify.deep command was skipped, because no changed file matched it", sidecar: s, evidenceFile: files.md };
   const ran = s.ranApproved !== void 0 ? s.ranApproved : s.checkPin?.state === "match" ? s.checkPin.digest : null;
   if (ran !== approved) return { ok: false, reason: "the saved evidence is from other commands than the approved ones", sidecar: s, evidenceFile: files.md };
   return { ok: true, sidecar: s, evidenceFile: files.md };
@@ -28644,7 +28646,8 @@ function verify(args = {}, opts = {}) {
     }
   }
   if (args.pinned && pin && !pin.run) {
-    const why = notApproved(repo, checkPin);
+    const list2 = approvedList(c.home, repo);
+    const why = "refused" in list2 ? list2.refused : `${repo.project}/${repo.name} has no check commands, so there is nothing to approve; run it without --approved`;
     const r = {
       repo: repo.name,
       path: abs,
@@ -28709,7 +28712,9 @@ ${r.stderr}` : ""}`, VERIFY_TAIL_LINES),
   const bad = commands.find((x) => x.status === "fail");
   const ok = !bad && gaming.ok;
   const head = gitOut(abs, ["rev-parse", "HEAD"], c.env);
-  const fp = fingerprint(abs, c.env);
+  const moved = head !== headBefore;
+  if (moved) c.log("note: the worktree got another commit while the checks ran, so this evidence does not count for it; run verify again");
+  const fp = moved ? `moved from ${headBefore ?? "no commit"} during the run` : fingerprint(abs, c.env);
   const base = {
     repo: repo.name,
     path: abs,
@@ -30080,11 +30085,12 @@ function land(args, opts = {}) {
   return r;
 }
 function landInner(c, args, opts) {
-  const abs = withoutLinks(args.path);
+  const given = withoutLinks(args.path);
+  const abs = withoutLinks(gitOut(given, ["rev-parse", "--show-toplevel"], c.env) ?? given);
   const repo = repoForPath(c, abs);
   if ([repo.base, ...c.profiles.repos.flatMap((r2) => r2.protected)].some((p) => maySame(p, abs) || maySame(p, args.path))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
   if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
-  const foreign = notMadeHere(loadRecords(c.home), repo.name, withoutLinks(gitOut(abs, ["rev-parse", "--show-toplevel"], c.env) ?? abs));
+  const foreign = notMadeHere(loadRecords(c.home), repo.name, abs);
   if (foreign) throw new WtError(`${foreign.startsWith(CANT_TELL) ? `${abs}: ${foreign}` : `${abs} was not made by dodd wt: ${foreign}`}. wt land only lands worktrees made by \`dodd wt create\`; nothing was changed or pushed. Push this one and open its PR with git and gh, or move the commits to a worktree from \`dodd wt create\`.`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
@@ -30097,6 +30103,7 @@ function landInner(c, args, opts) {
   const dirty = gitOut(abs, ["status", "--porcelain"], c.env);
   if (dirty) return { ...base, stage: "verify", ok: false, message: `Uncommitted changes (${dirty.split(/\r?\n/).length}); commit them first.` };
   const approved = approvedList(c.home, repo);
+  if ("refused" in approved || approved.differs) checksOf(c.home, [repo], { observe: true });
   if ("refused" in approved) return { ...base, stage: "verify", ok: false, message: `wt land runs only approved checks, and ${approved.refused}. Nothing was changed or pushed.` };
   if (approved.differs) c.log("note: the profile's check commands differ from the approved list; the approved ones run, and the change waits on the dashboard's Review page (/review/activation)");
   const commandsOf = (level) => approved.commands.filter((x) => x.label === `verify.${level}`).map((x) => x.command);
@@ -30147,6 +30154,8 @@ function landInner(c, args, opts) {
     git(abs, ["rebase", "--abort"], c.env);
     return { ...base, stage: "rebase", ok: false, conflicts, message: `Rebase onto ${repo.baseRef} stopped on conflicts and was aborted; the branch is as it was. Resolve with: git -C ${abs} rebase ${repo.baseRef}` };
   }
+  const tip = () => gitOut(abs, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], c.env);
+  const checked = tip();
   const verify2 = runVerify(commandsOf("quick"), abs, c.env, c.log);
   base.verify = verify2;
   const failed = verify2.find((v) => v.exit !== 0);
@@ -30188,6 +30197,10 @@ function landInner(c, args, opts) {
         base.evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
         return { ...base, stage: "verify", ok: false, message: `verify --${required2} failed${v.failed ? `: ${v.failed.command} (exit ${v.failed.exit})` : " (test-gaming check)"}; nothing pushed. Evidence: ${v.evidenceFile}` };
       }
+      if (required2 === "deep" && !deepRan(v)) {
+        base.evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
+        return { ...base, stage: "verify", ok: false, message: `Review tier T4 needs a \`verify.deep\` command that runs, and every one was skipped, because no changed file matched it; nothing pushed. Add one without \`{changed}\` to the profile, approve the list on the dashboard's Review page (/review/activation) and land again. Evidence: ${v.evidenceFile}` };
+      }
       evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
     }
   }
@@ -30196,6 +30209,9 @@ function landInner(c, args, opts) {
     const shown3 = onRemote.returning.slice(0, 3).map((id) => gitOut(abs, ["log", "-1", "--format=%h %s", id], c.env) ?? id.slice(0, 12)).join("; ");
     c.log(`note: ${repo.remoteName}/${branch} no longer had ${maskText(shown3)}${onRemote.returning.length > 3 ? ` and ${onRemote.returning.length - 3} more` : ""}; this landing puts ${onRemote.returning.length === 1 ? "it" : "them"} back`);
   }
+  if (!checked || tip() !== checked || gitOut(abs, ["rev-parse", "HEAD"], c.env) !== checked) return { ...base, stage: "verify", ok: false, message: `${branch} got other commits, or another branch was checked out, while the checks ran; nothing pushed. Land again, so that the checks see them.` };
+  const still = approvedList(c.home, repo);
+  if ("refused" in still || still.digest !== approved.digest) return { ...base, stage: "verify", ok: false, message: `The approved check list changed during the landing${"refused" in still ? `: ${still.refused}` : ""}. Nothing pushed; land again.` };
   c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);

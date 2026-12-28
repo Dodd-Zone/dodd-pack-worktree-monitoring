@@ -329,7 +329,7 @@ Profiles live in the workspace, so no review of a repo's diff shows a change to
 |---|---|
 | T0, T1, T2 | land's own quick run |
 | T3 | a passing `verify --full` |
-| T4 | a passing `verify --deep`. A repo whose approved list has no `verify.deep` can't land a T4 change |
+| T4 | a passing `verify --deep`. A repo whose approved list has no `verify.deep`, or only ones that were skipped, can't land a T4 change |
 
 The evidence must be for the rebased worktree exactly (same fingerprint).
 Otherwise `land` stops before pushing and names the command, or with
@@ -393,7 +393,7 @@ on the dashboard's Review page (`/review/activation`). The list of a repo is
 | `new`, `paused`, `damaged`, `invalid` | nothing. The hook allows the stop; `wt land` stops before it changes anything | a line naming `/review/activation` |
 
 `wt checks --observe` (which the `worktree-scan` job runs) records the commands
-so Review can show them. It approves nothing. `wt verify` runs the working
+so Review can show them; `wt land` does it for its repo when the list is new or changed. It approves nothing. `wt verify` runs the working
 profile and records in the evidence whether it matched; with `--approved` it runs
 the approved list, and exits 1 without one. `wt land` counts only evidence from
 approved commands.

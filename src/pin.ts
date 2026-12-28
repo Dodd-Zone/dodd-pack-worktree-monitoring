@@ -65,13 +65,13 @@ export interface ApprovedList {
   differs: boolean;
 }
 
-/** The commands `wt land` may run, or why it may not land. A repo without commands has nothing to approve. */
+/** The commands `wt land` may run, or why it may not land. A repo without check commands has nothing to approve: a `setup` runs only in `wt create`. */
 export function approvedList(home: string, repo: RepoProfile, source?: ActivationLoad): ApprovedList | { refused: string } {
   const { info, pin } = readPin(home, repo, source);
   if (pin.run) return { commands: pin.commands, digest: pin.digest, differs: pin.state === "differs" };
   // "paused" is also what the core says before anything was ever approved in this workspace.
   const none = info.state === "new" || (info.state === "paused" && pathState(path.join(stateDirOf(home), "activation", "state.json")) === "missing");
-  if (none && !resolvedCommands(repo).length) return { commands: [], digest: null, differs: false };
+  if (none && !resolvedCommands(repo).some((x) => x.label.startsWith("verify."))) return { commands: [], digest: null, differs: false };
   return { refused: notApproved(repo, info) };
 }
 

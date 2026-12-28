@@ -221,6 +221,24 @@ try {
     return wt;
   };
 
+  /** The names of the commands that Review can show for the repo. */
+  const waiting = () => (JSON.parse(fs.readFileSync(path.join(home, ".dodd", "activation", "requests.json"), "utf8")).checks["check:AA/app"]?.commands ?? [])
+    .map((x: { command: string }) => x.command.split(" ").at(-1));
+
+  test("land: a repo without check commands needs no approval, also when it has a setup command", () => {
+    for (const [slug, setup] of [["n1", "none"], ["n2", cmd("setup")]]) {
+      put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [{ name: "app", base, remote: "owner/app", setup, review: { "run-app": ["web/**"] } }] }));
+      const wt = change(slug!, `web/${slug}.js`); // T3: full
+      const r = land({ path: wt, runMissing: true }, opts);
+      assert.equal(r.ok, true, r.message);
+      assert(onRemote(`feat/${slug}`));
+      const without = verify({ path: wt, mode: "full", pinned: true }, opts);
+      assert.match(without.skipped ?? "", /has no check commands, so there is nothing to approve/);
+    }
+    names();
+    profile({ quick: [cmd("quick")] });
+  });
+
   test("land: without an approved check list nothing runs, and nothing is rebased or pushed", () => {
     const wt = change("a1", "src/a1.js");
     const head = sh(wt, ["rev-parse", "HEAD"]);
@@ -231,6 +249,8 @@ try {
     assert.deepEqual(names(), []);
     assert.equal(sh(wt, ["rev-parse", "HEAD"]), head);
     assert(!onRemote("feat/a1"));
+    // The message sends the owner to Review, so the list is there now, without a run of the scan job.
+    assert.deepEqual(waiting(), ["quick"]);
     approveChecks(home, env);
     const again = land({ path: wt }, opts);
     assert.equal(again.ok, true, again.message);
@@ -247,6 +267,7 @@ try {
     assert.equal(r.ok, true, r.message);
     assert.deepEqual(names(), ["quick"]);
     assert(said.some((line) => /differ from the approved list/.test(line)), said.join("\n"));
+    assert.deepEqual(waiting(), ["weaker-quick"]);
     assert.match(ghPrs().at(-1).body, /says\.mjs" quick`: exit 0/);
 
     const wt = change("a3", "web/a3.js"); // T3: full
@@ -275,6 +296,10 @@ try {
     const kept = fs.readFileSync(state);
     const gone = land({ path: change("a5", "web/a5.js"), runMissing: true }, { env: { ...env, DROP: state } });
     fs.writeFileSync(state, kept, { mode: 0o600 }); // the core refuses one that others can read
+    const quickOnly = land({ path: change("a5q", "src/a5q.js") }, { env: { ...env, DROP: state } });
+    fs.writeFileSync(state, kept, { mode: 0o600 });
+    assert.match(quickOnly.message, /changed during the landing.*Nothing pushed/);
+    assert(!onRemote("feat/a5q"));
     assert.equal(gone.ok, false);
     assert.match(gone.message, /changed during the landing.*Nothing pushed/);
     assert(!onRemote("feat/a5"));
@@ -308,6 +333,67 @@ try {
     // A folder inside a worktree of wt create lands as before.
     const own = change("own", "src/own.js");
     assert.equal(land({ path: path.join(own, "src") }, opts).ok, true);
+    names();
+  });
+
+  test("land: from a folder inside the worktree the checks run at its top, and an ignored file there is kept", () => {
+    const wt = change("inside", "src/inside.js");
+    // Relative, as most profiles write it: the same line finds another program in another folder.
+    put(path.join(wt, "check.mjs"), "process.exit(1);\n");
+    put(path.join(wt, "src", "check.mjs"), "process.exit(0);\n");
+    sh(wt, ["add", "-A"]);
+    sh(wt, ["commit", "-m", "Add two checks"]);
+    profile({ quick: ["node check.mjs"] });
+    approveChecks(home, env);
+    assert.match(land({ path: path.join(wt, "src") }, opts).message, /verify\.quick failed: node check\.mjs/);
+    assert(!onRemote("feat/inside"));
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
+
+    const kept = change("kept", "src/kept.js");
+    fs.appendFileSync(path.join(base, ".git", "info", "exclude"), "local.cfg\n");
+    put(path.join(kept, "local.cfg"), "mine\n");
+    put(path.join(seed, "local.cfg"), "from the base\n");
+    sh(seed, ["add", "-A"]);
+    sh(seed, ["commit", "-m", "base adds local.cfg"]);
+    sh(seed, ["push", "origin", "main"]);
+    assert.match(land({ path: path.join(kept, "src") }, opts).message, /would overwrite or delete ignored files.*local\.cfg/);
+    assert.equal(fs.readFileSync(path.join(kept, "local.cfg"), "utf8"), "mine\n");
+    names();
+  });
+
+  test("a commit made while the checks run: evidence does not count for it, and a landing does not push it", () => {
+    const late = path.join(tmp, "late.mjs");
+    put(late, 'import fs from "node:fs"; import { execFileSync as run } from "node:child_process"; if (process.env.LATE && !fs.existsSync("web/late.js")) { fs.writeFileSync("web/late.js", "x\\n"); run("git", ["add", "-A"]); run("git", ["commit", "-qm", "late"]); }');
+    profile({ quick: [cmd("quick")], full: [`node "${late}"`] });
+    approveChecks(home, env);
+    const during = { env: { ...env, LATE: "1" } };
+    const saved = change("late1", "web/late1.js");
+    sh(saved, ["fetch", "origin"]);
+    sh(saved, ["rebase", "origin/main"]);
+    assert.equal(verify({ path: saved, mode: "full", pinned: true }, during).ok, true);
+    assert.match(land({ path: saved }, opts).message, /for an older state of the worktree/);
+    assert(!onRemote("feat/late1"));
+
+    const landing = change("late2", "web/late2.js");
+    assert.match(land({ path: landing, runMissing: true }, during).message, /got other commits.*while the checks ran; nothing pushed/);
+    assert(!onRemote("feat/late2"));
+    const again = land({ path: landing, runMissing: true }, during);
+    assert.equal(again.ok, true, again.message);
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
+    names();
+  });
+
+  test("land: T4 does not land when every verify.deep command was skipped", () => {
+    profile({ quick: [cmd("quick")], deep: [`${cmd("deep")} {changed:test/**}`] });
+    approveChecks(home, env);
+    const wt = change("skip", "infra/skip.tf");
+    assert.match(land({ path: wt, runMissing: true }, opts).message, /needs a `verify\.deep` command that runs.*nothing pushed/);
+    assert.match(land({ path: wt }, opts).message, /every verify\.deep command was skipped/);
+    assert(!onRemote("feat/skip"));
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
     names();
   });
 
