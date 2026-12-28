@@ -12,8 +12,8 @@ const HELP = `dodd wt: worktrees of profiled repos (docs/worktrees.md)
   wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>] [--no-fetch]
   wt list [--all] [--no-pr] [--json]  worktrees under wtRoot (--all: every worktree of every profiled repo)
   wt status <path> [--json]
-  wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]   (T3 needs full evidence, T4 full + deep; T4: always a draft PR)
-  wt verify [--quick|--full|--deep] [--if-changed] [--seed N] [--json] [path]   run the profile verify commands + test-gaming check; evidence in .dodd/verify/
+  wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]   (runs the approved checks; T3 needs full evidence, T4 deep; T4: always a draft PR)
+  wt verify [--quick|--full|--deep] [--approved] [--if-changed] [--seed N] [--json] [path]   run the profile verify commands (--approved: the approved ones, as wt land asks for) + test-gaming check; evidence in .dodd/verify/
   wt review-tier [--harness <name>] [--json] [path]   the review tier T0-T4 of the change and why (docs/worktrees.md, "Review tiers")
   wt cleanup [--dry-run | --yes] [--all] [--min-age <days>] [--json]   dry run unless --yes
   wt cleanup --recover <path> [--dry-run | --yes] [--json]           one Windows residual directory
@@ -191,10 +191,12 @@ export async function main(argv: string[], out: (s: string) => void = (s) => con
       case "verify": {
         const levels = (["quick", "full", "deep"] as const).filter((l) => p.flags.has(l));
         if (levels.length > 1) throw new WtError(`--${levels.join(" and --")} together make no sense: pick one level`);
-        if (rest.length > 1) throw new WtError("usage: wt verify [--quick|--full|--deep] [--if-changed] [--seed N] [path]");
+        if (rest.length > 1) throw new WtError("usage: wt verify [--quick|--full|--deep] [--approved] [--if-changed] [--seed N] [path]");
+        const approved = p.flags.has("approved");
+        if (approved && p.flags.has("if-changed")) throw new WtError("--approved and --if-changed together make no sense: --if-changed also accepts a run of the working commands");
         const seedText = str(p, "seed");
         if (seedText !== undefined && (!/^\d+$/.test(seedText) || Number(seedText) >= 2 ** 32)) throw new WtError("--seed takes a whole number from 0 to 4294967295");
-        const r = verify({ path: rest[0], mode: levels[0] ?? "quick", ifChanged: p.flags.has("if-changed"), seed: seedText === undefined ? undefined : Number(seedText) }, opts);
+        const r = verify({ path: rest[0], mode: levels[0] ?? "quick", pinned: approved, ifChanged: p.flags.has("if-changed"), seed: seedText === undefined ? undefined : Number(seedText) }, opts);
         if (json) {
           const { markdown: _md, ...data } = r;
           out(JSON.stringify(data, null, 2));
@@ -202,7 +204,7 @@ export async function main(argv: string[], out: (s: string) => void = (s) => con
           out(r.markdown.trimEnd());
           if (!r.skipped) out(`\nevidence: ${r.evidenceFile}`);
         }
-        return r.ok ? 0 : 1;
+        return r.ok && !(approved && r.skipped) ? 0 : 1;
       }
       case "cleanup": {
         const minAge = str(p, "min-age");

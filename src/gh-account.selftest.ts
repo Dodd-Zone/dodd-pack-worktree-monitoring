@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { stringify } from "yaml";
+import { approveChecks } from "./approve.testkit.ts";
 import { main } from "./cli.ts";
 import { resetUserTokens } from "./exec.ts";
 import { loadProfiles, ProfileError } from "./profiles.ts";
@@ -128,6 +129,8 @@ try {
     put(path.join(bad, "profiles", "AA.yaml"), stringify({ repos: [{ name: "x", base: bases.plain, remote: "o/x", ghUser: "not a login!", prAssignee: "" }] }));
     assert.throws(() => loadProfiles(bad), (e: unknown) => e instanceof ProfileError && /ghUser: a GitHub login/.test(e.message) && /prAssignee/.test(e.message));
   });
+
+  approveChecks(home, env);
 
   test("land with ghUser: every gh call for that repo carries that account's token; the repo's prAssignee is used", () => {
     resetUserTokens();

@@ -24,6 +24,7 @@ import { appendLedger, appendRecord, callerSession, CANT_TELL, loadRecords, notM
 import { askDecision, listDecisions } from "./core.ts";
 import { findProject, loadTaskSettings, openTaskStore } from "./core.ts";
 import { reviewMarkdown, reviewTier, type ReviewTierResult, type Tier } from "./review.ts";
+import { approvedList } from "./pin.ts";
 import { freshEvidence, verify as verifyLevel, type VerifyMode } from "./verify.ts";
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { notePresence } from "./presence.ts";
@@ -805,7 +806,7 @@ export interface LandArgs {
 
 /** What `wt land` asks for besides its own quick run (decision V-N2). */
 export interface LandEvidence {
-  /** The level the review tier requires: T0-T2 quick, T3 full, T4 full (deep when the profile has verify.deep). */
+  /** The level the review tier requires: T0-T2 quick, T3 full, T4 deep. */
   required: VerifyMode;
   /** How it was met: land's own quick run, saved fresh evidence, or a run by --run-missing. */
   satisfiedBy: "land-quick" | "saved" | "run";
@@ -814,9 +815,9 @@ export interface LandEvidence {
   evidenceFile?: string;
 }
 
-/** The evidence level a review tier requires (decision V-N2). An unknown tier asks for quick only. */
-export function requiredLevel(tier: Tier | undefined, repo: Pick<RepoProfile, "verify">): VerifyMode {
-  if (tier === "T4") return repo.verify.deep.length ? "deep" : "full";
+/** The evidence level a review tier requires. T4 always needs deep: a repo without `verify.deep` can't land one. */
+export function requiredLevel(tier: Tier): VerifyMode {
+  if (tier === "T4") return "deep";
   if (tier === "T3") return "full";
   return "quick";
 }
@@ -879,7 +880,7 @@ export function runVerify(commands: string[], cwd: string, env: NodeJS.ProcessEn
 }
 
 function evidenceMarkdown(ev: VerifyEvidence[]): string {
-  if (!ev.length) return "No `verify.quick` commands in the profile.\n";
+  if (!ev.length) return "No `verify.quick` commands in the approved list.\n";
   return ev
     .map((e) => `### \`${e.command}\`: exit ${e.exit}\n\n\`\`\`text\n${e.tail.replace(/```/g, "'''") || "(no output)"}\n\`\`\`\n`)
     .join("\n");
@@ -932,6 +933,9 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   const repo = repoForPath(c, abs);
   if ([repo.base, ...c.profiles.repos.flatMap((r) => r.protected)].some((p) => maySame(p, abs) || maySame(p, args.path))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
   if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
+  // A worktree someone else made is theirs: no rebase, no push (as with cleanup).
+  const foreign = notMadeHere(loadRecords(c.home), repo.name, withoutLinks(gitOut(abs, ["rev-parse", "--show-toplevel"], c.env) ?? abs));
+  if (foreign) throw new WtError(`${foreign.startsWith(CANT_TELL) ? `${abs}: ${foreign}` : `${abs} was not made by dodd wt: ${foreign}`}. wt land only lands worktrees made by \`dodd wt create\`; nothing was changed or pushed. Push this one and open its PR with git and gh, or move the commits to a worktree from \`dodd wt create\`.`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
   landNotices(c.home, ownerRepo(repo.remote), abs, repo.baseBranch, c.log);
@@ -944,6 +948,11 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   const base: Omit<LandResult, "stage" | "ok" | "message"> = { repo: repo.name, path: abs, branch, verify: [] };
   const dirty = gitOut(abs, ["status", "--porcelain"], c.env);
   if (dirty) return { ...base, stage: "verify", ok: false, message: `Uncommitted changes (${dirty.split(/\r?\n/).length}); commit them first.` };
+  // Read once: what is approved now is what every step of this landing runs or asks for.
+  const approved = approvedList(c.home, repo);
+  if ("refused" in approved) return { ...base, stage: "verify", ok: false, message: `wt land runs only approved checks, and ${approved.refused}. Nothing was changed or pushed.` };
+  if (approved.differs) c.log("note: the profile's check commands differ from the approved list; the approved ones run, and the change waits on the dashboard's Review page (/review/activation)");
+  const commandsOf = (level: VerifyMode) => approved.commands.filter((x) => x.label === `verify.${level}`).map((x) => x.command);
   // The repo's gh account (ghUser), resolved before anything changes: a missing
   // account stops here, never falls back to the default one.
   const preferred = repo.ghUser ?? (repo.canonical && !c.env.GH_TOKEN
@@ -1000,40 +1009,47 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     return { ...base, stage: "rebase", ok: false, conflicts, message: `Rebase onto ${repo.baseRef} stopped on conflicts and was aborted; the branch is as it was. Resolve with: git -C ${abs} rebase ${repo.baseRef}` };
   }
 
-  const verify = runVerify(repo.verify.quick, abs, c.env, c.log);
+  const verify = runVerify(commandsOf("quick"), abs, c.env, c.log);
   base.verify = verify;
   const failed = verify.find((v) => v.exit !== 0);
   if (failed) return { ...base, stage: "verify", ok: false, message: `verify.quick failed: ${failed.command} (exit ${failed.exit}); nothing pushed.` };
 
-  // Review routing, on the rebased commits. A failure to compute it never blocks landing.
-  let review: ReviewTierResult | undefined;
+  // Review routing, on the rebased commits. Without a tier nobody knows which evidence is needed, so nothing lands.
+  let review: ReviewTierResult;
   try {
     review = reviewTier({ path: abs }, opts);
     base.review = review;
   } catch (e) {
-    c.log(`review tier: ${(e as Error).message}`);
+    return { ...base, stage: "verify", ok: false, message: `Could not work out the review tier (${(e as Error).message}), so it is not known which evidence is needed; nothing pushed.` };
   }
-  const t4 = review?.tier === "T4";
+  const t4 = review.tier === "T4";
   const reviewer = assignee === "@me" ? undefined : `@${assignee.replace(/^@/, "")}`;
-  const tierNote = review ? ` Review tier ${review.tier} (${review.name}).` : "";
+  const tierNote = ` Review tier ${review.tier} (${review.name}).`;
 
-  // Evidence by tier (V-N2): T3 needs a passing full verify of exactly the rebased
-  // worktree, T4 full plus deep when the profile defines deep. Checked before the push.
-  const required = requiredLevel(review?.tier, repo);
+  // Evidence by tier: T3 needs a passing full verify of exactly the rebased worktree with
+  // the approved commands, T4 a deep one. Checked before the push.
+  const required = requiredLevel(review.tier);
   let evidence: LandEvidence = { required, satisfiedBy: "land-quick" };
+  if (required === "deep" && !commandsOf("deep").length) {
+    base.evidence = { required, satisfiedBy: "saved" };
+    const why = repo.verify.deep.length ? "has none yet: approve the changed list on the dashboard's Review page (/review/activation)" : "has none: add one to the profile, approve the list on the dashboard's Review page (/review/activation)";
+    return { ...base, stage: "verify", ok: false, message: `Review tier T4 needs a passing \`verify --deep\`, and the approved check list of ${repo.project}/${repo.name} ${why} and land again. Nothing pushed.` };
+  }
   if (required !== "quick") {
-    const fresh = freshEvidence(c.home, repo.name, abs, required, c.env);
+    const fresh = freshEvidence(c.home, repo.name, abs, required, approved.digest, c.env);
     if (fresh.ok) {
       evidence = { required, satisfiedBy: "saved", at: fresh.sidecar?.at, seed: fresh.sidecar?.seed ?? null, evidenceFile: fresh.evidenceFile };
     } else if (!args.runMissing) {
       base.evidence = { required, satisfiedBy: "saved" };
       return {
         ...base, stage: "verify", ok: false,
-        message: `Review tier ${review!.tier} needs a passing \`verify --${required}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required} ${abs} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`,
+        message: `Review tier ${review.tier} needs a passing \`verify --${required}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required}${approved.digest ? " --approved" : ""} ${quotePath(abs)} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`,
       };
     } else {
-      c.log(`review tier ${review!.tier}: running verify --${required} (${fresh.reason})`);
-      const v = verifyLevel({ path: abs, mode: required }, opts);
+      c.log(`review tier ${review.tier}: running verify --${required} (${fresh.reason})`);
+      const v = verifyLevel({ path: abs, mode: required, pinned: approved.digest !== null }, opts);
+      // Approved a moment ago, and not any more, or another list since: what ran is not what this landing asked for.
+      if (v.skipped || (v.checkPin?.digest ?? null) !== approved.digest) return { ...base, stage: "verify", ok: false, message: `The approved check list changed during the landing${v.skipped ? `: ${v.skipped}` : ""}. Nothing pushed; land again.` };
       if (!v.ok) {
         base.evidence = { required, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
         return { ...base, stage: "verify", ok: false, message: `verify --${required} failed${v.failed ? `: ${v.failed.command} (exit ${v.failed.exit})` : " (test-gaming check)"}; nothing pushed. Evidence: ${v.evidenceFile}` };
@@ -1068,7 +1084,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
       const undo = gh(["pr", "ready", existing.url, "--repo", slug, "--undo"], ghEnv, abs);
       note = undo && undo.code === 0 ? "it was ready for review and is a draft again" : `it is NOT a draft and could not be turned back into one (${undo ? tail(undo.stderr || undo.stdout, 2) : "gh unavailable"}); convert it by hand`;
     }
-    const decision = askForReview(c, repo.name, branch, existing.url, review!, rec);
+    const decision = askForReview(c, repo.name, branch, existing.url, review, rec);
     const ok = existing.isDraft === true || note.startsWith("it was ready");
     return {
       ...base, stage: "done", ok, pr: existing.url, draft: ok, decision,
@@ -1084,7 +1100,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   const body = redactLocal(
     maskText(intro +
       (rec?.task ? `Task: ${rec.task}\n\n` : "") +
-      (review ? reviewMarkdown(review, reviewer) + "\n" : "") +
+      reviewMarkdown(review, reviewer) + "\n" +
       `## Verification (verify.quick, after rebase onto ${repo.baseRef})\n\n` +
       evidenceMarkdown(verify) +
       landEvidenceMarkdown(evidence) +
@@ -1105,7 +1121,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   const url = (shown.match(/https?:\/\/\S+/g) ?? []).pop() ?? shown.trim();
   appendRecord(c.home, { event: "land", at: c.now().toISOString(), repo: repo.name, path: abs, pr: url });
   if (t4) {
-    const decision = askForReview(c, repo.name, branch, url, review!, rec);
+    const decision = askForReview(c, repo.name, branch, url, review, rec);
     return {
       ...base, stage: "done", ok: true, pr: url, bodyFile, draft: true, decision,
       message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (question for you: ${decision})` : ""}.`,

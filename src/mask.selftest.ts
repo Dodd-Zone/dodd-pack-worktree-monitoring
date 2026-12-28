@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stringify } from "yaml";
 import { addFolderHint } from "./add-folder.ts";
+import { approveChecks } from "./approve.testkit.ts";
 import { main } from "./cli.ts";
 import { ghTokenFor, tail } from "./exec.ts";
 import { DOTTED, MASK, maskText, NAMED_SHAPES, safeRemote, SHAPES } from "./mask.ts";
@@ -317,13 +318,14 @@ else if (a[0] === "pr" && a[1] === "create" && val("--title") !== "refuse") {
   put(path.join(home, "content", "tasks", "settings.yaml"), stringify({ projects: [{ key: "AA", name: "A" }] }));
   put(path.join(home, "profiles", "_defaults.yaml"), stringify({ wtRoot: path.join(tmp, "wt") }));
   put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [
-    { name: "app", base: base("app"), remote: "owner/app", verify: { quick: [print] }, review: { "high-risk": ["infra/**"] } },
+    { name: "app", base: base("app"), remote: "owner/app", verify: { quick: [print], deep: [print] }, review: { "high-risk": ["infra/**"] } },
     { name: "readonly", base: base("readonly"), remote: "owner/readonly" },
     { name: "hooked", base: base("hooked"), remote: "owner/hooked" },
     { name: "plain", base: base("plain"), remote: `https://${CLASSIC}@example.com/team/plain.git` },
     { name: "offline", base: base("offline"), remote: `https://fixture:${PASS}@github.com/owner/other.git`, setup: print },
     { name: "moved", base: base("moved"), remote: `https://fixture:${PASS}@github.com/owner/app.git` },
   ] }));
+  approveChecks(home, process.env);
   const folder = (repo: string, slug: string) => path.join(tmp, "wt", repo, slug);
   const commit = (dir: string, message: string) => { put(path.join(dir, "work.txt"), `${message}\n`); sh(dir, "add", "-A"); sh(dir, "commit", "-m", message); };
 

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { stringify } from "yaml";
+import { approveChecks } from "./approve.testkit.ts";
 import { main } from "./cli.ts";
 import { loadProfiles, ProfileError } from "./profiles.ts";
 import { readRecords, ledgerFile } from "./records.ts";
@@ -164,6 +165,7 @@ try {
     put(bindings, stringify(machine));
     const made = create({ repo: "portable", slug: "right-target", noFetch: true }, offline);
     assert(fs.existsSync(made.path));
+    approveChecks(fresh, env);
     sh(freshBase, ["remote", "set-url", "--push", "origin", "https://github.com/sample/other.git"]);
     assert.throws(() => land({ path: made.path }, offline), /does not match repository/);
     sh(freshBase, ["remote", "set-url", "--push", "origin", "https://github.com/sample/application.git"]);
@@ -191,6 +193,7 @@ try {
     sh(freshBase, ["remote", "set-url", "origin", "git@github.com:sample/application.git"]);
     portable.repos[0].packs.worktrees.verify.quick = ["git remote set-url --push origin https://github.com/sample/other.git"];
     put(manifest, stringify(portable));
+    approveChecks(fresh, env);
     const fetchEnv = { ...pure, GIT_ALLOW_PROTOCOL: "ssh", GIT_SSH_VARIANT: "ssh",
       GIT_SSH_COMMAND: 'git upload-pack "$FIXTURE_REMOTE" #', FIXTURE_REMOTE: remote };
     assert.throws(() => land({ path: made.path }, { home: fresh, env: fetchEnv }), /does not match repository/);
@@ -316,6 +319,7 @@ try {
   });
 
   // ---- land
+  approveChecks(home, env);
   test("land: verify failure stops before any push", () => {
     put(path.join(four, "feature.txt"), "feature\n");
     sh(four, ["add", "feature.txt"]);

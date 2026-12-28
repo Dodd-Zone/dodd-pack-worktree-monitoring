@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
+import { approveChecks } from "./approve.testkit.ts";
 import { loadProfiles, withoutLinks } from "./profiles.ts";
 import { candidates } from "./verify-hook.ts";
 import { verify } from "./verify.ts";
@@ -85,6 +86,7 @@ try {
     put(path.join(two, "two.txt"), "2\n");
     sh(two, "add", "-A");
     sh(two, "commit", "-m", "two");
+    approveChecks(home, env);
     assert.match(land({ path: path.join(linked, "wt", "app", "two") }, opts).message, /^Pushed, but gh is unavailable/);
   });
 
