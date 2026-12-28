@@ -28,8 +28,13 @@ const env = {
   GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com",
 };
 
+// As long as the cleanup gives its Windows helper. GitHub's Windows machines sometimes take over a minute to start
+// PowerShell and compile the helper, and a run that is cut off there leaves it behind with the folder open.
+const WAIT = 300_000;
+const READY = 120_000;
+
 function run(cmd: string, args: string[], expected: number): string {
-  const result = spawnSync(cmd, args, { env, encoding: "utf8", windowsHide: true, timeout: 60_000 });
+  const result = spawnSync(cmd, args, { env, encoding: "utf8", windowsHide: true, timeout: WAIT });
   assert.ifError(result.error);
   assert.equal(result.status, expected, `${cmd} ${args.join(" ")}\n${result.stdout}\n${result.stderr}`);
   return result.stdout.trim();
@@ -61,7 +66,7 @@ async function holdFixture(files: string[], cwd?: string) {
   const close = once(child, "close");
   const reader = createInterface({ input: child.stdout });
   try {
-    const ready = await Promise.race([once(reader, "line", { signal: AbortSignal.timeout(15_000) }), close]);
+    const ready = await Promise.race([once(reader, "line", { signal: AbortSignal.timeout(READY) }), close]);
     assert.equal(ready[0], "ready", stderr);
   } catch (error) {
     child.kill();
@@ -98,7 +103,7 @@ async function handleBoundaryFixture() {
   let refs = false;
   function manifest(change = (id: string) => id) {
     const body = { root: ancestor, target: dir, entries: ["", name].map(entry) };
-    const p = spawnSync("powershell.exe", args, { input: JSON.stringify({ ...body, identify: true }) + "\n", encoding: "utf8", windowsHide: true, timeout: 30_000 });
+    const p = spawnSync("powershell.exe", args, { input: JSON.stringify({ ...body, identify: true }) + "\n", encoding: "utf8", windowsHide: true, timeout: READY });
     const [system, ...ids] = p.stdout.trim().split(/\r?\n/);
     refs = system === "ReFS";
     return JSON.stringify({ ...body, entries: body.entries.map((e, i) => refs ? { ...e, file: change(ids[i]) } : e) });
@@ -106,7 +111,7 @@ async function handleBoundaryFixture() {
   const stale = manifest();
   fs.renameSync(source, file);
   function refused(input: string, reason: RegExp) {
-    const p = spawnSync("powershell.exe", args, { input: input + "\napply\n", encoding: "utf8", windowsHide: true, timeout: 30_000 });
+    const p = spawnSync("powershell.exe", args, { input: input + "\napply\n", encoding: "utf8", windowsHide: true, timeout: READY });
     assert.ifError(p.error);
     assert.equal(p.status, 1, p.stderr);
     assert.match(p.stderr, reason);
@@ -148,7 +153,7 @@ async function handleBoundaryFixture() {
     child.stdin.on("error", () => {});
     const lines = createInterface({ input: child.stdout });
     try {
-      const ready = Promise.race([once(lines, "line", { signal: AbortSignal.timeout(15_000) }), close]);
+      const ready = Promise.race([once(lines, "line", { signal: AbortSignal.timeout(READY) }), close]);
       child.stdin.write(manifest() + "\n");
       assert.equal((await ready)[0], "pinned", stderr);
       writer();
@@ -396,5 +401,9 @@ try {
     }
   }
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${(e as Error).message})`); // never in place of what failed above
+  }
 }

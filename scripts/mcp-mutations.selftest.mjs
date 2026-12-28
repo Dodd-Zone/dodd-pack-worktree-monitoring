@@ -211,5 +211,9 @@ try {
     }
   }
   spawnSync("git", ["-C", path.join(tmp, "alpha-app"), "worktree", "remove", "--force", path.join(tmp, "off-root-wt")], { env, windowsHide: true });
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${e.message})`); // never in place of what failed above
+  }
 }

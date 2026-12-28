@@ -111,6 +111,7 @@ if (action === "typecheck") {
   }));
   if (failed.length) {
     console.error(`\nFailed: ${failed.join(", ")}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Self-tests::Failed: ${failed.join(", ")}`); // on the run's first page
     process.exit(1);
   }
   console.log(`\n${mine.length} of ${SELFTESTS.length} self-tests ran, all passed.`);

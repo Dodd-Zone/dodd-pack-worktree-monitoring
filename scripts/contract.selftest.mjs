@@ -107,7 +107,11 @@ try {
     check("core resolves dodd wt to this pack's dist/wt.mjs", r.ok && r.command.pack === "worktree-monitoring" && path.resolve(r.command.file) === path.join(PACK, "dist", "wt.mjs"), JSON.stringify(r));
   }
 } finally {
-  fs.rmSync(ws, { recursive: true, force: true });
+  try {
+    fs.rmSync(ws, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${ws}: ${e.message})`); // never in place of what failed above
+  }
 }
 
 console.log(`\n${pass}/${total} passed`);

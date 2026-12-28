@@ -161,5 +161,9 @@ try {
 } finally {
   // Worktree folders hold no links; remove them through git first so nothing is followed.
   for (const name of ["alpha-app", "beta-app"]) spawnSync("git", ["-C", path.join(tmp, name), "worktree", "remove", "--force", path.join(wtRoot, name, "work")], { env, windowsHide: true });
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${e.message})`); // never in place of what failed above
+  }
 }
