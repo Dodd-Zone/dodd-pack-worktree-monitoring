@@ -84,7 +84,7 @@ try {
   await test("the page shows the key, keeps the id for the search and gives the core the id", () => {
     const { scan } = runScan(opts);
     const row = (slug: string) => scan.rows.find((r) => r.branch === `feat/${slug}`)!;
-    const cells = (slug: string, of = scan) => tableOf(of).items[row(slug).path].cells[0].filter((c) => c.icon === "task").map((c) => [c.text, c.title]);
+    const cells = (slug: string, of = scan) => tableOf(of).items[row(slug).path].cells[0].filter((c) => c.icon === "task").map((c) => [c.text, (c as { title?: string }).title]);
     const fact = (slug: string) => detailOf(row(slug), scan.at).facts!.find((f) => f.label === "Task")!.cells.map((c) => c.text);
     assert.deepEqual(cells("by-id"), [["ATLAS-12", "T-0001"]]);
     assert.deepEqual(fact("by-id"), ["ATLAS-12", "T-0001"]);
