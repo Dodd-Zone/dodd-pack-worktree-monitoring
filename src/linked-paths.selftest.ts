@@ -198,5 +198,9 @@ try {
   process.stdout.write(`linked paths: ${count} checks passed\n`);
   assert.deepEqual(failed, []);
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${(e as Error).message})`); // never in place of what failed above
+  }
 }

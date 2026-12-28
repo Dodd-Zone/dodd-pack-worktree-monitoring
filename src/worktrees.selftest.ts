@@ -503,5 +503,9 @@ try {
   });
   console.log(`worktrees contract: ${passed} checks passed`);
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${(e as Error).message})`); // never in place of what failed above
+  }
 }

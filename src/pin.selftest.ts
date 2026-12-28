@@ -57,7 +57,11 @@ try {
   check("…the key it was asked about is long (the probe is real)", checkKeyOf(repo("x".repeat(160))).length > 160);
   check("the resolved list keeps the labels in order", resolvedCommands({ setup: "pnpm install", verify: { quick: ["a"], full: ["b"], deep: ["c"], generated: [], seed: "env" } } as never).map((c) => c.label).join() === "setup,verify.quick,verify.full,verify.deep");
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${(e as Error).message})`); // never in place of what failed above
+  }
 }
 console.log(`\npin: ${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);

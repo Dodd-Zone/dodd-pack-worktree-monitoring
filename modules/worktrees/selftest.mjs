@@ -184,7 +184,11 @@ try {
   const ftext = fs.existsSync(def) ? fs.readFileSync(def, "utf8") : "";
   check("when wt fails the job exits 1 and the report says why", fail.status === 1 && ftext.includes("failed (exit 2)") && ftext.includes("no profiles folder"), fail.stderr + ftext);
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${e.message})`); // never in place of what failed above
+  }
 }
 
 console.log(`${pass}/${total} worktrees checks passed`);

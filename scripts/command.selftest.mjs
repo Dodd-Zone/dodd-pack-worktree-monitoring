@@ -152,7 +152,11 @@ try {
   check("hook-stop without DODD_CORE_ROOT never blocks (exit is not 2)", hookNoCore.status !== 2 && /Set DODD_CORE_ROOT/.test(hookNoCore.stderr), `${hookNoCore.status} ${hookNoCore.stderr}`);
 
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${e.message})`); // never in place of what failed above
+  }
 }
 
 console.log(`\n${pass}/${total} passed`);
