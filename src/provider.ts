@@ -339,7 +339,7 @@ export function tableOf(scan: ScanFile, now = Date.now(), first?: First, looking
   const recorded = scan.rows.some((r) => r.recordedAt);
   const said = first === "looking"
     ? `Still looking: the scan began ${whenText(scan.at, now)}. ${recorded ? "Until it has listed the worktrees, these are the ones that dodd wt recorded." : "Pull requests and proof are not read yet."} Reload the page to see more.`
-    : first === "stopped" ? `Listed ${whenText(scan.at, now)}, by a scan that did not finish.`
+    : first === "stopped" ? (recorded ? `The scan that began ${whenText(scan.at, now)} was cut off before it listed the worktrees: these are the ones that dodd wt recorded.` : `Listed ${whenText(scan.at, now)}, by a scan that did not finish.`)
       : first ? "There is no finished scan to show: these are the worktrees that dodd wt recorded and that are still there."
         : `Scanned ${whenText(scan.at, now)}.${lookingSince ? ` A new scan began ${agoText(lookingSince, now)} and still runs: reload the page for what it finds.` : ""}`;
   return {

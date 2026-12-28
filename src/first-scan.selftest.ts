@@ -146,6 +146,11 @@ try {
   test("a scan that has not listed anything yet: what is recorded, else that it looks, never an empty list", () => {
     said({});
     assert.match(page().table!.note ?? "", /^Still looking: .* these are the ones that dodd wt recorded\. /);
+    said({ pid: ended });
+    const cut = page();
+    assert.match(cut.error ?? "", /did not finish/);
+    assert.match(cut.table!.note ?? "", /^The scan that began .+ was cut off before it listed the worktrees: these are the ones that dodd wt recorded\. /, "no scan has listed these");
+    said({});
     fs.renameSync(records, `${records}.aside`);
     const p = page();
     assert.equal(p.table, undefined);
