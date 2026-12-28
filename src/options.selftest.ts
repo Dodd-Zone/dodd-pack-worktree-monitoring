@@ -89,5 +89,9 @@ try {
   assert.deepEqual(fs.readdirSync(path.join(wtRoot, "app")), ["two"]);
   process.stdout.write("wt options self-test passed\n");
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${(e as Error).message})`); // never in place of what failed above
+  }
 }

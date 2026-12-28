@@ -467,5 +467,9 @@ try {
   process.stdout.write(`wt land self-test: ${count} checks passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${(e as Error).message})`); // never in place of what failed above
+  }
 }
