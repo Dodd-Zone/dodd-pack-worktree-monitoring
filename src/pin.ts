@@ -68,10 +68,13 @@ export interface ApprovedList {
 /** The commands `wt land` may run, or why it may not land. A repo without check commands has nothing to approve: a `setup` runs only in `wt create`. */
 export function approvedList(home: string, repo: RepoProfile, source?: ActivationLoad): ApprovedList | { refused: string } {
   const { info, pin } = readPin(home, repo, source);
+  const checks = (list: CheckCommand[]) => list.some((x) => x.label.startsWith("verify."));
+  // Only a setup was approved, and checks were added since: landing on none of them would pass over all of them.
+  if (pin.run && !checks(pin.commands) && checks(resolvedCommands(repo))) return { refused: `the approved list for ${repo.project}/${repo.name} has no check commands yet; approve the changed list on the dashboard's Review page (/review/activation)` };
   if (pin.run) return { commands: pin.commands, digest: pin.digest, differs: pin.state === "differs" };
   // "paused" is also what the core says before anything was ever approved in this workspace.
   const none = info.state === "new" || (info.state === "paused" && pathState(path.join(stateDirOf(home), "activation", "state.json")) === "missing");
-  if (none && !resolvedCommands(repo).some((x) => x.label.startsWith("verify."))) return { commands: [], digest: null, differs: false };
+  if (none && !checks(resolvedCommands(repo))) return { commands: [], digest: null, differs: false };
   return { refused: notApproved(repo, info) };
 }
 

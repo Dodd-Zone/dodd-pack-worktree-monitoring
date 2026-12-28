@@ -28265,9 +28265,11 @@ function notApproved(repo, info) {
 }
 function approvedList(home, repo, source) {
   const { info, pin } = readPin(home, repo, source);
+  const checks = (list2) => list2.some((x) => x.label.startsWith("verify."));
+  if (pin.run && !checks(pin.commands) && checks(resolvedCommands(repo))) return { refused: `the approved list for ${repo.project}/${repo.name} has no check commands yet; approve the changed list on the dashboard's Review page (/review/activation)` };
   if (pin.run) return { commands: pin.commands, digest: pin.digest, differs: pin.state === "differs" };
   const none = info.state === "new" || info.state === "paused" && pathState(path7.join(stateDirOf(home), "activation", "state.json")) === "missing";
-  if (none && !resolvedCommands(repo).some((x) => x.label.startsWith("verify."))) return { commands: [], digest: null, differs: false };
+  if (none && !checks(resolvedCommands(repo))) return { commands: [], digest: null, differs: false };
   return { refused: notApproved(repo, info) };
 }
 function checksOf(home, repos, { observe }) {
@@ -28560,9 +28562,9 @@ function freshEvidence(home, repoName, wt, want, approved, env) {
   if (s.fingerprint !== fingerprint(wt, env)) return { ok: false, reason: `the saved evidence (${s.level}, ${s.at}) is for an older state of the worktree`, sidecar: s, evidenceFile: files.md };
   if (!levelCovers(s.level, want)) return { ok: false, reason: `the saved evidence is ${s.level}, not ${want}`, sidecar: s, evidenceFile: files.md };
   if (!s.ok) return { ok: false, reason: `the saved ${s.level} verify failed (${s.at})`, sidecar: s, evidenceFile: files.md };
-  if (want === "deep" && !deepRan(s)) return { ok: false, reason: "every verify.deep command was skipped, because no changed file matched it", sidecar: s, evidenceFile: files.md };
   const ran = s.ranApproved !== void 0 ? s.ranApproved : s.checkPin?.state === "match" ? s.checkPin.digest : null;
   if (ran !== approved) return { ok: false, reason: "the saved evidence is from other commands than the approved ones", sidecar: s, evidenceFile: files.md };
+  if (want === "deep" && !deepRan(s)) return { ok: false, deepSkipped: true, reason: "every verify.deep command was skipped, because no changed file matched it", sidecar: s, evidenceFile: files.md };
   return { ok: true, sidecar: s, evidenceFile: files.md };
 }
 function verify(args = {}, opts = {}) {
@@ -30047,12 +30049,14 @@ function landInner(c, args, opts) {
     const why = repo.verify.deep.length ? "has none yet: approve the changed list on the dashboard's Review page (/review/activation)" : "has none: add one to the profile, approve the list on the dashboard's Review page (/review/activation)";
     return { ...base, stage: "verify", ok: false, message: `Review tier T4 needs a passing \`verify --deep\`, and the approved check list of ${repo.project}/${repo.name} ${why} and land again. Nothing pushed.` };
   }
+  const allSkipped = (file2) => `Review tier T4 needs a \`verify.deep\` command that runs, and every one was skipped, because no changed file matched it; nothing pushed. Add one without \`{changed}\` to the profile, approve the list on the dashboard's Review page (/review/activation) and land again. Evidence: ${file2}`;
   if (required2 !== "quick") {
     const fresh = freshEvidence(c.home, repo.name, abs, required2, approved.digest, c.env);
     if (fresh.ok) {
       evidence = { required: required2, satisfiedBy: "saved", at: fresh.sidecar?.at, seed: fresh.sidecar?.seed ?? null, evidenceFile: fresh.evidenceFile };
     } else if (!args.runMissing) {
       base.evidence = { required: required2, satisfiedBy: "saved" };
+      if (fresh.deepSkipped) return { ...base, stage: "verify", ok: false, message: allSkipped(fresh.evidenceFile) };
       return {
         ...base,
         stage: "verify",
@@ -30069,7 +30073,7 @@ function landInner(c, args, opts) {
       }
       if (required2 === "deep" && !deepRan(v)) {
         base.evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
-        return { ...base, stage: "verify", ok: false, message: `Review tier T4 needs a \`verify.deep\` command that runs, and every one was skipped, because no changed file matched it; nothing pushed. Add one without \`{changed}\` to the profile, approve the list on the dashboard's Review page (/review/activation) and land again. Evidence: ${v.evidenceFile}` };
+        return { ...base, stage: "verify", ok: false, message: allSkipped(v.evidenceFile) };
       }
       evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
     }

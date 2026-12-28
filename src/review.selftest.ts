@@ -390,8 +390,32 @@ try {
     approveChecks(home, env);
     const wt = change("skip", "infra/skip.tf");
     assert.match(land({ path: wt, runMissing: true }, opts).message, /needs a `verify\.deep` command that runs.*nothing pushed/);
-    assert.match(land({ path: wt }, opts).message, /every verify\.deep command was skipped/);
+    // The same verify again would be skipped again, so the message doesn't ask for it.
+    const saved = land({ path: wt }, opts).message;
+    assert.match(saved, /every one was skipped.*Add one without `\{changed\}`/);
+    assert.doesNotMatch(saved, /Run: dodd wt verify/);
+    // Skipped commands of a changed list say nothing about the approved one.
+    profile({ quick: [cmd("quick")], deep: [cmd("deep")] });
+    approveChecks(home, env);
+    profile({ quick: [cmd("quick")], deep: [`${cmd("deep")} {changed:test/**}`] });
+    assert.equal(verify({ path: wt, mode: "deep" }, opts).ok, true);
+    assert.match(land({ path: wt }, opts).message, /from other commands than the approved ones.*verify --deep --approved /);
     assert(!onRemote("feat/skip"));
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
+    names();
+  });
+
+  test("land: checks added to an approved list that had only a setup are not passed over", () => {
+    const only = (verify: object) => put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [{ name: "app", base, remote: "owner/app", setup: cmd("setup"), verify }] }));
+    only({});
+    approveChecks(home, env);
+    const wt = change("n3", "src/n3.js");
+    only({ quick: ["exit 1"] });
+    assert.match(land({ path: wt }, opts).message, /has no check commands yet.*Nothing was changed or pushed/);
+    assert(!onRemote("feat/n3"));
+    only({});
+    assert.equal(land({ path: wt }, opts).ok, true);
     profile({ quick: [cmd("quick")] });
     approveChecks(home, env);
     names();

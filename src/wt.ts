@@ -1041,12 +1041,14 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     const why = repo.verify.deep.length ? "has none yet: approve the changed list on the dashboard's Review page (/review/activation)" : "has none: add one to the profile, approve the list on the dashboard's Review page (/review/activation)";
     return { ...base, stage: "verify", ok: false, message: `Review tier T4 needs a passing \`verify --deep\`, and the approved check list of ${repo.project}/${repo.name} ${why} and land again. Nothing pushed.` };
   }
+  const allSkipped = (file: string) => `Review tier T4 needs a \`verify.deep\` command that runs, and every one was skipped, because no changed file matched it; nothing pushed. Add one without \`{changed}\` to the profile, approve the list on the dashboard's Review page (/review/activation) and land again. Evidence: ${file}`;
   if (required !== "quick") {
     const fresh = freshEvidence(c.home, repo.name, abs, required, approved.digest, c.env);
     if (fresh.ok) {
       evidence = { required, satisfiedBy: "saved", at: fresh.sidecar?.at, seed: fresh.sidecar?.seed ?? null, evidenceFile: fresh.evidenceFile };
     } else if (!args.runMissing) {
       base.evidence = { required, satisfiedBy: "saved" };
+      if (fresh.deepSkipped) return { ...base, stage: "verify", ok: false, message: allSkipped(fresh.evidenceFile) };
       return {
         ...base, stage: "verify", ok: false,
         message: `Review tier ${review.tier} needs a passing \`verify --${required}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required}${approved.digest ? " --approved" : ""} ${quotePath(abs)} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`,
@@ -1062,7 +1064,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
       }
       if (required === "deep" && !deepRan(v)) {
         base.evidence = { required, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
-        return { ...base, stage: "verify", ok: false, message: `Review tier T4 needs a \`verify.deep\` command that runs, and every one was skipped, because no changed file matched it; nothing pushed. Add one without \`{changed}\` to the profile, approve the list on the dashboard's Review page (/review/activation) and land again. Evidence: ${v.evidenceFile}` };
+        return { ...base, stage: "verify", ok: false, message: allSkipped(v.evidenceFile) };
       }
       evidence = { required, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
     }

@@ -465,6 +465,8 @@ export interface FreshEvidence {
   ok: boolean;
   /** Why the saved evidence does not count (when ok is false). */
   reason?: string;
+  /** The approved deep commands were all skipped for exactly this worktree: the same verify again changes nothing. */
+  deepSkipped?: true;
   sidecar?: Sidecar & { level: VerifyMode };
   evidenceFile: string;
 }
@@ -483,10 +485,10 @@ export function freshEvidence(home: string, repoName: string, wt: string, want: 
   if (s.fingerprint !== fingerprint(wt, env)) return { ok: false, reason: `the saved evidence (${s.level}, ${s.at}) is for an older state of the worktree`, sidecar: s, evidenceFile: files.md };
   if (!levelCovers(s.level, want)) return { ok: false, reason: `the saved evidence is ${s.level}, not ${want}`, sidecar: s, evidenceFile: files.md };
   if (!s.ok) return { ok: false, reason: `the saved ${s.level} verify failed (${s.at})`, sidecar: s, evidenceFile: files.md };
-  if (want === "deep" && !deepRan(s)) return { ok: false, reason: "every verify.deep command was skipped, because no changed file matched it", sidecar: s, evidenceFile: files.md };
   // Evidence from before `ranApproved` counts when the working commands were the approved ones.
   const ran = s.ranApproved !== undefined ? s.ranApproved : s.checkPin?.state === "match" ? s.checkPin.digest : null;
   if (ran !== approved) return { ok: false, reason: "the saved evidence is from other commands than the approved ones", sidecar: s, evidenceFile: files.md };
+  if (want === "deep" && !deepRan(s)) return { ok: false, deepSkipped: true, reason: "every verify.deep command was skipped, because no changed file matched it", sidecar: s, evidenceFile: files.md };
   return { ok: true, sidecar: s, evidenceFile: files.md };
 }
 
