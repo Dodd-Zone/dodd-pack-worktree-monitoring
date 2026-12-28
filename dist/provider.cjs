@@ -31,6 +31,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var provider_exports = {};
 __export(provider_exports, {
   DROP_AFTER_MS: () => DROP_AFTER_MS,
+  LOOKING_MS: () => LOOKING_MS,
   MAX_SCAN_BYTES: () => MAX_SCAN_BYTES,
   NO_SCAN: () => NO_SCAN,
   PAGE_HREF: () => PAGE_HREF,
@@ -47,8 +48,10 @@ __export(provider_exports, {
   prCells: () => prCells,
   psQuote: () => psQuote,
   quotePath: () => quotePath,
+  readLooking: () => readLooking,
   readScan: () => readScan,
   readScanFile: () => readScanFile,
+  recordedRows: () => recordedRows,
   resultOf: () => resultOf,
   shQuote: () => shQuote,
   shortPath: () => shortPath,
@@ -88,6 +91,7 @@ var PAGE_HREF = "/packs/worktree-monitoring/worktrees";
 var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
 var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
 var MAX_SCAN_BYTES = 5 * 1024 * 1024;
+var LOOKING_MS = 60 * 60 * 1e3;
 var chip = (text, extra = {}) => ({ text, kind: "chip", ...extra });
 var psQuote = (s) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
 var shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
@@ -129,6 +133,7 @@ var nothingToLand = (r) => r.pr?.state !== "OPEN" && (mergedByPr(r) || r.mergedI
 var mergedByPr = (r) => r.pr?.state === "MERGED" && r.prHasHead !== false && r.prHasHead !== null && r.prIntoBase !== false && r.prIntoBase !== null;
 var keyOf = (s) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
 function stateCells(r, now = Date.now()) {
+  if (r.recordedAt) return [chip(`Recorded ${agoText(r.recordedAt, now)}`, { icon: "clock", quiet: true })];
   const c = [r.managed ? chip("Managed", { icon: "folder" }) : chip("External", { icon: "link", quiet: true })];
   if (r.missing) c.push(chip("Missing on disk", { tone: "danger" }));
   if (r.dirty) c.push(chip(`Uncommitted ${r.dirty}`, { tone: "warn" }));
@@ -142,7 +147,8 @@ function stateCells(r, now = Date.now()) {
   }
   return c;
 }
-function prCells(r) {
+function prCells(r, first) {
+  if (r.pr === void 0 && first) return [chip("PR not read yet", { icon: "clock", quiet: true })];
   if (r.pr === void 0) return [chip("PR unknown", { icon: "info", quiet: true })];
   if (r.pr === null) return [{ text: "none" }];
   const state = r.pr.state.toLowerCase();
@@ -156,26 +162,45 @@ function sessionCells(r) {
   if (r.sessionState.word === "last seen" && r.sessionState.at) return [{ text: "last seen" }, { text: r.sessionState.at, kind: "age" }];
   return [{ text: "unknown" }];
 }
-function detailOf(r, scanAt, now = Date.now()) {
+var taskFact = (r) => ({ label: "Task", cells: r.linkedTask && r.linkedTaskKey ? [{ text: r.linkedTaskKey }, { text: r.linkedTask }] : [{ text: r.linkedTask ?? "none" }] });
+function recordedDetail(r, now) {
+  return {
+    title: label(r),
+    meta: r.repo,
+    facts: [
+      { label: "Path", cells: [{ text: r.path }] },
+      { label: "Repo", cells: [{ text: r.repo }] },
+      ...r.branch ? [{ label: "Branch", cells: [{ text: r.branch }] }] : [],
+      { label: "State", cells: stateCells(r, now) },
+      ...r.linkedTask ? [taskFact(r)] : [],
+      ...r.created ? [{ label: "Created", cells: [{ text: r.created, kind: "age" }] }] : []
+    ],
+    commands: [{ label: "Status in a terminal", text: `dodd wt status ${quotePath(r.path)}` }],
+    note: `As dodd wt recorded it ${whenText(r.recordedAt, now)}. Its state, its pull request and its proof come with the scan.`
+  };
+}
+function detailOf(r, scanAt, now = Date.now(), first) {
+  if (r.recordedAt) return recordedDetail(r, now);
   const facts = [
     { label: "Path", cells: [{ text: r.path }] },
     { label: "Repo", cells: [{ text: `${r.repo}${r.project && r.project !== "?" ? ` (${r.project})` : ""}` }] },
     { label: "Branch", cells: [{ text: r.branch ?? `detached at ${(r.head ?? "?").slice(0, 12)}` }] },
     { label: "State", cells: stateCells(r, now) },
-    { label: "Pull request", cells: [...prCells(r), ...r.reviewDecision ? [{ text: `review: ${r.reviewDecision.toLowerCase().replace(/_/g, " ")}` }] : []] },
+    { label: "Pull request", cells: [...prCells(r, first), ...r.reviewDecision ? [{ text: `review: ${r.reviewDecision.toLowerCase().replace(/_/g, " ")}` }] : []] },
     { label: "Verify", cells: r.verify ? [{ text: `${r.verify.level}, ${r.verify.ok ? "passed" : "failed"}` }, { text: r.verify.at, kind: "age" }] : [{ text: "no evidence recorded" }] },
     { label: "Proof", cells: [{ text: !r.verify ? "nothing to compare" : r.proofStale === null ? "not checked in this scan" : r.proofStale ? "stale: changed since the evidence" : "matches the worktree" }] }
   ];
   if (r.tier) facts.push({ label: "Review tier", cells: [{ text: r.tier }] });
-  facts.push({ label: "Task", cells: [{ text: r.linkedTask ?? "none" }] });
+  facts.push(taskFact(r));
   facts.push({ label: "Session", cells: sessionCells(r) });
   if (r.created) facts.push({ label: "Created", cells: [{ text: r.created, kind: "age" }] });
   const blocks = [{
     heading: "Cleanup",
-    text: r.cleanup.eligible ? "The cleanup policy would remove this worktree. Nothing is deleted from this page." : `The cleanup policy keeps it:
+    text: first && !r.cleanup.eligible && r.pr === void 0 ? "Not known until its pull request is read." : r.cleanup.eligible ? "The cleanup policy would remove this worktree. Nothing is deleted from this page." : `The cleanup policy keeps it:
 ${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`
   }];
   if (r.tier && r.tierReasons.length) blocks.push({ heading: `Why ${r.tier}`, text: r.tierReasons.slice(0, 6).map((x) => `- ${x}`).join("\n") });
+  const from = `From the scan ${first ? `that began ${stampOf(scanAt)} and ${first === "looking" ? "still runs" : "did not finish"}` : `of ${stampOf(scanAt)}`}.`;
   const commands = [];
   if (r.managed && !r.missing) {
     commands.push({ label: "Status in a terminal", text: `dodd wt status ${quotePath(r.path)}` });
@@ -195,7 +220,7 @@ ${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`
     facts,
     blocks,
     ...commands.length ? { commands } : {},
-    note: r.managed ? `From the scan of ${stampOf(scanAt)}. Nothing runs from this page: land and remove in a terminal.` : `External: not made by dodd wt, so no action is offered. From the scan of ${stampOf(scanAt)}.`
+    note: r.managed ? `${from} Nothing runs from this page: land and remove in a terminal.` : `External: not made by dodd wt, so no action is offered. ${from}`
   };
 }
 function needsOf(r, staleNote = "") {
@@ -269,7 +294,7 @@ function chipsOf(scan, taskIds, now = Date.now()) {
   }
   return out;
 }
-function tableOf(scan, now = Date.now()) {
+function tableOf(scan, now = Date.now(), first, lookingSince) {
   const items = {};
   for (const r of scan.rows) {
     const filters = [""];
@@ -285,13 +310,13 @@ function tableOf(scan, now = Date.now()) {
       cells: [
         // The branch first, then the end of the path and the linked task as quiet chips: one column, so the branch
         // keeps its room when the inspector narrows the register. Session and Age return as columns once the core
-        // hides secondary columns beside the inspector on pack pages.
+        // hides secondary columns beside the inspector on pack pages. The task shows by its key; its id is the tooltip, so the search finds both.
         // Not a mono column: the core hides mono and dim columns beside the inspector, and this one must stay.
-        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true }), ...r.linkedTask ? [chip(r.linkedTask, { icon: "task", quiet: true })] : []],
+        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true }), ...r.linkedTask ? [chip(r.linkedTaskKey ?? r.linkedTask, { icon: "task", quiet: true, ...r.linkedTaskKey ? { title: r.linkedTask } : {} })] : []],
         stateCells(r, now),
-        prCells(r)
+        prCells(r, first)
       ],
-      detail: detailOf(r, scan.at, now)
+      detail: detailOf(r, scan.at, now, first)
     };
   }
   const unchecked = scan.rows.filter((r) => r.pr === void 0).length;
@@ -299,6 +324,8 @@ function tableOf(scan, now = Date.now()) {
     ...unchecked < scan.rows.length || !scan.rows.length ? [{ id: "open-pr", label: "Open PR" }] : [],
     ...unchecked ? [{ id: "pr-unknown", label: "PR unknown" }] : []
   ];
+  const recorded = scan.rows.some((r) => r.recordedAt);
+  const said = first === "looking" ? `Still looking: the scan began ${whenText(scan.at, now)}. ${recorded ? "Until it has listed the worktrees, these are the ones that dodd wt recorded." : "Pull requests and proof are not read yet."} Reload the page to see more.` : first === "stopped" ? `Listed ${whenText(scan.at, now)}, by a scan that did not finish.` : first ? "There is no finished scan to show: these are the worktrees that dodd wt recorded and that are still there." : `Scanned ${whenText(scan.at, now)}.${lookingSince ? ` A new scan began ${agoText(lookingSince, now)} and still runs: reload the page for what it finds.` : ""}`;
   return {
     version: 1,
     columns: [
@@ -314,12 +341,27 @@ function tableOf(scan, now = Date.now()) {
       ...prFilters,
       { id: "removable", label: "Cleanup would remove" }
     ],
-    empty: "No worktrees in the last scan.",
-    note: `Scanned ${whenText(scan.at, now)}.${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,
+    empty: first === "looking" ? "No worktree found so far." : "No worktrees in the last scan.",
+    note: `${said}${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,
     items
   };
 }
-var NO_SCAN = "No worktree scan yet. The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
+var FILL_IT = "The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
+var NO_SCAN = `No worktree scan yet. ${FILL_IT}`;
+function firstResult({ first, at = "", rows: known }, scan, now, unread) {
+  const began = `The scan began ${whenText(at, now)}`;
+  const error = first === "looking" ? known ? void 0 : `Still looking. ${began} and has not listed the worktrees yet. Reload the page in a moment.` : first === "stopped" ? `${began} and did not finish. ${FILL_IT}` : unread.length ? `${unread.join(" ")} ${FILL_IT}` : scan?.error ?? (known ? `No worktree scan yet, only what dodd wt recorded when it made them. ${FILL_IT}` : NO_SCAN);
+  const rows = known ?? [];
+  const facts = [...unread, ...scan ? gapsOf(scan) : [], ...rows.length ? ["There is no finished scan to show, so worktrees may be missing."] : []];
+  return {
+    rows: rows.map(resultRow),
+    cached: true,
+    ...error ? { error } : {},
+    ...known ? { table: tableOf({ version: 1, at, rows }, now, first) } : scan?.error ? {} : { unfetched: true },
+    worktreeFacts: { unread: facts }
+  };
+}
+var resultRow = (r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...r.created ? { age_iso: r.created } : {}, worktree: factOf(r) });
 function factOf(r) {
   return {
     repo: r.repo,
@@ -361,14 +403,16 @@ function gapsOf(scan) {
   if (unknown) out.push(many(unknown, "The pull request of # worktree isn't known.", "The pull request of # worktrees isn't known."));
   return out;
 }
-function resultOf(scan, now = Date.now(), unread = []) {
-  const at = scan ? Date.parse(scan.at) : NaN;
-  const worktreeFacts = { unread: scan ? [...unread, ...gapsOf(scan), ...Number.isNaN(at) ? ["The time of the scan can't be read."] : []] : unread };
-  if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now.", worktreeFacts };
-  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...r.created ? { age_iso: r.created } : {}, worktree: factOf(r) }));
+var hasRows = (scan) => scan !== null && (!scan.error || scan.rows.length > 0);
+function resultOf(scan, now = Date.now(), unread = [], known = { first: "waiting" }, lookingSince) {
+  if (!hasRows(scan)) return firstResult(known, scan, now, unread);
+  const at = Date.parse(scan.at);
+  const worktreeFacts = { unread: [...unread, ...gapsOf(scan), ...Number.isNaN(at) ? ["The time of the scan can't be read."] : []] };
+  const rows = scan.rows.map(resultRow);
   const stale = Number.isNaN(at) || now - at > STALE_AFTER_MS;
-  return { rows, cached: true, ...Number.isNaN(at) ? {} : { fetchedAt: scan.at }, stale, ...scan.error && !scan.rows.length ? { error: scan.error } : {}, table: tableOf(scan, now), worktreeFacts };
+  return { rows, cached: true, ...Number.isNaN(at) ? {} : { fetchedAt: scan.at }, stale, table: tableOf(scan, now, void 0, lookingSince), worktreeFacts };
 }
+var isRow = (r) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string" && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons);
 function readScanFile(file) {
   const failed = (reason) => ({ scan: null, unread: [reason] });
   let text;
@@ -389,7 +433,7 @@ function readScanFile(file) {
   try {
     const scan = JSON.parse(text);
     if (scan?.version !== 1 || !Array.isArray(scan.rows) || typeof scan.at !== "string") return failed("The scan file is damaged.");
-    const rows = scan.rows.filter((r) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string" && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons));
+    const rows = scan.rows.filter(isRow);
     const left = scan.rows.length - rows.length;
     return { scan: { ...scan, rows }, unread: left ? [`Damaged rows left out of the scan: ${left}.`] : [] };
   } catch {
@@ -397,12 +441,95 @@ function readScanFile(file) {
   }
 }
 var readScan = (file) => readScanFile(file).scan;
+function textOf(file) {
+  try {
+    return import_node_fs2.default.statSync(file).size > MAX_SCAN_BYTES ? null : import_node_fs2.default.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === "EPERM";
+  }
+}
+function readLooking(file, now = Date.now()) {
+  try {
+    const looking = JSON.parse(textOf(file) ?? "null");
+    const began = Date.parse(looking?.at ?? "");
+    if (looking?.version !== 1 || Number.isNaN(began) || !Number.isSafeInteger(looking.pid) || looking.pid <= 0) return null;
+    return { ...looking, rows: Array.isArray(looking.rows) ? looking.rows.filter(isRow) : void 0, live: Math.abs(now - began) < LOOKING_MS && isRunning(looking.pid) };
+  } catch {
+    return null;
+  }
+}
+function recordedRows(file) {
+  const made = /* @__PURE__ */ new Map();
+  for (const line of (textOf(file) ?? "").split(/\r?\n/)) {
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof rec?.path !== "string" || typeof rec.repo !== "string") continue;
+    const key = process.platform === "win32" ? import_node_path2.default.resolve(rec.path).toLowerCase() : import_node_path2.default.resolve(rec.path);
+    if (rec.event === "create") made.set(key, rec);
+    else if (rec.event === "remove" || made.get(key)?.repo !== rec.repo) made.delete(key);
+  }
+  return [...made.values()].filter((rec) => Number.isFinite(Date.parse(rec.at)) && import_node_fs2.default.existsSync(rec.path)).map((rec) => ({
+    repo: rec.repo,
+    project: "?",
+    path: rec.path,
+    kind: "wt",
+    exists: true,
+    prunable: false,
+    branch: rec.branch ?? null,
+    head: null,
+    dirty: null,
+    unpushed: null,
+    upstream: null,
+    upstreamGone: false,
+    mergedIntoBase: null,
+    pr: void 0,
+    task: rec.task ?? null,
+    session: rec.session ?? null,
+    harness: rec.harness ?? null,
+    created: rec.created ?? null,
+    ageDays: null,
+    isProtected: false,
+    locked: null,
+    notMadeHere: null,
+    managed: true,
+    missing: false,
+    verify: null,
+    proofStale: null,
+    cleanup: { eligible: false, reasons: [] },
+    tier: null,
+    tierReasons: [],
+    reviewDecision: void 0,
+    reviewAsked: false,
+    sessionState: { word: "unknown", at: null },
+    linkedTask: rec.task ?? null,
+    linkedTaskKey: rec.taskKey ?? null,
+    recordedAt: rec.at
+  }));
+}
 var version = 1;
 function createDashboardProvider(context) {
-  const file = import_node_path2.default.join(import_node_path2.default.dirname(context.cacheDir), "packs", "worktree-monitoring", "scan.json");
+  const state = import_node_path2.default.dirname(context.cacheDir);
+  const file = import_node_path2.default.join(state, "packs", "worktree-monitoring", "scan.json");
   const result = () => {
-    const read = readScanFile(file);
-    return resultOf(read.scan, Date.now(), read.unread);
+    const now = Date.now();
+    const looking = readLooking(import_node_path2.default.join(import_node_path2.default.dirname(file), "looking.json"), now);
+    const { scan, unread } = readScanFile(file);
+    if (hasRows(scan)) return resultOf(scan, now, unread, void 0, looking?.live ? looking.at : void 0);
+    const recorded = looking?.rows ? [] : recordedRows(import_node_path2.default.join(state, "worktrees.jsonl"));
+    const rows = looking?.rows ?? (recorded.length ? recorded : void 0);
+    return resultOf(scan, now, unread, { first: !looking ? "waiting" : looking.live ? "looking" : "stopped", at: looking?.at, rows });
   };
   return {
     readSource: async (_id) => result(),
@@ -414,6 +541,7 @@ function createDashboardProvider(context) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   DROP_AFTER_MS,
+  LOOKING_MS,
   MAX_SCAN_BYTES,
   NO_SCAN,
   PAGE_HREF,
@@ -430,8 +558,10 @@ function createDashboardProvider(context) {
   prCells,
   psQuote,
   quotePath,
+  readLooking,
   readScan,
   readScanFile,
+  recordedRows,
   resultOf,
   shQuote,
   shortPath,

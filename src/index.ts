@@ -6,6 +6,7 @@ export { create, list, status, land, cleanup, cleanupReasons, prStaleDays, STALE
 export type { WtOptions, WtEntry, PrInfo, CreateArgs, CreateResult, ListArgs, StatusResult, LandArgs, LandResult, CleanupArgs, CleanupResult, VerifyEvidence, RepoCheck, LandEvidence } from "./wt.ts";
 export { addFolderHint, addFolderLines, ADD_FOLDER_ENV } from "./add-folder.ts";
 export type { AddFolderHint } from "./add-folder.ts";
+export { taskIdOf, taskKeys } from "./tasks.ts";
 export { recordsFile, ledgerFile, readRecords } from "./records.ts";
 export type { WorktreeRecord, LedgerLine } from "./records.ts";
 export { verify, gamingCheck, fingerprint, hasChanges, mergeBaseOf, isTestFile, verifyMarkdown, changedPaths, expandCommand, freshEvidence, levelCovers, quarantineNotes, randomSeed, readSidecar, evidencePaths, VERIFY_LEVELS, MAX_COMMAND_CHARS, TEST_FILE_PATTERNS, SKIP_MARKERS, ASSERTION_RE, ALLOW_RE, VERIFY_TAIL_LINES } from "./verify.ts";

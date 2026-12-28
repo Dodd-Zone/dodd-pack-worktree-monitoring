@@ -44,6 +44,10 @@ export interface WtRow extends WtEntry {
   session: string | null;
   sessionState: { word: SessionWord; at: string | null };
   linkedTask: string | null;
+  /** The key of that task (ATLAS-12), which people know it by; null when it has none. Missing in scans made before this field. */
+  linkedTaskKey?: string | null;
+  /** Only on a row that the page makes of the creation record alone, before a scan has listed it (provider.ts): when that was written. */
+  recordedAt?: string;
 }
 
 export interface EnrichOptions extends WtOptions {
@@ -53,14 +57,14 @@ export interface EnrichOptions extends WtOptions {
   fingerprintBudgetMs?: number;
 }
 
-interface TaskRef { id: string; worktree?: string; branch?: string; repo?: string; project?: string }
+interface TaskRef { id: string; key?: string; worktree?: string; branch?: string; repo?: string; project?: string }
 
 /** The tasks a row can link to: all of them, or only the scoped projects' (scope.ts). */
 export function readTasks(home: string): TaskRef[] {
   try {
     const store = openTaskStore({ contentDir: path.join(home, "content"), stateDir: stateDirOf(home) });
     // A scoped MCP call (scope.ts) reads only the granted projects' tasks.
-    return store.list().filter((t: TaskRef) => inProjectScope(t.project)).map((t: TaskRef) => ({ id: t.id, worktree: t.worktree, branch: t.branch, repo: t.repo }));
+    return store.list().filter((t: TaskRef) => inProjectScope(t.project)).map((t: TaskRef) => ({ id: t.id, key: t.key, worktree: t.worktree, branch: t.branch, repo: t.repo }));
   } catch {
     return [];
   }
@@ -192,6 +196,7 @@ export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: s
       reviewAsked: !!(open && e.pr && landQuestionOpen(questions, e.pr.url)),
       sessionState: sessionState(stateDir, e.session, now),
       linkedTask,
+      linkedTaskKey: tasks.find((t) => t.id === linkedTask)?.key ?? null,
     };
   });
   return { rows, skipped, ...(prError ? { prError } : {}) };

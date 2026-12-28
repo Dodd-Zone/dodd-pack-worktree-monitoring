@@ -7,6 +7,10 @@
 // cannot be listed at all, the last rows stay, with their own time, and the
 // error is recorded beside them. When only gh fails, the rows are written with
 // PR state unknown and the gh error is recorded.
+//
+// While it runs, <state>/packs/worktree-monitoring/looking.json says so. Before the
+// first scan that file also gets every worktree at once, without what takes long
+// (gh, the fingerprints), so the page has the whole list before the scan has ended.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -31,6 +35,20 @@ export interface ScanFile {
   prError?: string;
 }
 
+/** A scan that is under way. One that is cut off leaves the file behind: whether `pid` still runs tells. */
+export interface LookingFile {
+  version: typeof SCAN_VERSION;
+  /** When it began. */
+  at: string;
+  pid: number;
+  /** Before the first scan: the worktrees, with pull requests and proof not looked at. */
+  rows?: WtRow[];
+}
+
+export function lookingFile(home: string): string {
+  return path.join(stateDirOf(home), "packs", PACK_ID, "looking.json");
+}
+
 export function scanFile(home: string): string {
   return path.join(stateDirOf(home), "packs", PACK_ID, "scan.json");
 }
@@ -44,22 +62,50 @@ function previous(file: string): ScanFile | null {
   }
 }
 
+/** Say that a scan runs, and before the first one also what there is. Returns what takes the word back. Never fails the scan. */
+function sayLooking(home: string, at: string, opts: EnrichOptions, first: boolean): () => void {
+  const file = lookingFile(home);
+  const say = (rows?: WtRow[]) => {
+    const looking: LookingFile = { version: SCAN_VERSION, at, pid: process.pid, ...(rows ? { rows } : {}) };
+    writeFileAtomic(file, `${JSON.stringify(looking)}\n`);
+  };
+  try {
+    say();
+    if (first) say(scanRows({ ...opts, home, noPr: true, fingerprintBudgetMs: 0 }).rows);
+  } catch {
+    // What stops the listing stops the scan too, which records it.
+  }
+  return () => {
+    try {
+      // Another scan may have begun since, and says so itself.
+      if ((JSON.parse(fs.readFileSync(file, "utf8")) as LookingFile).pid === process.pid) fs.rmSync(file);
+    } catch {
+      // It is gone, or can't be read: the page does not count it once this process has ended.
+    }
+  };
+}
+
 /** Scan and write; returns the file's content. A failed listing is recorded, not thrown. */
 export function runScan(opts: EnrichOptions = {}): { file: string; scan: ScanFile } {
   const home = resolveHome(opts);
   const file = scanFile(home);
   const now = (opts.now?.() ?? new Date()).toISOString();
+  const last = previous(file);
+  const looked = sayLooking(home, now, opts, !last || (!!last.error && !last.rows.length));
   let scan: ScanFile;
   try {
     const { rows, skipped, prError } = scanRows({ ...opts, home });
     scan = { version: SCAN_VERSION, at: now, rows, skipped, skippedCount: skipped.length, ...(prError ? { prError } : {}) };
   } catch (e) {
-    const last = previous(file);
     const error = (e as Error).message;
     scan = last?.rows.length
       ? { version: SCAN_VERSION, at: last.at, rows: last.rows, error, errorAt: now }
       : { version: SCAN_VERSION, at: now, rows: [], error, errorAt: now };
   }
-  writeFileAtomic(file, `${JSON.stringify(scan, null, 1)}\n`);
+  try {
+    writeFileAtomic(file, `${JSON.stringify(scan, null, 1)}\n`);
+  } finally {
+    looked();
+  }
   return { file, scan };
 }

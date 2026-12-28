@@ -68,12 +68,17 @@ if (result?.dryRun !== true) {
   process.exit(1);
 }
 
-// STALE_PR_DAYS from this pack's engine (the rule wt cleanup already applied to
-// the reasons), for the report's headings. When the engine bundle cannot load,
-// the headings say "recently" and the grouping is unchanged.
+// From this pack's engine: STALE_PR_DAYS (the rule wt cleanup already applied to
+// the reasons), for the report's headings, and the keys that people know the tasks
+// by. When the engine bundle cannot load, the headings say "recently", the tasks
+// show by their id and the grouping is unchanged.
 let stalePrDays;
 try {
-  ({ STALE_PR_DAYS: stalePrDays } = await import(pathToFileURL(path.join(PACK, "dist", "index.mjs")).href));
+  const engine = await import(pathToFileURL(path.join(PACK, "dist", "index.mjs")).href);
+  stalePrDays = engine.STALE_PR_DAYS;
+  const entries = [...(result.removable ?? []), ...(result.attention ?? [])].flatMap((x) => (x.entry ? [x.entry] : []));
+  const keys = engine.taskKeys(ws, entries.map((e) => e.task ?? null));
+  for (const e of entries) e.taskKey = keys.get(e.task);
 } catch {
   stalePrDays = undefined;
 }

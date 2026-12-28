@@ -332,7 +332,7 @@ try {
   assert(parsed.success, JSON.stringify(parsed.error?.issues?.slice(0, 3)));
   console.log("ok: the register parses with the host's table schema (details included)");
   passed++;
-  test("the provider reads only the scan file; no scan says so; bad rows and oversized files are left out", () => {
+  test("the provider reads the scan file; no scan says so; bad rows and oversized files are left out", () => {
     const cacheDir = path.join(stateDir, "cache");
     const provider = createDashboardProvider({ workspace: home, cacheDir });
     const r = provider.cachedSource("worktrees");
@@ -454,7 +454,7 @@ try {
       assert.equal(old.state, "old", "without the facts the core says so, as with pack 0.4.7");
     });
   }
-  test("facts: no scan is silent; a damaged, unreadable or partly read scan is named, without a path; then fine again", () => {
+  test("facts: no scan and no record is silent; a damaged, unreadable or partly read scan is named, without a path; then fine again", () => {
     const good = fs.readFileSync(scanOnDisk, "utf8");
     const unread = () => {
       const r = source();
@@ -463,6 +463,9 @@ try {
       return [r.rows.length, r.worktreeFacts?.unread];
     };
     const total = source().rows.length;
+    // Without a scan the page has what dodd wt recorded (first-scan.selftest.ts); here there is nothing else.
+    const records = path.join(stateDir, "worktrees.jsonl");
+    fs.renameSync(records, `${records}.aside`);
     fs.rmSync(scanOnDisk);
     assert.deepEqual(unread(), [0, []], "missing");
     fs.writeFileSync(scanOnDisk, "{ half");
@@ -478,6 +481,7 @@ try {
     assert.deepEqual(unread(), [total, ["Damaged rows left out of the scan: 1.", "The last scan failed; these rows are from an earlier one.", "Pull request states could not be read.", "Not allowed to read worktree folders: 1."]]);
     fs.writeFileSync(scanOnDisk, good);
     assert.deepEqual(unread(), [total, []], "fine again");
+    fs.renameSync(`${records}.aside`, records);
   });
   // EACCES on the file itself needs the core's fault helper (cores before 0.65 do not have it).
   const faults = path.join(coreRoot, "ops", "scripts", "lib", "fault-preload.mjs");
@@ -492,7 +496,9 @@ try {
     for (const op of ["statSync", "readFileSync"]) {
       const r = spawnSync(process.execPath, ["--import", pathToFileURL(faults).href, probe], { env: { ...env, DODD_FAULTS: JSON.stringify([{ op, match: "scan.json", code: "EACCES", times: 9 }]) }, encoding: "utf8", windowsHide: true });
       assert.equal(r.status, 0, r.stderr);
-      assert.deepEqual(JSON.parse(r.stdout), [0, ["Not allowed to read the scan file."]], op);
+      const [shown, unread] = JSON.parse(r.stdout);
+      assert(shown > 0, "what dodd wt recorded");
+      assert.deepEqual(unread, ["Not allowed to read the scan file.", "There is no finished scan to show, so worktrees may be missing."], op);
     }
   });
   console.log(`worktrees contract: ${passed} checks passed`);

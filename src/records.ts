@@ -17,6 +17,8 @@ export interface WorktreeRecord {
   path: string;
   branch?: string | null;
   task?: string | null;
+  /** Its key when the worktree was made. Only the page before the first scan shows it; everything else asks for the key of today (tasks.ts). */
+  taskKey?: string;
   session?: string | null;
   harness?: string | null;
   created?: string;

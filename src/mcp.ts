@@ -23,6 +23,7 @@ import { readTasks, scanRows, type WtRow } from "./contract.ts";
 import { findRepo, loadProfiles, ownerRepo, ProfileError, samePath, withoutLinks } from "./profiles.ts";
 import { needsOf } from "./provider.ts";
 import { scopeProfiles, setProjectScope } from "./scope.ts";
+import { taskIdOf } from "./tasks.ts";
 import { cleanup, create, isUnder, resolveHome, status, WtError } from "./wt.ts";
 
 export const TOOL_CALL_PROTOCOL = "dodd.tool-call/1";
@@ -40,7 +41,7 @@ function rowOf(r: WtRow) {
   return {
     path: r.path, repo: r.repo, project: r.project, kind: r.kind, branch: r.branch,
     managed: r.managed, missing: r.missing, dirty: r.dirty, unpushed: r.unpushed, upstream: r.upstream,
-    merged: r.mergedIntoBase, pr: prOf(r), task: r.linkedTask,
+    merged: r.mergedIntoBase, pr: prOf(r), task: r.linkedTask, task_key: r.linkedTaskKey ?? null,
     session: r.session, session_state: r.sessionState.word, session_seen: r.sessionState.at,
     verify: r.verify, proof_stale: r.proofStale, cleanup: r.cleanup, tier: r.tier, age_days: r.ageDays,
   };
@@ -82,8 +83,8 @@ function wtStatus(home: string, a: Args) {
     if (e instanceof WtError && /no profile lists as a base/.test(e.message)) throw new WtError(OUT_OF_SCOPE);
     throw e;
   }
-  const tasks = new Set(readTasks(home).map((t) => t.id));
-  return { ...s, task: s.task && tasks.has(s.task) ? s.task : null, pr: prOf(s) };
+  const task = readTasks(home).find((t) => t.id === s.task);
+  return { ...s, task: task?.id ?? null, task_key: task?.key ?? null, pr: prOf(s) };
 }
 
 function wtAttention(home: string, a: Args) {
@@ -96,22 +97,24 @@ function wtAttention(home: string, a: Args) {
 const SESSION_ENV = { claude: "CLAUDE_CODE_SESSION_ID", codex: "CODEX_THREAD_ID", antigravity: "AGY_SESSION_ID" } as const;
 
 function wtCreate(home: string, a: Args) {
-  const task = typeof a.task === "string" ? a.task : undefined;
+  const named = typeof a.task === "string" && a.task ? a.task : undefined;
   // Scope before git: the repo must be a granted project's, the task one of its readable tasks.
   const repo = findRepo(scopeProfiles(loadProfiles(home)), String(a.repo));
-  if (task && !readTasks(home).some((t) => t.id === task)) throw new WtError(`out-of-scope: task ${task} is not in a project this pack is granted`);
+  const task = named ? taskIdOf(home, named) : undefined;
+  const linked = task ? readTasks(home).find((t) => t.id === task) : undefined;
+  if (named && !linked) throw new WtError(`out-of-scope: task ${named} is not in a project this pack is granted`);
   const sid = typeof a.session_id === "string" ? a.session_id.trim() : "";
   if (sid) {
     for (const k of ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "AGY_SESSION_ID", "ANTIGRAVITY_SESSION_ID"]) delete process.env[k];
     process.env[SESSION_ENV[(a.harness as keyof typeof SESSION_ENV) ?? "claude"] ?? SESSION_ENV.claude] = sid;
   }
-  const r = create({ repo: repo.name, slug: String(a.slug), task, fix: a.fix === true, from: typeof a.from === "string" ? a.from : undefined }, { home });
+  const r = create({ repo: repo.name, slug: String(a.slug), task: linked?.id, fix: a.fix === true, from: typeof a.from === "string" ? a.from : undefined }, { home });
   return {
     repo: r.repo, path: r.path, branch: r.branch, from: r.from, git: `git -C ${r.path} <command>`,
-    copied: r.copied, setup: r.setup, warnings: r.warnings, session: r.record.session, task: r.record.task,
-    ...(task ? { task_fields: { id: task, branch: r.branch, worktree: r.path, repo: ownerRepo(repo.remote) ?? repo.name } } : {}),
+    copied: r.copied, setup: r.setup, warnings: r.warnings, session: r.record.session, task: r.record.task, task_key: linked?.key ?? null,
+    ...(linked ? { task_fields: { id: linked.id, branch: r.branch, worktree: r.path, repo: ownerRepo(repo.remote) ?? repo.name } } : {}),
     addFolder: r.addFolder,
-    next: `Add path to this session (addFolder), then read its CLAUDE.md/AGENTS.md. Work with git -C. ${task ? "Set the task fields with task_update (if_updated from task_get). " : ""}Land with: dodd wt land <path> (a CLI step, not an MCP tool).`,
+    next: `Add path to this session (addFolder), then read its CLAUDE.md/AGENTS.md. Work with git -C. ${linked ? "Set the task fields with task_update (if_updated from task_get). " : ""}Land with: dodd wt land <path> (a CLI step, not an MCP tool).`,
   };
 }
 

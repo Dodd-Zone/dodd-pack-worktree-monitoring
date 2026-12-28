@@ -1,7 +1,9 @@
 // The Worktrees dashboard provider (dist/provider.cjs): the register and its
 // inspector, the brief rows and the task chips, all drawn from the scan file
-// the `worktree-scan` job writes. It reads that file and nothing else: no git,
-// no gh, no core module, so it is cheap and safe in the dashboard's render path.
+// the `worktree-scan` job writes. Until the first scan has ended the register has
+// what is known by then: what that scan has listed so far, else the creation
+// records of `dodd wt`. It reads these files and nothing else: no git, no gh, no
+// core module, so it is cheap and safe in the dashboard's render path.
 // Wording follows contract-worktrees.md: a state is a word with an icon, "clean"
 // never means verified or safe, a session is "stopped", "last seen" or
 // "unknown" (never "running"), landing and removal are commands to copy, and an
@@ -12,7 +14,8 @@ import path from "node:path";
 import { pathState } from "./fsstate.ts";
 import type { DashboardCell, DashboardDetail, DashboardTable, DashboardTaskChip } from "@dodd/core-lib/dashboard-table";
 import type { WtRow } from "./contract.ts";
-import type { ScanFile } from "./scan.ts";
+import type { WorktreeRecord } from "./records.ts";
+import type { LookingFile, ScanFile } from "./scan.ts";
 
 export const SOURCE = "worktrees";
 export const PAGE_HREF = "/packs/worktree-monitoring/worktrees";
@@ -22,6 +25,12 @@ export const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 export const DROP_AFTER_MS = 24 * 60 * 60 * 1000;
 /** A larger scan file is not read (about 10,000 worktrees). */
 export const MAX_SCAN_BYTES = 5 * 1024 * 1024;
+
+/** A scan that says for longer than this that it runs is taken for cut off: its process number may be another program's by now. */
+export const LOOKING_MS = 60 * 60 * 1000;
+
+/** What the register has before a scan has ended: a scan `looking` now, one that `stopped` before its end, or none yet (`waiting`). */
+export type First = "looking" | "stopped" | "waiting";
 
 /** The facts of one worktree, for a page of the core. A core that does not know them ignores them. */
 export interface WorktreeFact {
@@ -47,7 +56,7 @@ export interface WorktreeFact {
 export interface WorktreeFactsNote { unread: string[] }
 
 interface Row { key: string; type: string; source: string; srcLabel: string; title?: string; url?: string; age_iso?: string; worktree?: WorktreeFact }
-interface Result { rows: Row[]; cached: boolean; fetchedAt?: string; stale?: boolean; error?: string; hint?: string; table?: DashboardTable; worktreeFacts?: WorktreeFactsNote }
+interface Result { rows: Row[]; cached: boolean; fetchedAt?: string; stale?: boolean; error?: string; hint?: string; table?: DashboardTable; worktreeFacts?: WorktreeFactsNote; unfetched?: true }
 type Severity = "critical" | "attention" | "notice";
 interface Attention { key: string; severity: Severity; title: string; reason: string; href: string; external?: boolean }
 
@@ -129,6 +138,7 @@ const keyOf = (s: string) => s.replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 70);
  * that was not re-checked, or a worktree missing on disk, never reads as verified.
  */
 export function stateCells(r: WtRow, now = Date.now()): DashboardCell[] {
+  if (r.recordedAt) return [chip(`Recorded ${agoText(r.recordedAt, now)}`, { icon: "clock", quiet: true })];
   const c: DashboardCell[] = [r.managed ? chip("Managed", { icon: "folder" }) : chip("External", { icon: "link", quiet: true })];
   if (r.missing) c.push(chip("Missing on disk", { tone: "danger" }));
   if (r.dirty) c.push(chip(`Uncommitted ${r.dirty}`, { tone: "warn" }));
@@ -143,7 +153,8 @@ export function stateCells(r: WtRow, now = Date.now()): DashboardCell[] {
   return c;
 }
 
-export function prCells(r: WtRow): DashboardCell[] {
+export function prCells(r: WtRow, first?: First): DashboardCell[] {
+  if (r.pr === undefined && first) return [chip("PR not read yet", { icon: "clock", quiet: true })];
   if (r.pr === undefined) return [chip("PR unknown", { icon: "info", quiet: true })];
   if (r.pr === null) return [{ text: "none" }];
   const state = r.pr.state.toLowerCase();
@@ -159,28 +170,50 @@ function sessionCells(r: WtRow): DashboardCell[] {
   return [{ text: "unknown" }];
 }
 
+const taskFact = (r: WtRow) => ({ label: "Task", cells: r.linkedTask && r.linkedTaskKey ? [{ text: r.linkedTaskKey }, { text: r.linkedTask }] : [{ text: r.linkedTask ?? "none" }] });
+
+/** The inspector of a worktree that no scan has listed yet: what its creation record says, and nothing that nobody has looked at. */
+function recordedDetail(r: WtRow, now: number): DashboardDetail {
+  return {
+    title: label(r),
+    meta: r.repo,
+    facts: [
+      { label: "Path", cells: [{ text: r.path }] },
+      { label: "Repo", cells: [{ text: r.repo }] },
+      ...(r.branch ? [{ label: "Branch", cells: [{ text: r.branch }] }] : []),
+      { label: "State", cells: stateCells(r, now) },
+      ...(r.linkedTask ? [taskFact(r)] : []),
+      ...(r.created ? [{ label: "Created", cells: [{ text: r.created, kind: "age" as const }] }] : []),
+    ],
+    commands: [{ label: "Status in a terminal", text: `dodd wt status ${quotePath(r.path)}` }],
+    note: `As dodd wt recorded it ${whenText(r.recordedAt!, now)}. Its state, its pull request and its proof come with the scan.`,
+  };
+}
+
 /** The inspector: the status facts, the latest verify evidence, the cleanup answer and the commands to copy. */
-export function detailOf(r: WtRow, scanAt: string, now = Date.now()): DashboardDetail {
+export function detailOf(r: WtRow, scanAt: string, now = Date.now(), first?: First): DashboardDetail {
+  if (r.recordedAt) return recordedDetail(r, now);
   const facts: DashboardDetail["facts"] = [
     { label: "Path", cells: [{ text: r.path }] },
     { label: "Repo", cells: [{ text: `${r.repo}${r.project && r.project !== "?" ? ` (${r.project})` : ""}` }] },
     { label: "Branch", cells: [{ text: r.branch ?? `detached at ${(r.head ?? "?").slice(0, 12)}` }] },
     { label: "State", cells: stateCells(r, now) },
-    { label: "Pull request", cells: [...prCells(r), ...(r.reviewDecision ? [{ text: `review: ${r.reviewDecision.toLowerCase().replace(/_/g, " ")}` }] : [])] },
+    { label: "Pull request", cells: [...prCells(r, first), ...(r.reviewDecision ? [{ text: `review: ${r.reviewDecision.toLowerCase().replace(/_/g, " ")}` }] : [])] },
     { label: "Verify", cells: r.verify ? [{ text: `${r.verify.level}, ${r.verify.ok ? "passed" : "failed"}` }, { text: r.verify.at, kind: "age" }] : [{ text: "no evidence recorded" }] },
     { label: "Proof", cells: [{ text: !r.verify ? "nothing to compare" : r.proofStale === null ? "not checked in this scan" : r.proofStale ? "stale: changed since the evidence" : "matches the worktree" }] },
   ];
   if (r.tier) facts.push({ label: "Review tier", cells: [{ text: r.tier }] });
-  facts.push({ label: "Task", cells: [{ text: r.linkedTask ?? "none" }] });
+  facts.push(taskFact(r));
   facts.push({ label: "Session", cells: sessionCells(r) });
   if (r.created) facts.push({ label: "Created", cells: [{ text: r.created, kind: "age" }] });
   const blocks: DashboardDetail["blocks"] = [{
     heading: "Cleanup",
-    text: r.cleanup.eligible
-      ? "The cleanup policy would remove this worktree. Nothing is deleted from this page."
-      : `The cleanup policy keeps it:\n${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`,
+    text: first && !r.cleanup.eligible && r.pr === undefined ? "Not known until its pull request is read."
+      : r.cleanup.eligible ? "The cleanup policy would remove this worktree. Nothing is deleted from this page."
+        : `The cleanup policy keeps it:\n${r.cleanup.reasons.map((x) => `- ${x}`).join("\n")}`,
   }];
   if (r.tier && r.tierReasons.length) blocks.push({ heading: `Why ${r.tier}`, text: r.tierReasons.slice(0, 6).map((x) => `- ${x}`).join("\n") });
+  const from = `From the scan ${first ? `that began ${stampOf(scanAt)} and ${first === "looking" ? "still runs" : "did not finish"}` : `of ${stampOf(scanAt)}`}.`;
   const commands: NonNullable<DashboardDetail["commands"]> = [];
   if (r.managed && !r.missing) {
     commands.push({ label: "Status in a terminal", text: `dodd wt status ${quotePath(r.path)}` });
@@ -202,8 +235,8 @@ export function detailOf(r: WtRow, scanAt: string, now = Date.now()): DashboardD
     blocks,
     ...(commands.length ? { commands } : {}),
     note: r.managed
-      ? `From the scan of ${stampOf(scanAt)}. Nothing runs from this page: land and remove in a terminal.`
-      : `External: not made by dodd wt, so no action is offered. From the scan of ${stampOf(scanAt)}.`,
+      ? `${from} Nothing runs from this page: land and remove in a terminal.`
+      : `External: not made by dodd wt, so no action is offered. ${from}`,
   };
 }
 
@@ -272,7 +305,7 @@ export function chipsOf(scan: ScanFile | null, taskIds: string[], now = Date.now
 }
 
 /** The register: one row per worktree, grouped by repo, with filters and a detail each. */
-export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
+export function tableOf(scan: ScanFile, now = Date.now(), first?: First, lookingSince?: string): DashboardTable {
   const items: DashboardTable["items"] = {};
   for (const r of scan.rows) {
     const filters = [""];
@@ -288,13 +321,13 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
       cells: [
         // The branch first, then the end of the path and the linked task as quiet chips: one column, so the branch
         // keeps its room when the inspector narrows the register. Session and Age return as columns once the core
-        // hides secondary columns beside the inspector on pack pages.
+        // hides secondary columns beside the inspector on pack pages. The task shows by its key; its id is the tooltip, so the search finds both.
         // Not a mono column: the core hides mono and dim columns beside the inspector, and this one must stay.
-        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true }), ...(r.linkedTask ? [chip(r.linkedTask, { icon: "task", quiet: true })] : [])],
+        [{ text: label(r) }, chip(shortPath(r.path), { icon: "folder", quiet: true }), ...(r.linkedTask ? [chip(r.linkedTaskKey ?? r.linkedTask, { icon: "task", quiet: true, ...(r.linkedTaskKey ? { title: r.linkedTask } : {}) })] : [])],
         stateCells(r, now),
-        prCells(r),
+        prCells(r, first),
       ],
-      detail: detailOf(r, scan.at, now),
+      detail: detailOf(r, scan.at, now, first),
     };
   }
   // An unchecked PR is not "no open PR": while any row is unchecked the zero is never shown on its own.
@@ -303,6 +336,12 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
     ...(unchecked < scan.rows.length || !scan.rows.length ? [{ id: "open-pr", label: "Open PR" }] : []),
     ...(unchecked ? [{ id: "pr-unknown", label: "PR unknown" }] : []),
   ];
+  const recorded = scan.rows.some((r) => r.recordedAt);
+  const said = first === "looking"
+    ? `Still looking: the scan began ${whenText(scan.at, now)}. ${recorded ? "Until it has listed the worktrees, these are the ones that dodd wt recorded." : "Pull requests and proof are not read yet."} Reload the page to see more.`
+    : first === "stopped" ? `Listed ${whenText(scan.at, now)}, by a scan that did not finish.`
+      : first ? "There is no finished scan to show: these are the worktrees that dodd wt recorded and that are still there."
+        : `Scanned ${whenText(scan.at, now)}.${lookingSince ? ` A new scan began ${agoText(lookingSince, now)} and still runs: reload the page for what it finds.` : ""}`;
   return {
     version: 1,
     columns: [
@@ -314,8 +353,8 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
       { id: "", label: "All" }, { id: "needs-you", label: "Needs you" }, { id: "managed", label: "Managed" },
       { id: "external", label: "External" }, ...prFilters, { id: "removable", label: "Cleanup would remove" },
     ],
-    empty: "No worktrees in the last scan.",
-    note: `Scanned ${whenText(scan.at, now)}.${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,
+    empty: first === "looking" ? "No worktree found so far." : "No worktrees in the last scan.",
+    note: `${said}${scan.error ? ` The last scan failed ${agoText(scan.errorAt ?? scan.at, now)}: ${scan.error.slice(0, 200)}` : ""}${scan.prError ? ` PR state unknown: ${scan.prError.slice(0, 200)}` : ""} Read-only: landing and removal stay in the terminal (dodd wt land, dodd wt cleanup).`,
     items,
   };
 }
@@ -323,7 +362,28 @@ export function tableOf(scan: ScanFile, now = Date.now()): DashboardTable {
 /** The empty state before the first scan. The page shows the error line alone (the host drops the hint when there is
  *  an error), so this one line says how to fill it now: after an upgrade, or after the pack is turned on again, the
  *  first scheduled scan can be up to 30 minutes away. */
-export const NO_SCAN = "No worktree scan yet. The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
+const FILL_IT = "The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
+export const NO_SCAN = `No worktree scan yet. ${FILL_IT}`;
+
+/** What is known while there is no scan to show. `at`: when the scan that `first` speaks of began. No `rows`: it has not listed them yet, and nothing is recorded. */
+export interface Known { first: First; at?: string; rows?: WtRow[] }
+
+/** The register before a scan has ended. Rows that may not be all of them, or that nobody looked at, always come with a word on it. */
+function firstResult({ first, at = "", rows: known }: Known, scan: ScanFile | null, now: number, unread: string[]): Result {
+  const began = `The scan began ${whenText(at, now)}`;
+  const error = first === "looking" ? (known ? undefined : `Still looking. ${began} and has not listed the worktrees yet. Reload the page in a moment.`)
+    : first === "stopped" ? `${began} and did not finish. ${FILL_IT}`
+      : unread.length ? `${unread.join(" ")} ${FILL_IT}`
+        : scan?.error ?? (known ? `No worktree scan yet, only what dodd wt recorded when it made them. ${FILL_IT}` : NO_SCAN);
+  const rows = known ?? [];
+  const facts = [...unread, ...(scan ? gapsOf(scan) : []), ...(rows.length ? ["There is no finished scan to show, so worktrees may be missing."] : [])];
+  return {
+    rows: rows.map(resultRow), cached: true, ...(error ? { error } : {}), ...(known ? { table: tableOf({ version: 1, at, rows }, now, first) } : scan?.error ? {} : { unfetched: true }),
+    worktreeFacts: { unread: facts },
+  };
+}
+
+const resultRow = (r: WtRow): Row => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...(r.created ? { age_iso: r.created } : {}), worktree: factOf(r) });
 
 export function factOf(r: WtRow): WorktreeFact {
   return {
@@ -377,15 +437,21 @@ function gapsOf(scan: ScanFile): string[] {
   return out;
 }
 
-export function resultOf(scan: ScanFile | null, now = Date.now(), unread: string[] = []): Result {
-  const at = scan ? Date.parse(scan.at) : NaN;
-  const worktreeFacts = { unread: scan ? [...unread, ...gapsOf(scan), ...(Number.isNaN(at) ? ["The time of the scan can't be read."] : [])] : unread };
-  if (!scan) return { rows: [], cached: true, error: NO_SCAN, hint: "The worktree-scan job writes it every 30 minutes; run `dodd wt scan` to write it now.", worktreeFacts };
-  const rows = scan.rows.map((r) => ({ key: r.path, type: "worktree", source: SOURCE, srcLabel: "Worktree scan", title: label(r), ...(r.created ? { age_iso: r.created } : {}), worktree: factOf(r) }));
+/** Whether there is a scan to show: one that failed with nothing from before has no rows that could be taken for "none". */
+const hasRows = (scan: ScanFile | null): scan is ScanFile => scan !== null && (!scan.error || scan.rows.length > 0);
+
+export function resultOf(scan: ScanFile | null, now = Date.now(), unread: string[] = [], known: Known = { first: "waiting" }, lookingSince?: string): Result {
+  if (!hasRows(scan)) return firstResult(known, scan, now, unread);
+  const at = Date.parse(scan.at);
+  const worktreeFacts = { unread: [...unread, ...gapsOf(scan), ...(Number.isNaN(at) ? ["The time of the scan can't be read."] : [])] };
+  const rows = scan.rows.map(resultRow);
   // A time that can't be read is no proof the scan is fresh.
   const stale = Number.isNaN(at) || now - at > STALE_AFTER_MS;
-  return { rows, cached: true, ...(Number.isNaN(at) ? {} : { fetchedAt: scan.at }), stale, ...(scan.error && !scan.rows.length ? { error: scan.error } : {}), table: tableOf(scan, now), worktreeFacts };
+  return { rows, cached: true, ...(Number.isNaN(at) ? {} : { fetchedAt: scan.at }), stale, table: tableOf(scan, now, undefined, lookingSince), worktreeFacts };
 }
+
+const isRow = (r: WtRow) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string"
+  && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons);
 
 /** The scan file, and why it (or part of it) could not be read. A scan that is not there yet has no reason. */
 export function readScanFile(file: string): { scan: ScanFile | null; unread: string[] } {
@@ -408,8 +474,7 @@ export function readScanFile(file: string): { scan: ScanFile | null; unread: str
   try {
     const scan = JSON.parse(text) as ScanFile;
     if (scan?.version !== 1 || !Array.isArray(scan.rows) || typeof scan.at !== "string") return failed("The scan file is damaged.");
-    const rows = scan.rows.filter((r) => r && typeof r === "object" && typeof r.path === "string" && r.path && typeof r.repo === "string"
-      && r.cleanup && Array.isArray(r.cleanup.reasons) && r.sessionState && Array.isArray(r.tierReasons));
+    const rows = scan.rows.filter(isRow);
     const left = scan.rows.length - rows.length;
     return { scan: { ...scan, rows }, unread: left ? [`Damaged rows left out of the scan: ${left}.`] : [] };
   } catch {
@@ -420,13 +485,74 @@ export function readScanFile(file: string): { scan: ScanFile | null; unread: str
 /** The scan file, or null. A file over MAX_SCAN_BYTES is not read; rows without a path are left out. */
 export const readScan = (file: string): ScanFile | null => readScanFile(file).scan;
 
+/** A small file of this workspace, or null when it is not there or can't be read. */
+function textOf(file: string): string | null {
+  try {
+    return fs.statSync(file).size > MAX_SCAN_BYTES ? null : fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException)?.code === "EPERM"; // it runs, as another user
+  }
+}
+
+/** What a scan says of itself while it runs (scan.ts), and whether it still does. */
+export function readLooking(file: string, now = Date.now()): (LookingFile & { live: boolean }) | null {
+  try {
+    const looking = JSON.parse(textOf(file) ?? "null") as LookingFile | null;
+    const began = Date.parse(looking?.at ?? "");
+    if (looking?.version !== 1 || Number.isNaN(began) || !Number.isSafeInteger(looking.pid) || looking.pid <= 0) return null;
+    return { ...looking, rows: Array.isArray(looking.rows) ? looking.rows.filter(isRow) : undefined, live: Math.abs(now - began) < LOOKING_MS && isRunning(looking.pid) };
+  } catch {
+    return null;
+  }
+}
+
+/** The worktrees that `wt create` recorded and that are still there, as rows that say so (`recordedAt`). The engine reads the same file (records.ts). */
+export function recordedRows(file: string): WtRow[] {
+  const made = new Map<string, WorktreeRecord>();
+  for (const line of (textOf(file) ?? "").split(/\r?\n/)) {
+    let rec: WorktreeRecord;
+    try {
+      rec = JSON.parse(line) as WorktreeRecord;
+    } catch {
+      continue; // an empty or a torn line
+    }
+    if (typeof rec?.path !== "string" || typeof rec.repo !== "string") continue;
+    const key = process.platform === "win32" ? path.resolve(rec.path).toLowerCase() : path.resolve(rec.path);
+    if (rec.event === "create") made.set(key, rec);
+    else if (rec.event === "remove" || made.get(key)?.repo !== rec.repo) made.delete(key);
+  }
+  return [...made.values()].filter((rec) => Number.isFinite(Date.parse(rec.at)) && fs.existsSync(rec.path)).map((rec) => ({
+    repo: rec.repo, project: "?", path: rec.path, kind: "wt", exists: true, prunable: false, branch: rec.branch ?? null, head: null, dirty: null, unpushed: null,
+    upstream: null, upstreamGone: false, mergedIntoBase: null, pr: undefined, task: rec.task ?? null, session: rec.session ?? null, harness: rec.harness ?? null,
+    created: rec.created ?? null, ageDays: null, isProtected: false, locked: null, notMadeHere: null, managed: true, missing: false, verify: null, proofStale: null,
+    cleanup: { eligible: false, reasons: [] }, tier: null, tierReasons: [], reviewDecision: undefined, reviewAsked: false, sessionState: { word: "unknown", at: null },
+    linkedTask: rec.task ?? null, linkedTaskKey: rec.taskKey ?? null, recordedAt: rec.at,
+  }));
+}
+
 export const version = 1;
 
 export function createDashboardProvider(context: { workspace: string; cacheDir: string }) {
-  const file = path.join(path.dirname(context.cacheDir), "packs", "worktree-monitoring", "scan.json");
+  const state = path.dirname(context.cacheDir);
+  const file = path.join(state, "packs", "worktree-monitoring", "scan.json");
   const result = () => {
-    const read = readScanFile(file);
-    return resultOf(read.scan, Date.now(), read.unread);
+    const now = Date.now();
+    // Before the scan: a scan that ends in between takes its word back after it has written the scan.
+    const looking = readLooking(path.join(path.dirname(file), "looking.json"), now);
+    const { scan, unread } = readScanFile(file);
+    if (hasRows(scan)) return resultOf(scan, now, unread, undefined, looking?.live ? looking.at : undefined);
+    const recorded = looking?.rows ? [] : recordedRows(path.join(state, "worktrees.jsonl"));
+    const rows = looking?.rows ?? (recorded.length ? recorded : undefined);
+    return resultOf(scan, now, unread, { first: !looking ? "waiting" : looking.live ? "looking" : "stopped", at: looking?.at, rows });
   };
   return {
     readSource: async (_id: string) => result(),
