@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
-  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd Worktrees pack. Track branches, pull requests and review evidence.">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dodd Worktrees pack. Track branches, pull requests and review evidence.">
 </picture>
 
 <p>
@@ -15,7 +15,7 @@
 
 </div>
 
-An optional pack for [Dōdd](https://github.com/Dodd-Zone/dodd): pack id `worktree-monitoring`,
+An optional pack for [Dodd](https://github.com/Dodd-Zone/dodd): pack id `worktree-monitoring`,
 module `worktrees`. It provides `dodd wt`, the worktree tool, and shows every worktree on the
 dashboard with its branch, linked task, pull request, verify evidence and cleanup answer.
 
@@ -63,9 +63,9 @@ dashboard with its branch, linked task, pull request, verify evidence and cleanu
 
 <div align="center">
 
-<img src="docs/assets/screens/worktrees.jpg" width="100%" alt="The Worktrees register with sample data: five managed worktrees grouped by repository, each with its branch, linked task, state words such as Uncommitted, Proof stale, Verified full and Verify failed, and its pull request state.">
+<img src="docs/assets/screens/worktrees.jpg" width="100%" alt="The Worktrees register with sample data: seven managed worktrees in four repositories, each with its branch, linked task, state words such as Uncommitted, Proof stale, Verified full and Verify failed, and its pull request.">
 
-<sub>System › Packs › Worktrees, with sample data.</sub>
+<sub>The Worktrees register, with sample data.</sub>
 
 </div>
 
@@ -74,7 +74,7 @@ dashboard with its branch, linked task, pull request, verify evidence and cleanu
 > [!IMPORTANT]
 > You need Node.js 24 or newer, Git, a core compatible with `host.core` in
 > [`dodd.pack.yaml`](dodd.pack.yaml), and profiles or project files that name your repositories.
-> Verified on Windows, with Linux and WSL covered by CI. macOS is unverified.
+> Verified on Windows; CI also runs it on Linux (Ubuntu). WSL and macOS are not tested.
 
 Choose Worktrees during setup (or pass `--packs worktree-monitoring`). To add it later in a versions-layout
 install, stop the dashboard and run:
@@ -84,9 +84,9 @@ dodd packs install worktree-monitoring         # shows what it would install; ch
 dodd packs install worktree-monitoring --yes   # installs its newest release that fits the core
 ```
 
-Add the line it prints to `moduleRoots` in the workspace's `dodd.config.yaml`
-(`- ../packages/dodd-pack-worktree-monitoring/modules`) and run `dodd start`. The register appears
-under System › Packs, and `dodd wt help` lists the command. Then grant the MCP tools you want
+The command adds the pack to `moduleRoots` in the workspace's `dodd.config.yaml` (on Dodd before
+0.66.1, add the line it prints yourself). Run `dodd start`. The register appears under
+System › Versions and updates, at the Worktrees pack, and `dodd wt help` lists the command. Then grant the MCP tools you want
 ([MCP tools](#mcp-tools)).
 
 <details>
@@ -130,18 +130,6 @@ The core must be in the supported range; the pack has no dependencies of its own
 > unchecked the filter reads "PR unknown". Sessions are shown as "stopped", "last seen" or
 > "unknown", never as running.
 
-<details>
-<summary><b>The register's columns</b></summary>
-
-<br>
-
-The register has one Branch and path column, so the branch keeps its room beside the inspector; the
-whole path, session and age are in the inspector (the linked task is a chip beside the branch).
-Session and Age return as columns once the core hides secondary columns beside the inspector on pack
-pages.
-
-</details>
-
 ## Upgrading
 
 Update the core first, then the pack: a pack outside `host.core` is held (`core-out-of-range`).
@@ -156,7 +144,7 @@ Update the core first, then the pack: a pack outside `host.core` is held (`core-
    `git switch --detach <new tag>`, or let the updater move the pack. If the workspace has a
    `dodd.packs.lock.json`, first back it up and refresh the Worktrees pin to the new version and
    installed artifact identity. Keep the other pins and their enable settings.
-2. Confirm the pack is active on Dōdd status, `dodd wt help` lists `wt scan`, and the Register page
+2. Confirm in System › Versions and updates that the pack is active, `dodd wt help` lists `wt scan`, and the Register page
    loads. Then grant the MCP tools you want (below).
 3. To roll back, stop the dashboard and move the pack back to the previous tag, restoring the lock
    you backed up before restarting.
@@ -167,10 +155,10 @@ Update the core first, then the pack: a pack outside `host.core` is held (`core-
 
 ### MCP tools
 
-On core 0.51 and newer the pack serves `wt_list`, `wt_status`, `wt_attention`, `wt_create` and
+The pack serves `wt_list`, `wt_status`, `wt_attention`, `wt_create` and
 `wt_cleanup` as MCP tools (`tool` contributions with `dodd.tool/1` descriptors in `tools/`). The
 core's dispatcher runs `dist/mcp.mjs` once per call, and only while the owner has granted that tool
-and the pack's `task.get` grant.
+and the pack's `task.get` grant. How to grant them: [Tools from installed packs](https://github.com/Dodd-Zone/dodd/blob/main/docs/tasks-and-mcp.md#tools-from-installed-packs).
 
 <details>
 <summary><b>Scope, confirmation and the environment</b></summary>
@@ -190,7 +178,7 @@ the ledger before anything is removed, removes every link in the worktree (`node
 other) as a link without following it, and is never forced. `wt land` stays a CLI step and is never
 a tool.
 
-The handler gets a minimal environment from core 0.51, plus the names the manifest declares in
+The handler gets a minimal environment from the core, plus the names the manifest declares in
 `requires.secrets`: `DODD_WT_GH` and `DODD_GH_ACCOUNTS`. gh reads its tokens from its own sign-in,
 so PR state works without passing tokens through. `scripts/mcp-tools.selftest.mjs` and
 `scripts/mcp-mutations.selftest.mjs` prove the scope with a git trace and, on a core that serves
@@ -205,7 +193,7 @@ pack tools, round-trip the tools through the core's MCP server with real grants.
 
 The engine reads and writes core state (tasks, decisions, presence, activity) through the core's
 own modules, loaded from `DODD_CORE_ROOT` by `src/core.ts`, with the same local trust as an
-installed job. Core 0.51 grants cover only the MCP tools' `task.get`, not these imports. The
+installed job. The core's grants cover only the MCP tools' `task.get`, not these imports. The
 manifest lists those modules under `x-core-internals`, and `host.core` bounds the core versions this
 adapter supports. The grant-backed adapter is a separate change. The dashboard provider reads only
 this pack's scan file.
@@ -229,7 +217,7 @@ differs from a fresh build.
 
 ## Development
 
-Needs Node 24 or later, pnpm, and a Dōdd core checkout with its dependencies installed.
+Needs Node 24 or later, pnpm, and a Dodd core checkout with its dependencies installed.
 
 ```sh
 pnpm install
@@ -263,5 +251,5 @@ MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Dodd contributors.
 
 <div align="center">
 <br>
-<sub><a href="https://dodd.zone">dodd.zone</a> · A pack for the <a href="https://github.com/Dodd-Zone/dodd">Dōdd core</a> · MIT licensed</sub>
+<sub><a href="https://dodd.zone">dodd.zone</a> · A pack for the <a href="https://github.com/Dodd-Zone/dodd">Dodd core</a> · MIT licensed</sub>
 </div>
