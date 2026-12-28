@@ -27,6 +27,7 @@ import { reviewMarkdown, reviewTier, type ReviewTierResult, type Tier } from "./
 import { approvedList, checksOf } from "./pin.ts";
 import { deepRan, freshEvidence, verify as verifyLevel, type VerifyMode } from "./verify.ts";
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
+import { taskIdOf, taskKeys } from "./tasks.ts";
 import { notePresence } from "./presence.ts";
 import { anotherRun, clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
 import { ignoredFiles, unsavedReason } from "./unsaved.ts";
@@ -87,7 +88,6 @@ export function context(opts: WtOptions): Ctx {
 export const LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
-const TASK_RE = /^T-\d{4,}$/;
 
 function isGitRepo(dir: string, env: NodeJS.ProcessEnv): boolean {
   return fs.existsSync(dir) && gitOut(dir, ["rev-parse", "--git-dir"], env) !== null;
@@ -249,7 +249,8 @@ export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
   const repo = findRepo(c.profiles, args.repo);
   if (!repo.worktrees) throw new WtError(`${repo.name} is worked on in place (worktrees: false in ${repo.file}); wt does not make worktrees of it.`);
   if (!SLUG_RE.test(args.slug)) throw new WtError(`Bad slug "${args.slug}": letters, digits, '.', '_' and '-' only, no slashes.`);
-  if (args.task && !TASK_RE.test(args.task)) throw new WtError(`Bad task id "${args.task}": expected T-NNNN.`);
+  const task = args.task ? taskIdOf(c.home, args.task) : null;
+  if (args.task && !task) throw new WtError(`No task "${args.task}" here: give its key, like ATLAS-12, or its id, T-NNNN.`);
   if (!isGitRepo(repo.base, c.env)) throw new WtError(`Base clone not found or not a git repo: ${repo.base}`);
   checkCanonicalBase(repo, c.env);
   checkCanonicalBindings(repo, c.home, args.task);
@@ -299,7 +300,8 @@ export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
     repo: repo.name,
     path: wtPath,
     branch,
-    task: args.task ?? null,
+    task,
+    taskKey: taskKeys(c.home, [task]).get(task ?? ""),
     session: who.session,
     harness: who.harness,
     created: at,

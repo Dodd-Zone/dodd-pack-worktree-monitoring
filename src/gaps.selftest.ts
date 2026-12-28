@@ -292,18 +292,20 @@ try {
     const file = scanFile(home);
     const rows = source().rows.length;
     assert(rows > 0);
-    assert.deepEqual(instead(file, "nothing", () => [source().rows.length, said()]), [0, []], "missing");
-    assert.deepEqual(instead(path.dirname(file), "nothing", () => said()), [], "no folder yet");
+    // Without a scan the page has what `dodd wt` recorded, and says that more may be missing.
+    const recorded = ["There is no finished scan to show, so worktrees may be missing."];
+    assert.deepEqual(instead(file, "nothing", () => [source().rows.length > 0, said()]), [true, recorded], "missing");
+    assert.deepEqual(instead(path.dirname(file), "nothing", () => said()), recorded, "no folder yet");
     const damaged = () => {
       fs.writeFileSync(file, "{ half");
       return said();
     };
-    assert.deepEqual(instead(file, "nothing", damaged), ["The scan file is damaged."]);
-    const denied = ["Not allowed to read the scan file."];
+    assert.deepEqual(instead(file, "nothing", damaged), ["The scan file is damaged.", ...recorded]);
+    const denied = ["Not allowed to read the scan file.", ...recorded];
     assert.deepEqual(refused(file, ["readFileSync"], () => said()), denied);
     assert.deepEqual(refused(path.dirname(file), folderOps, () => said()), denied);
-    assert.deepEqual(instead(file, "folder", () => said()), ["The scan file could not be opened."]);
-    assert.deepEqual(instead(path.dirname(file), "file", () => said()), ["A file stands where the scan's folder should be."]);
+    assert.deepEqual(instead(file, "folder", () => said()), ["The scan file could not be opened.", ...recorded]);
+    assert.deepEqual(instead(path.dirname(file), "file", () => said()), ["A file stands where the scan's folder should be.", ...recorded]);
     const good = fs.readFileSync(file, "utf8");
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(good), at: "yesterday" }));
     const odd = source();

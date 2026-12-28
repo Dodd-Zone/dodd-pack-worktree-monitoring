@@ -2,14 +2,15 @@
 import path from "node:path";
 import { ProfileError } from "./profiles.ts";
 import { addFolderLines } from "./add-folder.ts";
-import { cleanup, create, land, list, recoverCleanup, status, validateProfiles, WtError, type WtEntry, type WtOptions } from "./wt.ts";
+import { cleanup, create, land, list, recoverCleanup, resolveHome, status, validateProfiles, WtError, type WtEntry, type WtOptions } from "./wt.ts";
+import { taskKeys } from "./tasks.ts";
 import { verify } from "./verify.ts";
 import { reviewTier } from "./review.ts";
 
 const HELP = `dodd wt: worktrees of profiled repos (docs/worktrees.md)
 
   wt profiles                         validate profiles/ (read-only: schema, bases, baseRef; no fetch)
-  wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>] [--no-fetch]
+  wt create <repo> <slug> [--task <key or T-NNNN>] [--fix] [--from <ref>] [--no-fetch]
   wt list [--all] [--no-pr] [--json]  worktrees under wtRoot (--all: every worktree of every profiled repo)
   wt status <path> [--json]
   wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]   (runs the approved checks; T3 needs full evidence, T4 deep; T4: always a draft PR)
@@ -79,7 +80,13 @@ function prText(e: WtEntry): string {
   return `PR #${e.pr.number} ${e.pr.state.toLowerCase()}`;
 }
 
-function entryLine(e: WtEntry): string {
+/** Each entry with its task's key, or null: people know the task by it. `task` stays the id. */
+function withTaskKeys<T extends { task: string | null }>(entries: T[], opts: WtOptions): (T & { taskKey: string | null })[] {
+  const keys = taskKeys(resolveHome(opts), entries.map((e) => e.task));
+  return entries.map((e) => ({ ...e, taskKey: (e.task && keys.get(e.task)) ?? null }));
+}
+
+function entryLine(e: WtEntry & { taskKey: string | null }): string {
   const bits = [
     e.kind === "wt" ? "" : `[${e.kind}]`,
     e.branch ?? (e.head ? `detached ${e.head.slice(0, 8)}` : ""),
@@ -88,7 +95,7 @@ function entryLine(e: WtEntry): string {
     e.upstreamGone ? "upstream gone" : e.upstream ? `up ${e.upstream}` : e.kind === "unknown" ? "" : "no upstream",
     e.mergedIntoBase ? "merged" : "",
     e.kind === "unknown" ? "" : prText(e),
-    e.task ?? "",
+    e.taskKey ?? e.task ?? "",
     e.session ? `${e.harness ?? "session"} ${e.session.slice(0, 8)}` : "",
     e.ageDays === null ? "" : `${e.ageDays.toFixed(1)}d`,
   ].filter(Boolean);
@@ -127,12 +134,14 @@ export async function main(argv: string[], out: (s: string) => void = (s) => con
       }
       case "create": {
         const [repo, slug] = rest;
-        if (!repo || !slug) throw new WtError("usage: wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>]");
+        if (!repo || !slug) throw new WtError("usage: wt create <repo> <slug> [--task <key or T-NNNN>] [--fix] [--from <ref>]");
         const r = create({ repo, slug, task: str(p, "task"), fix: p.flags.has("fix"), from: str(p, "from"), noFetch: p.flags.has("no-fetch") }, opts);
-        if (json) out(JSON.stringify(r, null, 2));
+        const [{ task, taskKey }] = withTaskKeys([{ task: r.record.task ?? null }], opts);
+        if (json) out(JSON.stringify({ ...r, taskKey }, null, 2));
         else {
           out(`worktree: ${r.path}`);
           out(`branch:   ${r.branch} (from ${r.from})`);
+          if (task) out(`task:     ${taskKey ?? task}`);
           for (const c of r.copied) out(`copy:     ${c.to}: ${c.status}`);
           out(`setup:    ${r.setup.kind}: ${r.setup.status}${r.setup.detail ? ` (${r.setup.detail.split("\n")[0]})` : ""}`);
           for (const w of r.warnings) out(`warning:  ${w}`);
@@ -143,7 +152,7 @@ export async function main(argv: string[], out: (s: string) => void = (s) => con
         return 0;
       }
       case "list": {
-        const r = list({ all: p.flags.has("all"), noPr: p.flags.has("no-pr") }, opts);
+        const r = withTaskKeys(list({ all: p.flags.has("all"), noPr: p.flags.has("no-pr") }, opts), opts);
         if (json) out(JSON.stringify(r, null, 2));
         else if (!r.length) out("no worktrees");
         else for (const e of r) out(entryLine(e));
@@ -151,7 +160,7 @@ export async function main(argv: string[], out: (s: string) => void = (s) => con
       }
       case "status": {
         if (!rest[0]) throw new WtError("usage: wt status <path>");
-        const r = status(rest[0], opts);
+        const [r] = withTaskKeys([status(rest[0], opts)], opts);
         if (json) out(JSON.stringify(r, null, 2));
         else {
           out(entryLine(r));

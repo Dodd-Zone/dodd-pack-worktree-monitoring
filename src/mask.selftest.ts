@@ -188,7 +188,13 @@ await test("owner/name of a remote: normal forms, no user info, bounded length",
   for (const [remote, want] of forms) assert.equal(ownerRepo(remote), want, `form ${forms.findIndex(([r]) => r === remote)}`);
 });
 
-/** How much longer `run` takes for 8 times the text: about 8 when the cost is linear, 64 when it is quadratic. */
+/** Less than this for 8 times the text: the cost is linear (about 8) and not quadratic (64). */
+const LINEAR = 22;
+
+/**
+ * How much longer `run` takes for 8 times the text. The best of several rounds: a busy machine only makes one slower.
+ * It takes more of them while the result is over the limit, however long they take, because a quadratic cost stays over it.
+ */
 function growth(run: (text: string) => unknown, make: (length: number) => string): number {
   const time = (text: string, calls: number) => {
     const from = performance.now();
@@ -197,7 +203,7 @@ function growth(run: (text: string) => unknown, make: (length: number) => string
   };
   const [small, large] = [make(2000), make(16_000)];
   let [perSmall, perLarge] = [Infinity, Infinity];
-  for (let round = 0, from = performance.now(); round < 9 && performance.now() - from < 1000; round++) {
+  for (let round = 0; round < 5 || (round < 40 && perLarge / perSmall >= LINEAR); round++) {
     perSmall = Math.min(perSmall, time(small, 40));
     perLarge = Math.min(perLarge, time(large, 5));
   }
@@ -211,7 +217,7 @@ await test("the cost grows with the length of the text, not faster", () => {
     // Also as the text after a BEGIN line with no END line, and in a quoted URL.
     for (const before of ["x", "x -----BEGIN" + " PRIVATE KEY-----", "x 'https://a:"]) {
       const ratio = growth(tail, (length) => `${before}${make(length)}x`);
-      assert(ratio < 22, `${JSON.stringify([before, unit])}: ratio ${ratio.toFixed(1)}`);
+      assert(ratio < LINEAR, `${JSON.stringify([before, unit])}: ratio ${ratio.toFixed(1)}`);
     }
   }
 });
@@ -223,7 +229,7 @@ await test("a commit subject quoted as a review reason is masked", () => {
 
 await test("reading owner/name of a remote does bounded work", () => {
   const ratio = growth(ownerRepo, (length) => "github.com:".repeat(length / 11));
-  assert(ratio < 22, `ratio ${ratio.toFixed(1)}`);
+  assert(ratio < LINEAR, `ratio ${ratio.toFixed(1)}`);
 });
 
 await test("add-folder commands: one argument per path, unquoted paths unchanged", () => {

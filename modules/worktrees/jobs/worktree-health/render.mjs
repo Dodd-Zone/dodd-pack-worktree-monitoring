@@ -75,7 +75,7 @@ function describe(e) {
   const bits = [e.repo];
   if (e.branch) bits.push(`branch ${code(e.branch)}`);
   if (e.pr && e.pr.url) bits.push(`PR #${e.pr.number} ${String(e.pr.state).toLowerCase()} (${e.pr.url})`);
-  if (e.task) bits.push(`task ${e.task}`);
+  if (e.task) bits.push(`task ${e.taskKey ?? e.task}`);
   if (e.ageDays !== null && e.ageDays !== undefined) bits.push(`${Math.floor(e.ageDays)}d old`);
   return bits.join(", ");
 }

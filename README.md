@@ -196,7 +196,7 @@ own modules, loaded from `DODD_CORE_ROOT` by `src/core.ts`, with the same local 
 installed job. The core's grants cover only the MCP tools' `task.get`, not these imports. The
 manifest lists those modules under `x-core-internals`, and `host.core` bounds the core versions this
 adapter supports. The grant-backed adapter is a separate change. The dashboard provider reads only
-this pack's scan file.
+this pack's scan files and, until the first scan has listed the worktrees, `wt`'s creation records.
 
 - The core runs `dist/wt.mjs` with `DODD_CORE_ROOT` set. The bundle first registers the core's tsx
   (`src/core-tsx.mjs`), so the installed pack needs no `node_modules` of its own.

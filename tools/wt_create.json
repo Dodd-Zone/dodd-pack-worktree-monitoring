@@ -8,7 +8,7 @@
     "properties": {
       "repo": { "type": "string", "minLength": 1, "maxLength": 100, "description": "A profiled repo name of a granted project." },
       "slug": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Short name: letters, digits, '.', '_' and '-'." },
-      "task": { "type": "string", "maxLength": 20, "description": "The task id the work is for (T-NNNN), in a granted project." },
+      "task": { "type": "string", "maxLength": 20, "description": "The task the work is for, by its key (ATLAS-12) or its id (T-NNNN), in a granted project." },
       "fix": { "type": "boolean", "description": "Use the fix prefix instead of the feature prefix." },
       "from": { "type": "string", "maxLength": 200, "description": "Start from this ref instead of the profile's baseRef." },
       "session_id": { "type": "string", "maxLength": 200, "description": "This session's id (CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID or the Antigravity conversation id)." },

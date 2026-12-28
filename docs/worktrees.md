@@ -152,7 +152,7 @@ fetch), and reports whether copy sources and `node_modules` are there.
 | Command | Does |
 |---|---|
 | `wt profiles [--json]` | Validates the profiles. Exit 1 if a repo has a problem. |
-| `wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>] [--no-fetch]` | Fetches, then makes `<wtRoot>/<repo>/<slug>` on a new branch `<prefix><slug>` from `baseRef` (or `--from`), records it, copies and sets up, and prints how to [add the folder](#add-the-folder-to-the-session). `--fix` takes the fix prefix. A failed fetch is a warning. An existing folder or branch is refused. |
+| `wt create <repo> <slug> [--task <key or T-NNNN>] [--fix] [--from <ref>] [--no-fetch]` | Fetches, then makes `<wtRoot>/<repo>/<slug>` on a new branch `<prefix><slug>` from `baseRef` (or `--from`), records it, copies and sets up, and prints how to [add the folder](#add-the-folder-to-the-session). `--fix` takes the fix prefix. A failed fetch is a warning. An existing folder or branch is refused. |
 | `wt list [--all] [--no-pr] [--json]` | Worktrees under `wtRoot`, and folders there that git does not know. `--all` adds other worktrees and the base clones. Each row: branch, uncommitted and unpushed counts, upstream, merged, PR state, task, session, age. |
 | `wt status <path> [--json]` | One worktree: the list row, ahead and behind `baseRef`, the quick verify commands and the landing mode. |
 | `wt verify [--quick \| --full \| --deep] [--approved] [--if-changed] [--seed N] [--json] [path]` | See [Verify](#verify). `--approved` runs the [approved](#pinned-checks) commands, as `wt land` asks for. |
@@ -517,7 +517,8 @@ The last three also appear in the dashboard's brief, from the scan file, and are
 dropped when the scan is more than a day old.
 
 A row's task is the one in its creation record, else a task whose `worktree` is
-this path, or whose `branch` (and `repo`, if set) matches. Its session state is
+this path, or whose `branch` (and `repo`, if set) matches. `task` is its id and
+`task_key` its key, if it has one. Its session state is
 "stopped", "last seen" or "unknown", from presence, never "running".
 
 `wt cleanup` keeps a worktree with an open PR, and adds `, stale Nd` to the
@@ -532,6 +533,19 @@ reason after 7 days with no activity on the PR.
 | `worktree-health` | Monday 09:30, Asia/Yerevan | **off** | The weekly report below. |
 
 Switch them in System > Jobs.
+
+### Before the first scan has ended
+
+The Worktrees page never shows an empty list that only means "not looked yet":
+
+- **No scan yet:** the worktrees that `wt create` recorded and that are still
+  there, with the age of the record. The rest is not known.
+- **The first scan runs:** every worktree, listed before the scan asks for pull
+  requests and compares proof. The page says that it is still looking.
+- **A later scan runs:** the rows of the last one, with its age.
+
+A scan counts as running while its process does, for an hour at most. The page
+doesn't reload itself: reload it to see what a scan found.
 
 ### Weekly health report
 
@@ -555,7 +569,7 @@ error and the run fails. By hand:
 The dashboard provider puts `worktree` on each row of its source: `repo`,
 `project`, `branch`, `path`, `changed` (uncommitted files), `unpushed`, `merged`
 (nothing is left to land), `removable` (cleanup would remove it), `missing` (the
-folder is not there), `task`, `session` (the one that made it) and `changedAt`
+folder is not there), `task` (its id), `session` (the one that made it) and `changedAt`
 (always null). `worktreeFacts.unread` says what could not be read, without
 paths. A core that does not know these fields ignores them.
 
@@ -568,6 +582,7 @@ paths. A core that does not know these fields ignores them.
 | `.dodd/wt/residual/` | File lists for `cleanup --recover` (Windows). |
 | `.dodd/wt/pr-bodies/` | PR bodies written by `wt land`. |
 | `.dodd/packs/worktree-monitoring/scan.json` | The latest scan. |
+| `.dodd/packs/worktree-monitoring/looking.json` | While a scan runs: when it began, its process number and, before the first scan, the worktrees it has listed. |
 | `.dodd/cache/remote-heads.json`, `.dodd/notices/` | What `remote-heads` last saw, and its notices. |
 | `.dodd/verify/<repo>/<branch-slug>.md`, `.json` | The latest verify evidence of a branch. |
 | `.dodd/verify/sessions/<session>.json` | The Stop hook's block counter. |

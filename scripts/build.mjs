@@ -55,6 +55,8 @@ const SELFTESTS = [
   ["node", "modules/worktrees/remote-heads.selftest.mjs"],
   ["node", "modules/worktrees/selftest.mjs"],
   ["tsx", "src/pin.selftest.ts"],
+  ["tsx", "src/task-keys.selftest.ts"],
+  ["tsx", "src/first-scan.selftest.ts"],
   ["tsx", "src/options.selftest.ts"],
   ["tsx", "scripts/job-config.selftest.mjs"],
   ["node", "scripts/contract.selftest.mjs"],
