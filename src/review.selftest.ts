@@ -274,7 +274,7 @@ try {
     const state = path.join(home, ".dodd", "activation", "state.json");
     const kept = fs.readFileSync(state);
     const gone = land({ path: change("a5", "web/a5.js"), runMissing: true }, { env: { ...env, DROP: state } });
-    fs.writeFileSync(state, kept);
+    fs.writeFileSync(state, kept, { mode: 0o600 }); // the core refuses one that others can read
     assert.equal(gone.ok, false);
     assert.match(gone.message, /changed during the landing.*Nothing pushed/);
     assert(!onRemote("feat/a5"));
