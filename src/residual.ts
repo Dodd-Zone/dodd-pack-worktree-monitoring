@@ -363,20 +363,36 @@ function assertSameRepository(c: Ctx, evidence: Evidence, repo: RepoProfile): vo
   }
 }
 
-function assertIdle(c: Ctx, target: string): void {
+function assertIdle(c: Pick<Ctx, "home" | "now">, target: string): void {
   const overlaps = (dir: string) => {
     stat(dir); // one that may not be looked at stops here
     return maySame(dir, target) || mayHold(target, dir);
   };
-  if (overlaps(process.cwd())) throw new Error("the current process is using this worktree");
+  if (overlaps(process.cwd())) throw new Error("this command runs in it: run it from another folder");
   const dir = presenceDir(stateDirOf(c.home));
   if (!stat(dir)) return;
   for (const name of fs.readdirSync(dir).filter((name) => name.endsWith(".json"))) {
     // Read only. The regular presence listing can prune stale records.
-    const rec = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+    let rec;
+    try {
+      rec = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; // its session has just ended
+      throw new Error(`can't tell whether a session is using it: ${path.join(dir, name)} can't be read`);
+    }
     if (typeof rec?.worktree !== "string" || rec.lastEvent === "stop") continue;
     const state = presenceState(rec, c.now().getTime());
-    if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using this worktree");
+    if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using it");
+  }
+}
+
+/** Why a worktree is in use, or null. A session whose turn has ended does not count, nor a program that is no agent session. */
+export function inUseReason(c: Pick<Ctx, "home" | "now">, target: string): string | null {
+  try {
+    assertIdle(c, target);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
   }
 }
 

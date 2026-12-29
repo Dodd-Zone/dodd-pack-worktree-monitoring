@@ -304,7 +304,7 @@ commands and writes it into the evidence.
 | Placeholder | Expands to |
 |---|---|
 | `{seed}` | the run's seed |
-| `{changed}` | the existing files that differ from the merge base (committed, uncommitted, untracked), minus `verify.generated`, each double-quoted |
+| `{changed}` | the existing files that differ from the merge base (committed, uncommitted, untracked), minus `verify.generated`, each quoted as one argument |
 | `{changed:<glob>}` | the same, filtered by a glob (`{changed:src/**/*.ts}`) |
 
 A command whose placeholder expands to nothing is skipped and the evidence says
@@ -431,6 +431,9 @@ A worktree is removed only when **all** of these hold:
 - every commit in its own log is on a branch or a tag, or in its branch's log,
   which outlives it when it is the last to know one (step 4 below);
 - no rebase, merge, cherry-pick, revert or bisect is unfinished;
+- no live session works in it, by the core's presence records, and the command
+  itself doesn't run in it. A session counts until its turn ends. Other programs,
+  such as a dev server, are not seen: stop them first;
 - no file is marked `skip-worktree` or `assume-unchanged`;
 - on Windows, no folder has two names that differ only in case.
 

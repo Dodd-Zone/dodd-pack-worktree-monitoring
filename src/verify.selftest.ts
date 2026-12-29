@@ -383,10 +383,23 @@ try {
   test("expandCommand: no placeholder is a no-op; an empty {changed} skips; a too-long expansion on Windows fails", () => {
     assert.deepEqual(expandCommand("npm test", 1, () => []), { command: "npm test" });
     assert.deepEqual(expandCommand("x {changed}", 1, () => []), { skip: "no changed files" });
-    assert.deepEqual(expandCommand("x {changed:a/*.ts} {seed}", 9, () => ["a/b.ts", "a/c/d.ts", "e.ts"]), { command: 'x "a/b.ts" 9' });
+    const files = () => ["a/b.ts", "a/c/d.ts", "e.ts"];
+    assert.deepEqual(expandCommand("x {changed:a/*.ts} {seed}", 9, files, "win32"), { command: 'x "a/b.ts" 9' });
+    assert.deepEqual(expandCommand("x {changed:a/*.ts} {seed}", 9, files, "linux"), { command: "x 'a/b.ts' 9" });
     const many = Array.from({ length: 900 }, (_, i) => `src/file-number-${i}.js`);
     assert.match(expandCommand("x {changed}", 1, () => many, "win32").error ?? "", /over the 8000 cmd\.exe allows/);
     assert.equal(expandCommand("x {changed}", 1, () => many, "linux").error, undefined);
+  });
+
+  test("{changed} hands odd file names to sh as they are", () => {
+    const dir = path.join(tmp, "odd names");
+    fs.mkdirSync(dir);
+    const names = ["a$(echo x >made).js", "b`echo x >made`.js", "c $HOME.js", "it's.js"];
+    const { command } = expandCommand(`node -e "console.log(JSON.stringify(process.argv.slice(1)))" {changed}`, 1, () => names, "linux");
+    const r = spawnSync("sh", ["-c", command!], { cwd: dir, encoding: "utf8", windowsHide: true });
+    if (process.platform === "win32" && r.error) return; // no sh here
+    assert.deepEqual(JSON.parse(r.stdout), names, r.stderr);
+    assert.deepEqual(fs.readdirSync(dir), []);
   });
 
   {

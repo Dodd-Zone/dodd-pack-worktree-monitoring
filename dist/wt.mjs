@@ -28493,8 +28493,8 @@ function gamingCheck(wt, baseRef, env, generated = []) {
   }
   return { mergeBase, findings, ...info.length ? { info } : {}, allowed, ok: findings.length === 0 || allowed !== null };
 }
-function quoteArg(p) {
-  return `"${p.replace(/"/g, "")}"`;
+function quoteArg(p, platform) {
+  return platform === "win32" ? `"${p.replace(/"/g, "")}"` : shQuote(p);
 }
 function expandCommand(command, seed, changed, platform = process.platform) {
   let skip;
@@ -28502,7 +28502,7 @@ function expandCommand(command, seed, changed, platform = process.platform) {
   out = out.replace(/\{changed(?::([^}]+))?\}/g, (_m, glob) => {
     const files = glob ? changed().filter((f) => globToRegExp(glob.trim()).test(f)) : changed();
     if (!files.length) skip ??= glob ? `no changed files match ${glob.trim()}` : "no changed files";
-    return files.map(quoteArg).join(" ");
+    return files.map((f) => quoteArg(f, platform)).join(" ");
   });
   if (skip) return { skip };
   if (platform === "win32" && out.length > MAX_COMMAND_CHARS) return { error: `the command is ${out.length} characters after expansion, over the ${MAX_COMMAND_CHARS} cmd.exe allows; narrow the glob` };
@@ -29492,14 +29492,28 @@ function assertIdle(c, target) {
     stat(dir2);
     return maySame(dir2, target) || mayHold(target, dir2);
   };
-  if (overlaps(process.cwd())) throw new Error("the current process is using this worktree");
+  if (overlaps(process.cwd())) throw new Error("this command runs in it: run it from another folder");
   const dir = presenceDir(stateDirOf(c.home));
   if (!stat(dir)) return;
   for (const name of fs11.readdirSync(dir).filter((name2) => name2.endsWith(".json"))) {
-    const rec = JSON.parse(fs11.readFileSync(path13.join(dir, name), "utf8"));
+    let rec;
+    try {
+      rec = JSON.parse(fs11.readFileSync(path13.join(dir, name), "utf8"));
+    } catch (error62) {
+      if (error62.code === "ENOENT") continue;
+      throw new Error(`can't tell whether a session is using it: ${path13.join(dir, name)} can't be read`);
+    }
     if (typeof rec?.worktree !== "string" || rec.lastEvent === "stop") continue;
     const state = presenceState(rec, c.now().getTime());
-    if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using this worktree");
+    if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using it");
+  }
+}
+function inUseReason(c, target) {
+  try {
+    assertIdle(c, target);
+    return null;
+  } catch (error62) {
+    return error62.message;
   }
 }
 function verifiedInventory(target, evidence) {
@@ -30473,7 +30487,10 @@ function placeReason(e, repo, env, others) {
   const inner = [...listed.map((p) => p.path), ...others].filter((p) => mayHold(e.path, p)).map((p) => (isUnder(p, e.path) ? path14.relative(e.path, p) : p).split(path14.sep).join("/"));
   return holdsRepos([...new Set(inner)].sort());
 }
-function changedSince(e, base, env) {
+function changedSince(c, e, base) {
+  const env = c.env;
+  const used = inUseReason(c, e.path);
+  if (used) return used;
   const now = askGit(base, e.path, env);
   if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
   if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
@@ -30527,8 +30544,9 @@ function cleanup(args = {}, opts = {}) {
     }
     const repo = findRepo(c.profiles, e.repo);
     const found = insideReason(e, repo, c.env, others);
-    if (found.reason) {
-      result.attention.push({ entry: e, reasons: [found.reason] });
+    const keep = found.reason ?? inUseReason(c, e.path);
+    if (keep) {
+      result.attention.push({ entry: e, reasons: [keep] });
       continue;
     }
     const onRemote = remoteHead(repo.base, repo.remoteName, e.branch, c.env);
@@ -30569,7 +30587,7 @@ function cleanup(args = {}, opts = {}) {
         noRecovery = error62.message;
       }
     }
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(c, e, repo.base) ?? insideReason(e, repo, c.env, others).reason });
     const attempt = evidence?.attempt;
     if (!gone.ok) {
       if (attempt) clearResidualEvidence(c, e.path, attempt);
@@ -30975,7 +30993,7 @@ function scanRows(opts = {}) {
       }
     }
     const reasons = cleanupReasons(e, profiles.defaults.cleanupMinAgeDays, now);
-    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason : null;
+    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason ?? inUseReason({ home, now: () => now }, e.path) : null;
     if (inside) reasons.push(inside);
     const open2 = e.pr?.state === "OPEN";
     let tier = null;

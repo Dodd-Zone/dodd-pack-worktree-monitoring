@@ -29,7 +29,7 @@ import { deepRan, freshEvidence, verify as verifyLevel, type VerifyMode } from "
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { taskIdOf, taskKeys } from "./tasks.ts";
 import { notePresence } from "./presence.ts";
-import { anotherRun, clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
+import { anotherRun, clearResidualEvidence, cutOffReason, inUseReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
 import { folderNote, ignoredFiles, takenOffReason, unsavedReason } from "./unsaved.ts";
 
 export class WtError extends Error {
@@ -1270,7 +1270,10 @@ function placeReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv, othe
 }
 
 /** The last question to Git before cleanup touches a folder: why to keep it after all, or null. */
-function changedSince(e: WtEntry, base: string, env: NodeJS.ProcessEnv): string | null {
+function changedSince(c: Ctx, e: WtEntry, base: string): string | null {
+  const env = c.env;
+  const used = inUseReason(c, e.path);
+  if (used) return used;
   const now = askGit(base, e.path, env);
   if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
   if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
@@ -1345,8 +1348,9 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     // Asked in the dry run too, so that both list the same. Links (ignored and untracked included) are removed as links
     // before Git removes the worktree: Git for Windows follows them.
     const found = insideReason(e, repo, c.env, others);
-    if (found.reason) {
-      result.attention.push({ entry: e, reasons: [found.reason] });
+    const keep = found.reason ?? inUseReason(c, e.path);
+    if (keep) {
+      result.attention.push({ entry: e, reasons: [keep] });
       continue;
     }
     const onRemote = remoteHead(repo.base, repo.remoteName, e.branch, c.env);
@@ -1391,7 +1395,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     }
     // Last step before Git removes the worktree: scan again, ask Git again, then remove every link as a link (also when
     // the first scan found none). Nothing in the folder is touched before Git's answer, and it is asked again after the last link.
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(c, e, repo.base) ?? insideReason(e, repo, c.env, others).reason });
     const attempt = evidence?.attempt;
     if (!gone.ok) {
       if (attempt) clearResidualEvidence(c, e.path, attempt);

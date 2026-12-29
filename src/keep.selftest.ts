@@ -10,6 +10,8 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
+import { scanRows } from "./contract.ts";
+import { presenceDir, presenceFile, stateDirOf } from "./core.ts";
 import { findLinks, removeLinks } from "./links.ts";
 import { normPath } from "./profiles.ts";
 import { recordsFile } from "./records.ts";
@@ -224,6 +226,57 @@ try {
     sh(place, "status"); // Git finds it through the link
     kept(dir, "the worktree's folder is itself a link", path.join(place, "README.md"));
     fs.unlinkSync(dir);
+  });
+
+  /** A session's presence record, as the core's hooks write it. */
+  const session = (id: string, worktree: string, lastEvent: string, minutesAgo = 0) => {
+    const state = stateDirOf(home);
+    fs.mkdirSync(presenceDir(state), { recursive: true });
+    put(presenceFile(state, id), JSON.stringify({ session: id, worktree, lastEvent, lastSeen: new Date(Date.now() - minutesAgo * 60_000).toISOString() }));
+    return presenceFile(state, id);
+  };
+
+  await test("a worktree that a live session works in stays, and the scan says so; one whose session has stopped or was long gone goes", () => {
+    const [busy, below, done, old] = ["use-busy", "use-below", "use-done", "use-old"].map(make) as [string, string, string, string];
+    const files = [session("session-busy", busy, "tool"), session("session-below", path.join(below, "src"), "prompt"), session("session-done", done, "stop"), session("session-old", old, "tool", 60 * 48)];
+    try {
+      const rows = scanRows({ home, env, noPr: true }).rows;
+      for (const dir of [busy, below]) {
+        kept(dir, "a live session is using it", path.join(dir, "README.md"));
+        assert.deepEqual(rows.find((x) => same(x.path, dir))?.cleanup, { eligible: false, reasons: ["a live session is using it"] });
+      }
+      for (const dir of [done, old]) {
+        assert.equal(rows.find((x) => same(x.path, dir))?.cleanup.eligible, true);
+        assert(!fs.existsSync(dir), "it went with the first real run");
+      }
+      fs.rmSync(files[0]!);
+      assert.equal(removal(run({ yes: true }), busy)?.removed, true, "it goes once the session is gone");
+    } finally { for (const file of files) fs.rmSync(file, { force: true }); }
+  });
+
+  await test("a session that starts in a worktree while cleanup runs keeps it with its links", () => {
+    const dir = make("use-late");
+    const target = path.join(tmp, "elsewhere", "target");
+    put(path.join(target, "keep.txt"), "keep\n");
+    fs.symlinkSync(target, path.join(dir, "node_modules"), "junction");
+    let file = "";
+    try {
+      const r = run({ yes: true }, (line) => { if (line.startsWith("ledger:")) file = session("session-late", dir, "start"); });
+      assert.equal(removal(r, dir)?.removed, false);
+      assert.match(notes(r, dir), /^kept: a live session is using it$/m);
+      assert(fs.existsSync(path.join(dir, "node_modules", "keep.txt")));
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
+  await test("the worktree that cleanup is started in stays, and so does one when a session's record can't be read", () => {
+    const dir = make("use-here");
+    const before = process.cwd();
+    process.chdir(path.join(dir, "src"));
+    try { kept(dir, "this command runs in it: run it from another folder", path.join(dir, "README.md")); } finally { process.chdir(before); }
+    const file = session("session-broken", dir, "tool");
+    fs.writeFileSync(file, "{");
+    try { kept(dir, /^can't tell whether a session is using it: .*session-broken\.json can't be read$/, path.join(dir, "README.md")); } finally { fs.rmSync(file); }
+    assert.equal(removal(run({ yes: true }), dir)?.removed, true);
   });
 
   await test("a stash that cannot be read keeps the worktree", () => {

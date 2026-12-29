@@ -20,6 +20,7 @@ import { git, gitOut, runShell, tail } from "./exec.ts";
 import { globToRegExp, matchesAny } from "./glob.ts";
 import { maskText } from "./mask.ts";
 import type { RepoProfile } from "./profiles.ts";
+import { shQuote } from "./provider.ts";
 import { approvedList, readPin, type CheckPinInfo } from "./pin.ts";
 import { context, repoForPath, type VerifyEvidence, type WtOptions } from "./wt.ts";
 
@@ -324,9 +325,9 @@ export function gamingCheck(wt: string, baseRef: string, env: NodeJS.ProcessEnv,
   return { mergeBase, findings, ...(info.length ? { info } : {}), allowed, ok: findings.length === 0 || allowed !== null };
 }
 
-/** A path as one shell argument: double-quoted (cmd.exe and sh both take it), inner quotes dropped. */
-function quoteArg(p: string): string {
-  return `"${p.replace(/"/g, "")}"`;
+/** A path as one shell argument: literal in `sh`; double-quoted for cmd.exe, where a file name holds no quote. */
+function quoteArg(p: string, platform: NodeJS.Platform): string {
+  return platform === "win32" ? `"${p.replace(/"/g, "")}"` : shQuote(p);
 }
 
 export interface Expansion {
@@ -349,7 +350,7 @@ export function expandCommand(command: string, seed: number, changed: () => stri
   out = out.replace(/\{changed(?::([^}]+))?\}/g, (_m, glob?: string) => {
     const files = glob ? changed().filter((f) => globToRegExp(glob.trim()).test(f)) : changed();
     if (!files.length) skip ??= glob ? `no changed files match ${glob.trim()}` : "no changed files";
-    return files.map(quoteArg).join(" ");
+    return files.map((f) => quoteArg(f, platform)).join(" ");
   });
   if (skip) return { skip };
   if (platform === "win32" && out.length > MAX_COMMAND_CHARS) return { error: `the command is ${out.length} characters after expansion, over the ${MAX_COMMAND_CHARS} cmd.exe allows; narrow the glob` };
