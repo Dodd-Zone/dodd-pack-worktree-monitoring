@@ -159,14 +159,14 @@ function inventory(target: string, { links, previous }: { links?: string[]; prev
   return entries;
 }
 
-/** The Windows helper: its executable, arguments and a bare environment. */
-function helper(): { host: string; args: string[]; options: SpawnOptions } {
+/** The Windows helper: its executable, arguments and a bare environment. Windows forbids script files by default: this one is the pack's own. */
+export function helper(): { host: string; args: string[]; options: SpawnOptions } {
   const { SystemRoot, TEMP, TMP } = process.env;
   if (!SystemRoot || !path.isAbsolute(SystemRoot)) throw new Error("Windows PowerShell was not found");
   const system = path.join(SystemRoot, "System32");
   return {
     host: path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
-    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
     options: { cwd: system, windowsHide: true, timeout: 300_000, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } },
   };
 }

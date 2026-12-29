@@ -10,3 +10,4 @@ summary: "Cleanup keeps documents in build folders, commits that were taken off 
 - **A worktree that a live session works in** stays, and so does the one the command is started in. A session counts until its turn ends. The page and the MCP tools no longer call such a worktree removable.
 - `{changed}` in a `verify` line hands every file name to `sh` exactly as it is. On Windows nothing changes.
 - **On Windows** the pack starts Git and the GitHub CLI only from `PATH`, whatever the current folder holds. Your `setup` and `verify` lines find scripts in the worktree as before, such as `build.cmd`.
+- **`dodd wt cleanup --recover`** works on a PC where Windows forbids script files, as it does by default. A company's group policy still wins.

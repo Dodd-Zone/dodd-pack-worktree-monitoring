@@ -32,6 +32,8 @@ const env = {
 // PowerShell and compile the helper, and a run that is cut off there leaves it behind with the folder open.
 const WAIT = 300_000;
 const READY = 120_000;
+/** This test's own scripts must run whatever Windows allows: part 2 forbids script files for a moment, on GitHub's machine. */
+const BYPASS = ["-ExecutionPolicy", "Bypass"];
 
 function run(cmd: string, args: string[], expected: number): string {
   const result = spawnSync(cmd, args, { env, encoding: "utf8", windowsHide: true, timeout: WAIT });
@@ -59,7 +61,7 @@ async function holdFixture(files: string[], cwd?: string) {
     '  [void][Console]::ReadLine()',
     '} finally { foreach ($handle in $handles) { $handle.Dispose() } }',
   ].join("\n"));
-  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", script, ...files], { cwd, windowsHide: true });
+  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", ...BYPASS, "-File", script, ...files], { cwd, windowsHide: true });
   child.stdin.on("error", () => {}); // The holder may fail before reading stdin.
   let stderr = "";
   child.stderr.on("data", (s) => { stderr += String(s); });
@@ -82,6 +84,49 @@ async function holdFixture(files: string[], cwd?: string) {
   };
 }
 
+/** Cleanup's own call of its helper, only asking for file numbers, with and without what lets a script file run. */
+async function helperCalls(more: NodeJS.ProcessEnv = {}) {
+  const { helper } = await import("./residual.ts");
+  const { host, args, options } = helper();
+  const s = fs.lstatSync(tmp, { bigint: true });
+  const input = JSON.stringify({ root: path.dirname(tmp), target: tmp, identify: true, entries: [{ name: "", directory: true, identity: [s.dev, s.ino, s.birthtimeNs].join(":") }] }) + "\n";
+  const call = (list: string[]) => spawnSync(host, list, { cwd: options.cwd, env: { ...options.env, ...more }, input, encoding: "utf8", windowsHide: true, timeout: WAIT });
+  const at = args.indexOf("-ExecutionPolicy");
+  return { asCleanup: call(args), without: call(args.filter((_, i) => at < 0 || i < at || i > at + 1)) };
+}
+
+/** Windows' standard on PCs, no script files, for one process only: nothing on this machine changes. */
+async function scriptsForbiddenFixture() {
+  const { asCleanup, without } = await helperCalls({ PSExecutionPolicyPreference: "Restricted" });
+  assert.notEqual(without.status, 0, "Windows refuses the script file there");
+  assert.equal(asCleanup.status, 0, asCleanup.stderr);
+  assert.match(asCleanup.stdout, /^(NTFS|ReFS)/);
+  console.log("ok: the helper starts where Windows forbids script files (for that process)");
+}
+
+/**
+ * Runs `check` while Windows forbids script files for the whole user. That changes the machine, so only on one that
+ * GitHub makes for this run and throws away; elsewhere `check` runs as it is.
+ */
+async function whileForbidden(check: () => void) {
+  if (process.env.GITHUB_ACTIONS !== "true" || process.env.RUNNER_ENVIRONMENT !== "github-hosted") {
+    console.log("not run here: recovery while the user may not run script files (only on GitHub's own machine)");
+    return check();
+  }
+  // Not with Set-ExecutionPolicy: started from PowerShell 7, as there, Windows PowerShell can't always load it.
+  const reg = path.join(process.env.SystemRoot!, "System32", "reg.exe");
+  const value = ["HKCU\\Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell", "/v", "ExecutionPolicy"];
+  const before = /REG_SZ\s+(\S+)/.exec(spawnSync(reg, ["query", ...value], { encoding: "utf8", windowsHide: true }).stdout)?.[1];
+  run(reg, ["add", ...value, "/t", "REG_SZ", "/d", "Restricted", "/f"], 0);
+  try {
+    assert.notEqual((await helperCalls()).without.status, 0, "the setting works: without the repair Windows refuses the script file");
+    check();
+    console.log("ok: recovery works while the user may not run script files");
+  } finally {
+    run(reg, before ? ["add", ...value, "/t", "REG_SZ", "/d", before, "/f"] : ["delete", ...value, "/f"], 0);
+  }
+}
+
 // Drive the actual helper protocol to place an ordinary writer on each side
 // of acquisition deterministically, without adding a test hook to the CLI.
 async function handleBoundaryFixture() {
@@ -99,7 +144,7 @@ async function handleBoundaryFixture() {
     return { name, directory: s.isDirectory(), identity: id.join(":") };
   }
   const helper = fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url));
-  const args = ["-NoProfile", "-NonInteractive", "-File", helper];
+  const args = ["-NoProfile", "-NonInteractive", ...BYPASS, "-File", helper];
   let refs = false;
   function manifest(change = (id: string) => id) {
     const body = { root: ancestor, target: dir, entries: ["", name].map(entry) };
@@ -188,7 +233,10 @@ try {
     assert.match(recover(1, target).message, /Windows only/);
     console.log("ok: residual recovery reports its Windows support boundary");
   } else {
-    if (runs("1")) await handleBoundaryFixture();
+    if (runs("1")) {
+      await scriptsForbiddenFixture();
+      await handleBoundaryFixture();
+    }
     fs.mkdirSync(base);
     git(tmp, "init", "--bare", "-b", "main", remote);
     git(base, "init", "-b", "main");
@@ -279,7 +327,7 @@ try {
       assert.deepEqual(residualFiles.map((file) => fs.readFileSync(file, "utf8")), ["one\n", "two\n"]);
       console.log("ok: missing identity, new files, path and junction escapes, registration and live presence block recovery");
 
-      assert.equal(recover(0, target, "--yes").status, "removed");
+      await whileForbidden(() => assert.equal(recover(0, target, "--yes").status, "removed"));
       assert(!fs.existsSync(target));
       const saved = path.join(home, ".dodd", "wt", "residual");
       assert.deepEqual(fs.readdirSync(saved), [], "a finished recovery deletes the saved file list");

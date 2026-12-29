@@ -495,7 +495,8 @@ and refuses when:
   or the folder has more than 100,000 entries or 64 levels.
 
 The delete goes through Windows PowerShell and `dist/windows/`, which holds each
-file open and checks its identity before it deletes it. An interrupted run can
+file open and checks its identity before it deletes it. It also runs where
+Windows forbids script files, unless a group policy does. An interrupted run can
 leave a partial tree; run it again. The branch stays.
 
 ## MCP tools
