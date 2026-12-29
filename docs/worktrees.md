@@ -420,7 +420,13 @@ A worktree is removed only when **all** of these hold:
   (`node_modules`, `dist`, `build`, `target`, `.venv` and the like), files such
   as `*.tsbuildinfo`, and an unchanged copy from the `copy` list do not count.
   Except for `node_modules` and `__pycache__`, a folder counts only when the
-  ignore rule names it. The dry run lists the folders that would go;
+  ignore rule names it. In such a folder a `.env*`, a key file, a `.md`, a PDF
+  or an office document still counts, unless it is a copy of a tracked file or of
+  a `copy` source, or a test tool wrote it (`.pytest_cache/README.md`, Playwright's
+  reports). Nobody looks into `node_modules`, `__pycache__` and virtual
+  environments. Pictures and data go with their folder: the dry run lists each
+  folder with its number of files and the newest one. When a build writes such
+  documents itself, delete its folder before the cleanup;
 - no stash was made on its branch;
 - every commit in its own log is on a branch or a tag, or in its branch's log,
   which outlives it when it is the last to know one (step 4 below);

@@ -101,9 +101,65 @@ try {
   await test("an ignored build folder goes when the ignore rule names it, and the dry run lists it", () => {
     const dir = make("rebuilt");
     for (const file of ["dist/a.js", "web/dist/b.js", "build/c.o", "node_modules/m/i.js", "private/node_modules/n.js"]) put(path.join(dir, file), "x\n");
-    assert.match(notes(run(), dir), /will delete 5 ignored folders that tools can fill again: build, dist, node_modules, private\/node_modules, web\/dist/);
+    assert.match(notes(run(), dir), /will delete 5 ignored folders that tools can fill again: build \(1 file, newest c\.o of \d{4}-\d\d-\d\d\), dist \(1 file, newest a\.js of [\d-]+\), node_modules, private\/node_modules, web\/dist \(1 file, newest b\.js of [\d-]+\)$/m);
     assert.equal(removal(run({ yes: true }), dir)?.removed, true);
     assert(!fs.existsSync(dir));
+  });
+
+  /** More ignore rules, for one test only. */
+  const ignoring = (rules: string[], check: () => void) => {
+    const file = path.join(base, ".git", "info", "exclude");
+    const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    put(file, `${rules.join("\n")}\n`);
+    try { check(); } finally { put(file, before); }
+  };
+
+  await test("a document, a .env or a key in a folder that tools fill keeps the worktree and is named, also deep inside", () => ignoring(["out", "coverage", ".venv"], () => {
+    const files = ["out/my-report.docx", "build/.env", "dist/web/.env.production", "dist/a/b/notes.md", "coverage/summary.PDF", "out/id_ed25519", "build/server.key", "out/plan.xlsx", ".venv/plan.md"];
+    const dirs = files.map((file, i) => { const dir = make(`own-${i}`); put(path.join(dir, file), "work\n"); put(path.join(dir, "dist", "app.js"), "x\n"); return dir; });
+    for (const args of [{}, { yes: true }]) {
+      const r = run(args);
+      files.forEach((file, i) => assert.equal(reasons(r, dirs[i]!), `ignored files that would be lost (1): ${file}`));
+    }
+    files.forEach((file, i) => assert.equal(fs.readFileSync(path.join(dirs[i]!, file), "utf8"), "work\n"));
+  }));
+
+  await test("an ordinary build goes: pictures and data are only counted; copies, packages and what test tools write do not count", () => ignoring([".env", ".venv", ".pytest_cache", "test-results", "playwright-report"], () => {
+    const profile = path.join(home, "profiles", "AA.yaml");
+    const saved = fs.readFileSync(profile, "utf8");
+    put(path.join(base, "private", "env"), "KEY=made-up\n");
+    put(profile, stringify({ repos: [{ name: "app", base, remote: "owner/app", copy: [{ from: "private/env", to: ".env" }] }] }));
+    try {
+      const dir = make("ordinary");
+      const files = {
+        "dist/app.js": "x\n", "dist/logo.png": "x\n", "dist/data.csv": "x\n", "dist/README.md": "one\n", "dist/.env": "KEY=made-up\n", "dist/node_modules/m/README.md": "a package\n",
+        "node_modules/m/README.md": "a package\n", ".venv/pyvenv.cfg": "home = x\n", ".venv/lib/certifi/cacert.pem": "x\n", ".venv/lib/m/README.md": "a package\n",
+        ".pytest_cache/README.md": "written by pytest\n", "test-results/a-test/error-context.md": "written by Playwright\n", [`playwright-report/data/${"0a".repeat(20)}.md`]: "written by Playwright\n",
+      };
+      for (const [file, text] of Object.entries(files)) { put(path.join(dir, file), text); fs.utimesSync(path.join(dir, file), new Date("2026-01-02T12:00:00Z"), new Date("2026-01-02T12:00:00Z")); }
+      fs.utimesSync(path.join(dir, "dist", "logo.png"), new Date("2026-01-03T12:00:00Z"), new Date("2026-01-03T12:00:00Z"));
+      const dry = notes(run(), dir);
+      assert(dry.includes("will delete 6 ignored folders that tools can fill again: "), dry);
+      assert(dry.includes("dist (6 files, newest logo.png of 2026-01-03)"), dry);
+      assert(/(?:^|[ ,])\.venv(?:,|$)/m.test(dry), dry);
+      const r = run({ yes: true });
+      assert.equal(removal(r, dir)?.removed, true, reasons(r, dir) + notes(r, dir));
+      assert(!fs.existsSync(dir));
+      assert.equal(sh(base, "branch", "--list", "feat/ordinary"), "");
+    } finally {
+      put(profile, saved);
+      fs.rmSync(path.join(base, "private"), { recursive: true });
+    }
+  }));
+
+  await test("a changed copy, and a document saved in a build folder while cleanup runs, keep the worktree", () => {
+    const [changed, late] = ["own-changed", "own-late"].map(make) as [string, string];
+    put(path.join(changed, "dist", "README.md"), "one, and my notes\n");
+    put(path.join(late, "dist", "app.js"), "x\n");
+    const r = run({ yes: true }, (line) => { if (line.startsWith("ledger:")) put(path.join(late, "dist", "late.md"), "work\n"); });
+    assert.equal(reasons(r, changed), "ignored files that would be lost (1): dist/README.md");
+    assert.match(notes(r, late), /^kept: ignored files that would be lost \(1\): dist\/late\.md$/m);
+    for (const file of [path.join(changed, "dist", "README.md"), path.join(late, "dist", "late.md")]) assert(fs.existsSync(file));
   });
 
   await test("a folder that may not be read keeps the whole worktree, and the reason names it", () => {

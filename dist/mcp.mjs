@@ -28354,6 +28354,62 @@ function rebuiltByRule(dir, rels, longNames, env) {
   for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path9.posix.basename(rel))) out.add(rel);
   return out;
 }
+var OWN_FILE = /^\.env|\.env$|\.(?:md|markdown|pdf|docx?|docm|odt|rtf|xls[xmb]?|ods|ppt[xm]?|odp|pages|numbers|pem|key|p12|pfx|jks|keystore|ppk|kdbx|gpg)$|^id_(?:rsa|dsa|ecdsa|ed25519)$/i;
+var TOOL_TEXT = /(?:^|\/)(?:\.pytest_cache\/README\.md|test-results\/(?:.+\/)?error-context\.md|playwright-report\/data\/[0-9a-f]{40}\.md)$/i;
+var isVenv = (entries) => entries.some((ent) => ent.name.toLowerCase() === "pyvenv.cfg");
+function ownFiles(dir, rel) {
+  const entries = fs7.readdirSync(path9.join(dir, rel), { withFileTypes: true });
+  if (isVenv(entries)) return [];
+  return entries.flatMap((ent) => {
+    const child = `${rel}/${ent.name}`;
+    if (ent.isSymbolicLink()) return [];
+    if (ent.isDirectory()) return TOOL_ONLY.has(ent.name.toLowerCase()) ? [] : ownFiles(dir, child);
+    return OWN_FILE.test(ent.name) && !TOOL_TEXT.test(child) ? [child] : [];
+  });
+}
+function notCopies(repo, dir, files, longNames, env) {
+  const asked = files.filter((rel) => !/[\r\n]/.test(rel));
+  if (!asked.length) return files;
+  const hashes = git(dir, [...longNames, "hash-object", "--stdin-paths"], env, asked.join("\n") + "\n");
+  const tracked = git(dir, ["ls-files", "--stage", "-z"], env);
+  const ids = hashes.stdout.split(/\r?\n/).filter(Boolean);
+  const known = new Set(tracked.stdout.split("\0").map((line) => line.split(" ")[1]));
+  const sure = hashes.code === 0 && tracked.code === 0 && ids.length === asked.length;
+  const sources = repo.copy.flatMap((cp) => {
+    try {
+      return [fs7.readFileSync(path9.resolve(repo.base, cp.from))];
+    } catch {
+      return [];
+    }
+  });
+  return files.filter((rel) => {
+    if (sure && known.has(ids[asked.indexOf(rel)])) return false;
+    return !sources.some((source) => source.equals(fs7.readFileSync(path9.join(dir, rel))));
+  });
+}
+function folderNote(dir, rel) {
+  let files = 0;
+  let newest = { name: "", at: -1 };
+  const walk = (at) => {
+    for (const ent of fs7.readdirSync(path9.join(dir, rel, at), { withFileTypes: true })) {
+      const child = at ? `${at}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) walk(child);
+      else if (!ent.isSymbolicLink()) {
+        files++;
+        const time3 = fs7.lstatSync(path9.join(dir, rel, child)).mtimeMs;
+        if (time3 > newest.at) newest = { name: child, at: time3 };
+      }
+    }
+  };
+  try {
+    if (TOOL_ONLY.has(path9.posix.basename(rel).toLowerCase()) || isVenv(fs7.readdirSync(path9.join(dir, rel), { withFileTypes: true }))) return rel;
+    walk("");
+  } catch {
+    return rel;
+  }
+  if (!files) return `${rel} (empty)`;
+  return `${rel} (${files} file${files === 1 ? "" : "s"}, newest ${newest.name.replace(/[\x00-\x1f\x7f]/g, " ")} of ${new Date(newest.at).toISOString().slice(0, 10)})`;
+}
 var rebuiltFile = (name) => /\.(tsbuildinfo|pyc)$/i.test(name) || /^(\.ds_store|thumbs\.db|desktop\.ini|\.eslintcache)$/i.test(name);
 function unchangedCopy(repo, dir, rel) {
   const file2 = path9.resolve(dir, rel);
@@ -28372,6 +28428,7 @@ function ignoredFiles(repo, dir, links, longNames, env) {
   const isLink2 = new Set(links);
   const lost = [];
   const rebuilt = [];
+  const own2 = [];
   const entries = r.out.split("\0").filter((line) => line.startsWith("!! ")).map((line) => line.slice(3).replace(/\/$/, ""));
   const byRule = rebuiltByRule(dir, entries, longNames, env);
   const visit2 = (rel, folder) => {
@@ -28383,6 +28440,7 @@ function ignoredFiles(repo, dir, links, longNames, env) {
     }
     if (TOOL_ONLY.has(name.toLowerCase()) || byRule.has(rel)) {
       rebuilt.push(rel);
+      if (!TOOL_ONLY.has(name.toLowerCase())) own2.push(...ownFiles(dir, rel));
       return;
     }
     for (const ent of fs7.readdirSync(path9.join(dir, rel), { withFileTypes: true })) {
@@ -28395,6 +28453,7 @@ function ignoredFiles(repo, dir, links, longNames, env) {
       if (!info) lost.push(rel);
       else if (!info.isSymbolicLink()) visit2(rel, info.isDirectory());
     }
+    lost.push(...notCopies(repo, dir, own2, longNames, env));
   } catch (error62) {
     return { reason: `can't be read: its ignored files (${error62.code ?? "unknown error"})`, rebuilt };
   }
@@ -29395,7 +29454,7 @@ function cleanup(args = {}, opts = {}) {
     const removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
-    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.map((rel) => folderNote(e.path, rel)).join(", ")}`);
     let stays = branchStays(e, repo, onRemote, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);

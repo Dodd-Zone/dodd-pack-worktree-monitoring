@@ -30,7 +30,7 @@ import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { taskIdOf, taskKeys } from "./tasks.ts";
 import { notePresence } from "./presence.ts";
 import { anotherRun, clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
-import { ignoredFiles, takenOffReason, unsavedReason } from "./unsaved.ts";
+import { folderNote, ignoredFiles, takenOffReason, unsavedReason } from "./unsaved.ts";
 
 export class WtError extends Error {
   constructor(message: string) {
@@ -1364,7 +1364,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     const removal: Removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
-    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.map((rel) => folderNote(e.path, rel)).join(", ")}`);
     let stays = branchStays(e, repo, onRemote, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr!.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
