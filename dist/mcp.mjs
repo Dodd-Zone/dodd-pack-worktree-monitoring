@@ -28441,6 +28441,48 @@ function logReason(dir, admin, branch, env) {
   const only = r.stdout.split(/\r?\n/).filter(Boolean);
   return only.length ? `commits that only this worktree's log knows (${only.length}): keep them with git branch <name> ${only[0].slice(0, 12)}` : null;
 }
+function writtenFiles(raw) {
+  const out = /* @__PURE__ */ new Set();
+  const fields = raw.split("\0");
+  for (let i = 0; i < fields.length; i++) {
+    const m = /^\s*:\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) /.exec(fields[i]);
+    if (m) out.add(`${m[1]} ${m[2]} ${fields[++i]}`);
+  }
+  return out;
+}
+function takenOffReason(base, branch, tracking, onRemote, env) {
+  const unknown2 = "can't tell whether its log is the last to know a commit";
+  const log = gitOut(base, ["reflog", "show", "--format=%H%x09%gs", `refs/heads/${branch}`, "--"], env);
+  if (log === null) return unknown2;
+  const rows2 = log.split(/\r?\n/).filter(Boolean).map((line) => ({ id: line.split("	")[0], by: line.slice(line.indexOf("	") + 1) }));
+  const copied = /^(?:commit \(amend\)|(?:rebase|pull)\b.*\(finish\)|rebase finished|rewritten during rebase)/;
+  const unheld = (tips) => {
+    const r = git(base, ["rev-list", "--ignore-missing", "--stdin", "--not", `--exclude=${tracking}`, "--all"], env, [...tips, ...onRemote ? [`^${onRemote}`] : []].join("\n") + "\n");
+    return r.code === 0 ? r.stdout.split(/\r?\n/).filter(Boolean) : null;
+  };
+  const left = rows2.flatMap(({ id }, i) => i && id !== rows2[i - 1].id && !copied.test(rows2[i - 1].by) ? [{ id, i }] : []);
+  if (!left.length) return null;
+  const only = unheld(left.map((x) => x.id));
+  if (!only) return unknown2;
+  const lost = /* @__PURE__ */ new Set();
+  for (const { id, i } of left) {
+    if (!only.includes(id) || lost.has(id)) continue;
+    const later = [...new Set(rows2.slice(0, i).map((row) => row.id))];
+    const fork = gitOut(base, ["merge-base", id, rows2[i - 1].id], env);
+    const had = fork === null ? null : git(base, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", fork, id], env);
+    const has = fork === null ? null : git(base, ["log", "--ignore-missing", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, [...later, `^${fork}`].join("\n") + "\n");
+    if (had?.code === 0 && has?.code === 0) {
+      const again = writtenFiles(has.stdout);
+      if ([...writtenFiles(had.stdout)].every((file2) => again.has(file2))) continue;
+    }
+    lost.add(id);
+  }
+  if (!lost.size) return null;
+  const commits = unheld([...lost]);
+  if (!commits) return unknown2;
+  const names = commits.slice(0, 5).map((id) => id.slice(0, 12)).join(", ") + (commits.length > 5 ? ", ..." : "");
+  return `only its log still knows ${commits.length} commit${commits.length === 1 ? "" : "s"} taken off it: ${names}. To keep them for good: git -C ${quotePath(base)} branch <name> ${commits[0].slice(0, 12)}`;
+}
 var UNFINISHED = [
   ["rebase-merge", "rebase"],
   ["rebase-apply", "rebase"],
@@ -29299,9 +29341,10 @@ function remoteHead(base, remote, branch, env) {
   return r.stdout.split(/\r?\n/).map((line) => line.split("	")).find(([, name]) => name === ref)?.[0] ?? "";
 }
 var mergedAsIs = (e) => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.prIntoBase === true && e.pr.headRefOid === e.head;
-function branchStays(e, repo, env) {
+function branchStays(e, repo, onRemote, env) {
   if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
-  if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
+  if (!e.branch) return null;
+  if (e.mergedIntoBase || mergedAsIs(e)) return takenOffReason(repo.base, e.branch, `refs/remotes/${repo.remoteName}/${e.branch}`, onRemote, env);
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
 }
@@ -29353,10 +29396,10 @@ function cleanup(args = {}, opts = {}) {
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
     if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo, c.env);
+    let stays = branchStays(e, repo, onRemote, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
-    if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
+    if (proven && !stays && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;
     appendLedger(c.home, ledger);
     c.log(`ledger: ${JSON.stringify(ledger)}`);
@@ -29424,6 +29467,7 @@ function cleanup(args = {}, opts = {}) {
       continue;
     }
     removal.removed = true;
+    stays ??= branchStays(e, repo, onRemote, c.env);
     if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
     else if (proven) {
       const why = deleteMerged(repo.base, e.branch, e.head, c.env);

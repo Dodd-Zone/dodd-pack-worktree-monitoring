@@ -422,7 +422,8 @@ A worktree is removed only when **all** of these hold:
   Except for `node_modules` and `__pycache__`, a folder counts only when the
   ignore rule names it. The dry run lists the folders that would go;
 - no stash was made on its branch;
-- every commit in its own log is known elsewhere too;
+- every commit in its own log is on a branch or a tag, or in its branch's log,
+  which outlives it when it is the last to know one (step 4 below);
 - no rebase, merge, cherry-pick, revert or bisect is unfinished;
 - no file is marked `skip-worktree` or `assume-unchanged`;
 - on Windows, no folder has two names that differ only in case.
@@ -453,6 +454,11 @@ Removal never uses `--force`. For each worktree:
 4. The local branch is deleted with `git branch -d` when its commits are in
    `baseRef`, or directly when the PR was merged into the base branch with
    exactly the branch's tip (a squash merge). Otherwise it stays and is named.
+   It also stays, with its log, when that log is the last to know a commit that
+   was taken off it (`git reset`, `git branch -f`). The dry run names the
+   commits. What an amend or a rebase replaced does not count, nor work that a
+   later commit of the branch has again. Git itself forgets such a commit after
+   30 days: give it a branch to keep it.
    The base, the default and the protected branches always stay, and the remote
    branch is never touched.
 

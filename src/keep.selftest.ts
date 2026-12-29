@@ -204,6 +204,137 @@ try {
     } finally { sh(base, "push", "--force", "origin", `${before}:refs/heads/main`); }
   });
 
+  /** One commit with these files; its id. */
+  const commit = (dir: string, files: Record<string, string>, ...how: string[]) => {
+    for (const [name, text] of Object.entries(files)) put(path.join(dir, name), text);
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-m", Object.keys(files).join(" "), ...how);
+    return sh(dir, "rev-parse", "HEAD");
+  };
+  /** The worktree goes, and its branch stays with the log that alone knows `ids`: the dry run and the real run both name them. */
+  function branchKept(dir: string, ids: string[], more: NodeJS.ProcessEnv = {}): void {
+    const branch = `feat/${path.basename(dir)}`;
+    const why = `only its log still knows ${ids.length} commit${ids.length === 1 ? "" : "s"} taken off it: ${ids.map((id) => id.slice(0, 12)).join(", ")}. To keep them for good: git -C `;
+    const dry = notes(run({}, undefined, more), dir);
+    assert(dry.includes(`will keep the local branch ${branch}: ${why}`), dry);
+    assert(!dry.includes("will delete local branch"), dry);
+    const r = run({ yes: true }, undefined, more);
+    assert.equal(removal(r, dir)?.removed, true, notes(r, dir));
+    assert(notes(r, dir).includes(`kept the local branch ${branch} (head `) && notes(r, dir).includes(why), notes(r, dir));
+    const log = sh(base, "reflog", "show", "--format=%H", `refs/heads/${branch}`);
+    for (const id of ids) assert(log.includes(id), "the branch's log still has it");
+    sh(base, "branch", "saved", /branch <name> ([0-9a-f]{12})$/m.exec(notes(r, dir))![1]!);
+    assert.equal(sh(base, "rev-parse", "saved"), ids[0]);
+    sh(base, "branch", "-D", "saved");
+  }
+  /** Worktree and branch both go. */
+  function bothGo(dirs: string[], more: NodeJS.ProcessEnv = {}): void {
+    const dry = run({}, undefined, more);
+    for (const dir of dirs) assert(!notes(dry, dir).includes("will keep"), `${path.basename(dir)}: ${notes(dry, dir)}`);
+    const r = run({ yes: true }, undefined, more);
+    for (const dir of dirs) {
+      assert.equal(removal(r, dir)?.removed, true, `${path.basename(dir)}: ${notes(r, dir)}`);
+      assert.equal(sh(base, "branch", "--list", `feat/${path.basename(dir)}`), "", notes(r, dir));
+    }
+  }
+  const merged = (...slugs: string[]) => {
+    const file = path.join(tmp, "merged.json");
+    const fake = path.join(tmp, "merged-gh.mjs");
+    put(file, JSON.stringify(slugs.map((slug, i) => ({ number: i + 1, state: "MERGED", url: `u${i}`, head: `feat/${slug}`, headRefOid: sh(base, "rev-parse", `feat/${slug}`), baseRefName: "main" }))));
+    put(fake, `import fs from "node:fs"; const a = process.argv.slice(2); console.log(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8")).filter((p) => p.head === a[a.indexOf("--head") + 1])));`);
+    return { DODD_WT_GH: fake };
+  };
+
+  /** Runs with the base branch as it was, whatever the test pushes to it. */
+  const onMain = (check: () => void) => {
+    const before = sh(base, "rev-parse", "origin/main");
+    try { check(); } finally { sh(base, "push", "--force", "origin", `${before}:refs/heads/main`); sh(base, "reset", "--hard", before); }
+  };
+
+  await test("commits taken off a branch: after a normal merge the branch stays with its log, and they are named", () => onMain(() => {
+    const dir = make("off-merged");
+    const idea = commit(dir, { "idea.txt": "work\n" });
+    sh(dir, "reset", "--hard", "HEAD~1");
+    commit(dir, { "done.txt": "done\n" });
+    sh(dir, "push", "origin", "HEAD:main");
+    branchKept(dir, [idea]);
+  }));
+
+  await test("commits taken off a branch: after a squash merge too", () => {
+    const dir = make("off-squash");
+    const aside = commit(dir, { "aside.txt": "aside\n" });
+    sh(dir, "reset", "--hard", "HEAD~1");
+    commit(dir, { "feature.txt": "feature\n" });
+    sh(dir, "push", "-u", "origin", "HEAD");
+    branchKept(dir, [aside], merged("off-squash"));
+  });
+
+  await test("commits taken off a branch: by pointing it somewhere else, and one that was amended before", () => {
+    const [forced, amended] = ["off-forced", "off-amended"].map(make) as [string, string];
+    const [one, two] = [commit(forced, { "a.txt": "a\n" }), commit(forced, { "b.txt": "b\n" })];
+    sh(forced, "checkout", "-B", "feat/off-forced", "origin/main");
+    branchKept(forced, [two, one]);
+    const again = make("off-amended-2");
+    commit(again, { "c.txt": "c\n" });
+    const last = commit(again, { "c.txt": "better\n" }, "--amend");
+    sh(again, "checkout", "--detach");
+    sh(again, "branch", "-f", "feat/off-amended-2", "origin/main");
+    sh(again, "checkout", "feat/off-amended-2");
+    branchKept(again, [last]);
+    assert(!fs.existsSync(amended), "one with nothing taken off went");
+  });
+
+  await test("commits taken off a branch: this clone's copy of a branch that is gone on the remote does not hold them, the remote branch does", () => {
+    const [gone, there] = ["off-gone", "off-there"].map(make) as [string, string];
+    const [away] = [gone, there].map((dir) => { const id = commit(dir, { [`${path.basename(dir)}.txt`]: "pushed\n" }); sh(dir, "push", "-u", "origin", "HEAD"); sh(dir, "reset", "--hard", "origin/main"); return id; });
+    sh(remote, "update-ref", "-d", "refs/heads/feat/off-gone");
+    assert.equal(sh(base, "rev-parse", "refs/remotes/origin/feat/off-gone"), away, "the copy is still here");
+    assert(!notes(run(), there).includes("will keep"), notes(run(), there));
+    branchKept(gone, [away!]);
+    assert.equal(sh(base, "branch", "--list", "feat/off-there"), "");
+  });
+
+  await test("a commit made and taken off while cleanup runs keeps the branch", () => {
+    const dir = make("off-late");
+    let id = "";
+    const r = run({ yes: true }, (line) => { if (line.startsWith("ledger:")) { id = commit(dir, { "late.txt": "late\n" }); sh(dir, "reset", "--hard", "HEAD~1"); } });
+    assert.equal(removal(r, dir)?.removed, true, notes(r, dir));
+    assert(notes(r, dir).includes(`only its log still knows 1 commit taken off it: ${id.slice(0, 12)}`), notes(r, dir));
+    assert.equal(sh(base, "branch", "--list", "--format=%(refname:short)", "feat/off-late"), "feat/off-late");
+  });
+
+  await test("ordinary work lets worktree and branch go: amend, rebase, squash by hand, a commit made again, a moved base and a squash merge", () => onMain(() => {
+    const [amend, rebase, soft, redo, onto] = ["go-amend", "go-rebase", "go-soft", "go-redo", "go-onto"].map(make) as [string, string, string, string, string];
+    for (const dir of [amend, rebase, soft, redo]) for (const n of ["1", "2", "3"]) commit(dir, { [`${path.basename(dir)}-${n}.txt`]: n, [`${path.basename(dir)}.txt`]: n });
+    commit(amend, { "go-amend.txt": "better\n" }, "--amend");
+    const r = spawnSync("git", ["-C", rebase, "rebase", "-i", "origin/main"], { env: { ...env, GIT_SEQUENCE_EDITOR: "sed -i 2s/pick/fixup/" }, encoding: "utf8", windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    sh(soft, "reset", "--soft", "origin/main");
+    sh(soft, "commit", "-m", "all in one");
+    sh(redo, "reset", "HEAD~1");
+    commit(redo, { "more.txt": "one file more\n" });
+    // Its work is in the base as one commit, with something else on top; then the branch was put there.
+    commit(onto, { "onto.txt": "onto\n" });
+    commit(onto, { "onto-2.txt": "onto\n" });
+    const work = path.join(tmp, "elsewhere", "github");
+    sh(base, "worktree", "add", "--detach", work, "origin/main");
+    sh(work, "merge", "--squash", "feat/go-onto");
+    sh(work, "commit", "-m", "squash merge");
+    commit(work, { "onto.txt": "changed later\n" });
+    for (const dir of [amend, rebase, soft, redo]) sh(work, "merge", "--no-ff", "-m", "merge", `feat/${path.basename(dir)}`);
+    sh(work, "push", "origin", "HEAD:main");
+    sh(base, "merge", "--ff-only", "origin/main"); // `git branch -d` asks the clone's own branch too
+    sh(onto, "reset", "--hard", "origin/main");
+    bothGo([amend, rebase, soft, redo, onto]);
+    // Squash merged on GitHub, after an amend and a forced push.
+    const squash = make("go-squash");
+    commit(squash, { "s.txt": "one\n" });
+    sh(squash, "push", "-u", "origin", "HEAD");
+    commit(squash, { "s.txt": "two\n" }, "--amend");
+    sh(squash, "push", "--force", "origin", "HEAD");
+    bothGo([squash], merged("go-squash"));
+  }));
+
   await test("a real file that takes the place of a link while the links go is not deleted", () => {
     const dir = make("swap");
     const target = path.join(tmp, "elsewhere", "target");

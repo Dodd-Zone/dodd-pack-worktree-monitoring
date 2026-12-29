@@ -30,7 +30,7 @@ import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { taskIdOf, taskKeys } from "./tasks.ts";
 import { notePresence } from "./presence.ts";
 import { anotherRun, clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
-import { ignoredFiles, unsavedReason } from "./unsaved.ts";
+import { ignoredFiles, takenOffReason, unsavedReason } from "./unsaved.ts";
 
 export class WtError extends Error {
   constructor(message: string) {
@@ -1298,12 +1298,13 @@ const mergedAsIs = (e: WtEntry): boolean => Boolean(e.branch && e.head) && e.pr?
 
 /**
  * Why the local branch outlives its worktree, or null when it may go too: its commits are in the base branch, or its
- * pull request was merged as it is. What `git branch -d` goes by is no proof: the last fetched state of the remote
- * branch, which can be long gone.
+ * pull request was merged as it is, and its log is not the last to know a commit. What `git branch -d` goes by is no
+ * proof: the last fetched state of the remote branch, which can be long gone (`onRemote` is what the remote says now).
  */
-function branchStays(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv): string | null {
+function branchStays(e: WtEntry, repo: RepoProfile, onRemote: string | null, env: NodeJS.ProcessEnv): string | null {
   if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
-  if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
+  if (!e.branch) return null;
+  if (e.mergedIntoBase || mergedAsIs(e)) return takenOffReason(repo.base, e.branch, `refs/remotes/${repo.remoteName}/${e.branch}`, onRemote, env);
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
 }
@@ -1364,10 +1365,10 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
     if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo, c.env);
+    let stays = branchStays(e, repo, onRemote, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr!.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
-    if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
+    if (proven && !stays && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;
 
     // Ledger line first (rule L1), then the removal.
@@ -1446,6 +1447,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
       continue;
     }
     removal.removed = true;
+    stays ??= branchStays(e, repo, onRemote, c.env); // a commit can have been made and taken off since
     if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
     else if (proven) {
       const why = deleteMerged(repo.base, e.branch!, e.head!, c.env);

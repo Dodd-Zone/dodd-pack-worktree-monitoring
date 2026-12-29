@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { git, gitOut, gitStatus } from "./exec.ts";
 import type { RepoProfile } from "./profiles.ts";
+import { quotePath } from "./provider.ts";
 
 /**
  * Ignored folders that tools fill and can fill again. People use most of these names too, so one counts only when
@@ -147,6 +148,59 @@ function logReason(dir: string, admin: string, branch: string | null, env: NodeJ
   if (r.code !== 0) return "can't be read: the commits in the worktree's own log";
   const only = r.stdout.split(/\r?\n/).filter(Boolean);
   return only.length ? `commits that only this worktree's log knows (${only.length}): keep them with git branch <name> ${only[0]!.slice(0, 12)}` : null;
+}
+
+/** `git log` or `git diff-tree` with --raw -z: each file a commit wrote or deleted, as "<mode> <blob> <path>". */
+function writtenFiles(raw: string): Set<string> {
+  const out = new Set<string>();
+  const fields = raw.split("\0");
+  for (let i = 0; i < fields.length; i++) {
+    const m = /^\s*:\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) /.exec(fields[i]!);
+    if (m) out.add(`${m[1]} ${m[2]} ${fields[++i]}`);
+  }
+  return out;
+}
+
+/**
+ * Why a branch that could go stays: commits were taken off it, by a reset or by pointing it somewhere else, and its log is
+ * the last to know them. Git deletes that log with the branch. What an amend or a rebase replaced does not count, nor work
+ * that a later commit of the branch has again, as after a squash by hand. `tracking` is this clone's copy of the remote
+ * branch: it can be long gone there, so only `onRemote`, the commit the remote has now, counts. Reads only.
+ */
+export function takenOffReason(base: string, branch: string, tracking: string, onRemote: string | null, env: NodeJS.ProcessEnv): string | null {
+  const unknown = "can't tell whether its log is the last to know a commit";
+  const log = gitOut(base, ["reflog", "show", "--format=%H%x09%gs", `refs/heads/${branch}`, "--"], env);
+  if (log === null) return unknown;
+  const rows = log.split(/\r?\n/).filter(Boolean).map((line) => ({ id: line.split("\t")[0]!, by: line.slice(line.indexOf("\t") + 1) })); // the newest first
+  const copied = /^(?:commit \(amend\)|(?:rebase|pull)\b.*\(finish\)|rebase finished|rewritten during rebase)/;
+  /** The commits behind `tips` that no ref holds. One Git has already cleared away cannot be lost any more. */
+  const unheld = (tips: string[]): string[] | null => {
+    const r = git(base, ["rev-list", "--ignore-missing", "--stdin", "--not", `--exclude=${tracking}`, "--all"], env, [...tips, ...(onRemote ? [`^${onRemote}`] : [])].join("\n") + "\n");
+    return r.code === 0 ? r.stdout.split(/\r?\n/).filter(Boolean) : null;
+  };
+  // Each commit the branch pointed to, with the place in the log of what replaced it.
+  const left = rows.flatMap(({ id }, i) => (i && id !== rows[i - 1]!.id && !copied.test(rows[i - 1]!.by) ? [{ id, i }] : []));
+  if (!left.length) return null;
+  const only = unheld(left.map((x) => x.id));
+  if (!only) return unknown;
+  const lost = new Set<string>();
+  for (const { id, i } of left) {
+    if (!only.includes(id) || lost.has(id)) continue;
+    const later = [...new Set(rows.slice(0, i).map((row) => row.id))];
+    const fork = gitOut(base, ["merge-base", id, rows[i - 1]!.id], env);
+    const had = fork === null ? null : git(base, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", fork, id], env);
+    const has = fork === null ? null : git(base, ["log", "--ignore-missing", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, [...later, `^${fork}`].join("\n") + "\n");
+    if (had?.code === 0 && has?.code === 0) {
+      const again = writtenFiles(has.stdout);
+      if ([...writtenFiles(had.stdout)].every((file) => again.has(file))) continue;
+    }
+    lost.add(id);
+  }
+  if (!lost.size) return null;
+  const commits = unheld([...lost]);
+  if (!commits) return unknown;
+  const names = commits.slice(0, 5).map((id) => id.slice(0, 12)).join(", ") + (commits.length > 5 ? ", ..." : "");
+  return `only its log still knows ${commits.length} commit${commits.length === 1 ? "" : "s"} taken off it: ${names}. To keep them for good: git -C ${quotePath(base)} branch <name> ${commits[0]!.slice(0, 12)}`;
 }
 
 /** What Git keeps in a worktree's own Git folder while one of these is not finished. */
