@@ -380,13 +380,13 @@ function assertIdle(c: Pick<Ctx, "home" | "now">, target: string): void {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; // its session has just ended
       throw new Error(`can't tell whether a session is using it: ${path.join(dir, name)} can't be read`);
     }
-    if (typeof rec?.worktree !== "string" || rec.lastEvent === "stop") continue;
+    if (typeof rec?.worktree !== "string") continue;
     const state = presenceState(rec, c.now().getTime());
     if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using it");
   }
 }
 
-/** Why a worktree is in use, or null. A session whose turn has ended does not count, nor a program that is no agent session. */
+/** Why a worktree is in use, or null. A session that waits for an answer counts, too, until the core calls its record stale. A program that is no agent session is not seen. */
 export function inUseReason(c: Pick<Ctx, "home" | "now">, target: string): string | null {
   try {
     assertIdle(c, target);

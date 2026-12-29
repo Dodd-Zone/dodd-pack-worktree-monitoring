@@ -28601,7 +28601,7 @@ function assertIdle(c, target) {
       if (error62.code === "ENOENT") continue;
       throw new Error(`can't tell whether a session is using it: ${path7.join(dir, name)} can't be read`);
     }
-    if (typeof rec?.worktree !== "string" || rec.lastEvent === "stop") continue;
+    if (typeof rec?.worktree !== "string") continue;
     const state = presenceState(rec, c.now().getTime());
     if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using it");
   }

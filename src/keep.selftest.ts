@@ -236,12 +236,12 @@ try {
     return presenceFile(state, id);
   };
 
-  await test("a worktree that a live session works in stays, and the scan says so; one whose session has stopped or was long gone goes", () => {
-    const [busy, below, done, old] = ["use-busy", "use-below", "use-done", "use-old"].map(make) as [string, string, string, string];
-    const files = [session("session-busy", busy, "tool"), session("session-below", path.join(below, "src"), "prompt"), session("session-done", done, "stop"), session("session-old", old, "tool", 60 * 48)];
+  await test("a worktree that a live session works in stays, and the scan says so; so does one whose session waits for an answer; one whose session was long gone goes", () => {
+    const [busy, below, waits, done, old] = ["use-busy", "use-below", "use-waits", "use-done", "use-old"].map(make) as [string, string, string, string, string];
+    const files = [session("session-busy", busy, "tool"), session("session-below", path.join(below, "src"), "prompt"), session("session-waits", waits, "stop", 60), session("session-done", done, "stop", 180), session("session-old", old, "tool", 60 * 48)];
     try {
       const rows = scanRows({ home, env, noPr: true }).rows;
-      for (const dir of [busy, below]) {
+      for (const dir of [busy, below, waits]) {
         kept(dir, "a live session is using it", path.join(dir, "README.md"));
         assert.deepEqual(rows.find((x) => same(x.path, dir))?.cleanup, { eligible: false, reasons: ["a live session is using it"] });
       }
