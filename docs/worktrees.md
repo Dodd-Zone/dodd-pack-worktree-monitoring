@@ -304,7 +304,7 @@ commands and writes it into the evidence.
 | Placeholder | Expands to |
 |---|---|
 | `{seed}` | the run's seed |
-| `{changed}` | the existing files that differ from the merge base (committed, uncommitted, untracked), minus `verify.generated`, each double-quoted |
+| `{changed}` | the existing files that differ from the merge base (committed, uncommitted, untracked), minus `verify.generated`, each quoted as one argument |
 | `{changed:<glob>}` | the same, filtered by a glob (`{changed:src/**/*.ts}`) |
 
 A command whose placeholder expands to nothing is skipped and the evidence says
@@ -420,10 +420,23 @@ A worktree is removed only when **all** of these hold:
   (`node_modules`, `dist`, `build`, `target`, `.venv` and the like), files such
   as `*.tsbuildinfo`, and an unchanged copy from the `copy` list do not count.
   Except for `node_modules` and `__pycache__`, a folder counts only when the
-  ignore rule names it. The dry run lists the folders that would go;
+  ignore rule names it. In such a folder a `.env*`, a key file, a `.md`, a PDF
+  or an office document still counts, unless it is a copy of a tracked file or of
+  a `copy` source, or a test tool wrote it (`.pytest_cache/README.md`, Playwright's
+  reports). Nobody looks into `node_modules`, `__pycache__` and virtual
+  environments. Pictures and data go with their folder: the dry run lists each
+  folder with its number of files and the newest one. When a build writes such
+  documents itself, delete its folder before the cleanup;
 - no stash was made on its branch;
-- every commit in its own log is known elsewhere too;
+- every commit in its own log is on a branch or a tag, or in its branch's log,
+  which outlives it when it is the last to know one (step 4 below);
 - no rebase, merge, cherry-pick, revert or bisect is unfinished;
+- no live session works in it, by the core's presence records, and the command
+  itself doesn't run in it. A session that waits for your answer counts,
+  too, until two hours after its last sign of life. One that works from another
+  folder (`git -C`) counts for two hours after it pushed or landed the worktree,
+  except in a cleanup it starts itself. Other programs, such as a dev server,
+  are not seen: stop them first;
 - no file is marked `skip-worktree` or `assume-unchanged`;
 - on Windows, no folder has two names that differ only in case.
 
@@ -453,6 +466,12 @@ Removal never uses `--force`. For each worktree:
 4. The local branch is deleted with `git branch -d` when its commits are in
    `baseRef`, or directly when the PR was merged into the base branch with
    exactly the branch's tip (a squash merge). Otherwise it stays and is named.
+   It also stays, with its log, when that log is the last to know a commit that
+   was taken off it (`git reset`, `git branch -f`). The dry run names the
+   commits. What an amend or a rebase replaced does not count, nor work that a
+   later commit of the branch has again. Work that a commit added and the next
+   one took back does count. Git itself forgets such a commit after
+   30 days: give it a branch to keep it.
    The base, the default and the protected branches always stay, and the remote
    branch is never touched.
 
@@ -480,7 +499,8 @@ and refuses when:
   or the folder has more than 100,000 entries or 64 levels.
 
 The delete goes through Windows PowerShell and `dist/windows/`, which holds each
-file open and checks its identity before it deletes it. An interrupted run can
+file open and checks its identity before it deletes it. It also runs where
+Windows forbids script files, unless a group policy does. An interrupted run can
 leave a partial tree; run it again. The branch stays.
 
 ## MCP tools

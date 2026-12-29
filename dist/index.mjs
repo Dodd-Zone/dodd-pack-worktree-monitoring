@@ -5,8 +5,12 @@ import { createRequire as createBundleRequire } from "node:module"; const requir
 // and scripts/build.mjs puts this file's text at the top of each ESM bundle.
 // tsx comes from the core named by DODD_CORE_ROOT (its services and packages
 // install it), else from this pack's own dev dependencies.
+//
+// Before that it makes Windows start programs, such as Git and gh, only from PATH and never from the current
+// folder. The value tells src/exec.ts that the pack set it, not the user.
 import { createRequire as __coreTsxRequire } from "node:module";
 import __coreTsxPath from "node:path";
+if (process.platform === "win32") process.env.NoDefaultCurrentDirectoryInExePath ??= "dodd-wt";
 {
   const core = process.env.DODD_CORE_ROOT?.trim();
   if (!core) throw new Error("Set DODD_CORE_ROOT to the installed Dodd core checkout (the core sets it when it runs this pack).");
@@ -27951,9 +27955,11 @@ function gitOut(dir, args, env) {
   return r.code === 0 ? r.stdout.trim() : null;
 }
 function runShell(command, cwd, env) {
+  const own2 = { ...env ?? process.env };
+  if (own2.NoDefaultCurrentDirectoryInExePath === "dodd-wt") delete own2.NoDefaultCurrentDirectoryInExePath;
   const r = spawnSync2(command, {
     cwd,
-    env: env ?? process.env,
+    env: own2,
     shell: true,
     encoding: "utf8",
     windowsHide: true,
@@ -28462,8 +28468,8 @@ function gamingCheck(wt, baseRef, env, generated = []) {
   }
   return { mergeBase, findings, ...info.length ? { info } : {}, allowed, ok: findings.length === 0 || allowed !== null };
 }
-function quoteArg(p) {
-  return `"${p.replace(/"/g, "")}"`;
+function quoteArg(p, platform) {
+  return platform === "win32" ? `"${p.replace(/"/g, "")}"` : shQuote(p);
 }
 function expandCommand(command, seed, changed, platform = process.platform) {
   let skip;
@@ -28471,7 +28477,7 @@ function expandCommand(command, seed, changed, platform = process.platform) {
   out = out.replace(/\{changed(?::([^}]+))?\}/g, (_m, glob) => {
     const files = glob ? changed().filter((f) => globToRegExp(glob.trim()).test(f)) : changed();
     if (!files.length) skip ??= glob ? `no changed files match ${glob.trim()}` : "no changed files";
-    return files.map(quoteArg).join(" ");
+    return files.map((f) => quoteArg(f, platform)).join(" ");
   });
   if (skip) return { skip };
   if (platform === "win32" && out.length > MAX_COMMAND_CHARS) return { error: `the command is ${out.length} characters after expansion, over the ${MAX_COMMAND_CHARS} cmd.exe allows; narrow the glob` };
@@ -28991,6 +28997,62 @@ function rebuiltByRule(dir, rels, longNames, env) {
   for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path12.posix.basename(rel))) out.add(rel);
   return out;
 }
+var OWN_FILE = /^\.env|\.env$|\.(?:md|markdown|pdf|docx?|docm|odt|rtf|xls[xmb]?|ods|ppt[xm]?|odp|pages|numbers|pem|key|p12|pfx|jks|keystore|ppk|kdbx|gpg)$|^id_(?:rsa|dsa|ecdsa|ed25519)$/i;
+var TOOL_TEXT = /(?:^|\/)(?:\.pytest_cache\/README\.md|test-results\/(?:.+\/)?error-context\.md|playwright-report\/data\/[0-9a-f]{40}\.md)$/i;
+var isVenv = (entries) => entries.some((ent) => ent.name.toLowerCase() === "pyvenv.cfg");
+function ownFiles(dir, rel) {
+  const entries = fs10.readdirSync(path12.join(dir, rel), { withFileTypes: true });
+  if (isVenv(entries)) return [];
+  return entries.flatMap((ent) => {
+    const child = `${rel}/${ent.name}`;
+    if (ent.isSymbolicLink()) return [];
+    if (ent.isDirectory()) return TOOL_ONLY.has(ent.name.toLowerCase()) ? [] : ownFiles(dir, child);
+    return OWN_FILE.test(ent.name) && !TOOL_TEXT.test(child) ? [child] : [];
+  });
+}
+function notCopies(repo, dir, files, longNames, env) {
+  const asked = files.filter((rel) => !/[\r\n]/.test(rel));
+  if (!asked.length) return files;
+  const hashes = git(dir, [...longNames, "hash-object", "--stdin-paths"], env, asked.join("\n") + "\n");
+  const tracked = git(dir, ["ls-files", "--stage", "-z"], env);
+  const ids = hashes.stdout.split(/\r?\n/).filter(Boolean);
+  const known = new Set(tracked.stdout.split("\0").map((line) => line.split(" ")[1]));
+  const sure = hashes.code === 0 && tracked.code === 0 && ids.length === asked.length;
+  const sources = repo.copy.flatMap((cp) => {
+    try {
+      return [fs10.readFileSync(path12.resolve(repo.base, cp.from))];
+    } catch {
+      return [];
+    }
+  });
+  return files.filter((rel) => {
+    if (sure && known.has(ids[asked.indexOf(rel)])) return false;
+    return !sources.some((source) => source.equals(fs10.readFileSync(path12.join(dir, rel))));
+  });
+}
+function folderNote(dir, rel) {
+  let files = 0;
+  let newest = { name: "", at: -1 };
+  const walk = (at) => {
+    for (const ent of fs10.readdirSync(path12.join(dir, rel, at), { withFileTypes: true })) {
+      const child = at ? `${at}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) walk(child);
+      else if (!ent.isSymbolicLink()) {
+        files++;
+        const time3 = fs10.lstatSync(path12.join(dir, rel, child)).mtimeMs;
+        if (time3 > newest.at) newest = { name: child, at: time3 };
+      }
+    }
+  };
+  try {
+    if (TOOL_ONLY.has(path12.posix.basename(rel).toLowerCase()) || isVenv(fs10.readdirSync(path12.join(dir, rel), { withFileTypes: true }))) return rel;
+    walk("");
+  } catch {
+    return rel;
+  }
+  if (!files) return `${rel} (empty)`;
+  return `${rel} (${files} file${files === 1 ? "" : "s"}, newest ${newest.name.replace(/[\x00-\x1f\x7f]/g, " ")} of ${new Date(newest.at).toISOString().slice(0, 10)})`;
+}
 var rebuiltFile = (name) => /\.(tsbuildinfo|pyc)$/i.test(name) || /^(\.ds_store|thumbs\.db|desktop\.ini|\.eslintcache)$/i.test(name);
 function unchangedCopy(repo, dir, rel) {
   const file2 = path12.resolve(dir, rel);
@@ -29009,6 +29071,7 @@ function ignoredFiles(repo, dir, links, longNames, env) {
   const isLink2 = new Set(links);
   const lost = [];
   const rebuilt = [];
+  const own2 = [];
   const entries = r.out.split("\0").filter((line) => line.startsWith("!! ")).map((line) => line.slice(3).replace(/\/$/, ""));
   const byRule = rebuiltByRule(dir, entries, longNames, env);
   const visit2 = (rel, folder) => {
@@ -29020,6 +29083,7 @@ function ignoredFiles(repo, dir, links, longNames, env) {
     }
     if (TOOL_ONLY.has(name.toLowerCase()) || byRule.has(rel)) {
       rebuilt.push(rel);
+      if (!TOOL_ONLY.has(name.toLowerCase())) own2.push(...ownFiles(dir, rel));
       return;
     }
     for (const ent of fs10.readdirSync(path12.join(dir, rel), { withFileTypes: true })) {
@@ -29032,6 +29096,7 @@ function ignoredFiles(repo, dir, links, longNames, env) {
       if (!info) lost.push(rel);
       else if (!info.isSymbolicLink()) visit2(rel, info.isDirectory());
     }
+    lost.push(...notCopies(repo, dir, own2, longNames, env));
   } catch (error62) {
     return { reason: `can't be read: its ignored files (${error62.code ?? "unknown error"})`, rebuilt };
   }
@@ -29077,6 +29142,60 @@ function logReason(dir, admin, branch, env) {
   if (r.code !== 0) return "can't be read: the commits in the worktree's own log";
   const only = r.stdout.split(/\r?\n/).filter(Boolean);
   return only.length ? `commits that only this worktree's log knows (${only.length}): keep them with git branch <name> ${only[0].slice(0, 12)}` : null;
+}
+function writtenFiles(raw) {
+  const out = /* @__PURE__ */ new Set();
+  const fields = raw.split("\0");
+  for (let i = 0; i < fields.length; i++) {
+    const m = /^\s*:\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) /.exec(fields[i]);
+    if (m) out.add(`${m[1]} ${m[2]} ${fields[++i]}`);
+  }
+  return out;
+}
+function takenOffReason(base, branch, tracking, onRemote, env) {
+  const unknown2 = "can't tell whether its log is the last to know a commit";
+  const log = gitOut(base, ["reflog", "show", "--format=%H%x09%gs", `refs/heads/${branch}`, "--"], env);
+  if (log === null) return unknown2;
+  const rows = log.split(/\r?\n/).filter(Boolean).map((line) => ({ id: line.split("	")[0], by: line.slice(line.indexOf("	") + 1) }));
+  const copied = /^(?:commit \(amend\)|(?:rebase|pull)\b.*\(finish\)|rebase finished|rewritten during rebase)/;
+  const unheld = (tips) => {
+    const r = git(base, ["rev-list", "--ignore-missing", "--stdin", "--not", `--exclude=${tracking}`, "--all"], env, [...tips, ...onRemote ? [`^${onRemote}`] : []].join("\n") + "\n");
+    return r.code === 0 ? r.stdout.split(/\r?\n/).filter(Boolean) : null;
+  };
+  const left = rows.flatMap(({ id }, i) => i && id !== rows[i - 1].id && !copied.test(rows[i - 1].by) ? [{ id, i }] : []);
+  if (!left.length) return null;
+  const only = unheld(left.map((x) => x.id));
+  if (!only) return unknown2;
+  const takenBack = (fork, id, shown2) => {
+    const ids = unheld([id, `^${fork}`]);
+    if (!ids?.length) return ids;
+    const wrote = git(base, ["log", "--no-walk=unsorted", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, ids.join("\n") + "\n");
+    const before = git(base, ["ls-tree", "-r", "-z", fork], env);
+    if (wrote.code !== 0 || before.code !== 0) return null;
+    const pathOf = (file2) => file2.slice(file2.indexOf(" ", 7) + 1);
+    const paths = new Set([...shown2].map(pathOf));
+    const had = new Set(before.stdout.split("\0").map((line) => line.replace(/^(\d+) \w+ ([0-9a-f]+)\t/, "$1 $2 ")));
+    return [...writtenFiles(wrote.stdout)].filter((file2) => !file2.startsWith("000000 ") && !paths.has(pathOf(file2)) && !had.has(file2));
+  };
+  const lost = /* @__PURE__ */ new Set();
+  for (const { id, i } of left) {
+    if (!only.includes(id) || lost.has(id)) continue;
+    const later = [...new Set(rows.slice(0, i).map((row) => row.id))];
+    const fork = gitOut(base, ["merge-base", id, rows[i - 1].id], env);
+    const had = fork === null ? null : git(base, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", fork, id], env);
+    const has = fork === null ? null : git(base, ["log", "--ignore-missing", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, [...later, `^${fork}`].join("\n") + "\n");
+    if (fork !== null && had?.code === 0 && has?.code === 0) {
+      const again = writtenFiles(has.stdout);
+      const shown2 = writtenFiles(had.stdout);
+      if ([...shown2].every((file2) => again.has(file2)) && takenBack(fork, id, shown2)?.every((file2) => again.has(file2))) continue;
+    }
+    lost.add(id);
+  }
+  if (!lost.size) return null;
+  const commits = unheld([...lost]);
+  if (!commits) return unknown2;
+  const names2 = commits.slice(0, 5).map((id) => id.slice(0, 12)).join(", ") + (commits.length > 5 ? ", ..." : "");
+  return `only its log still knows ${commits.length} commit${commits.length === 1 ? "" : "s"} taken off it: ${names2}. To keep them for good: git -C ${quotePath(base)} branch <name> ${commits[0].slice(0, 12)}`;
 }
 var UNFINISHED = [
   ["rebase-merge", "rebase"],
@@ -29218,7 +29337,7 @@ function helper() {
   const system = path13.join(SystemRoot, "System32");
   return {
     host: path13.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
-    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
     options: { cwd: system, windowsHide: true, timeout: 3e5, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } }
   };
 }
@@ -29355,6 +29474,44 @@ function readEvidence(c, target) {
   if (!info) return null;
   if (!info.isFile() || info.size > 64000000n) throw new Error("the file list that cleanup saved can't be read");
   return evidenceSchema.parse(JSON.parse(fs11.readFileSync(file2, "utf8")));
+}
+function assertIdle(c, target) {
+  const overlaps = (dir2) => {
+    stat(dir2);
+    return maySame(dir2, target) || mayHold(target, dir2);
+  };
+  if (overlaps(process.cwd())) throw new Error("this command runs in it: run it from another folder");
+  const dir = presenceDir(stateDirOf(c.home));
+  if (!stat(dir)) return;
+  const caller = callerSession(c.env).session;
+  for (const name of fs11.readdirSync(dir).filter((name2) => name2.endsWith(".json"))) {
+    let rec;
+    let written;
+    try {
+      rec = JSON.parse(fs11.readFileSync(path13.join(dir, name), "utf8"));
+      written = fs11.statSync(path13.join(dir, name)).mtime.toISOString();
+    } catch (error62) {
+      if (error62.code === "ENOENT") continue;
+      throw new Error(`can't tell whether a session is using it: ${path13.join(dir, name)} can't be read`);
+    }
+    const live = (lastSeen) => {
+      const state = presenceState({ ...rec, lastSeen: Number.isFinite(Date.parse(String(lastSeen))) ? String(lastSeen) : written }, c.now().getTime());
+      return state === "working" || state === "idle";
+    };
+    if (typeof rec?.worktree === "string" && live(rec.lastSeen) && overlaps(rec.worktree)) throw new Error("a live session is using it");
+    if (!Array.isArray(rec?.targets) || caller !== null && rec.session === caller) continue;
+    for (const pushed of rec.targets) {
+      if (typeof pushed?.worktree === "string" && live(pushed.at) && overlaps(pushed.worktree)) throw new Error("a live session pushed or landed it in the last two hours");
+    }
+  }
+}
+function inUseReason(c, target) {
+  try {
+    assertIdle(c, target);
+    return null;
+  } catch (error62) {
+    return error62.message;
+  }
 }
 
 // src/wt.ts
@@ -30242,7 +30399,10 @@ function placeReason(e, repo, env, others) {
   const inner = [...listed.map((p) => p.path), ...others].filter((p) => mayHold(e.path, p)).map((p) => (isUnder(p, e.path) ? path14.relative(e.path, p) : p).split(path14.sep).join("/"));
   return holdsRepos([...new Set(inner)].sort());
 }
-function changedSince(e, base, env) {
+function changedSince(c, e, base) {
+  const env = c.env;
+  const used = inUseReason(c, e.path);
+  if (used) return used;
   const now = askGit(base, e.path, env);
   if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
   if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
@@ -30258,9 +30418,10 @@ function remoteHead(base, remote, branch, env) {
   return r.stdout.split(/\r?\n/).map((line) => line.split("	")).find(([, name]) => name === ref)?.[0] ?? "";
 }
 var mergedAsIs = (e) => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.prIntoBase === true && e.pr.headRefOid === e.head;
-function branchStays(e, repo, env) {
+function branchStays(e, repo, onRemote, env) {
   if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
-  if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
+  if (!e.branch) return null;
+  if (e.mergedIntoBase || mergedAsIs(e)) return takenOffReason(repo.base, e.branch, `refs/remotes/${repo.remoteName}/${e.branch}`, onRemote, env);
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
 }
@@ -30292,8 +30453,9 @@ function cleanup(args = {}, opts = {}) {
     }
     const repo = findRepo(c.profiles, e.repo);
     const found = insideReason(e, repo, c.env, others);
-    if (found.reason) {
-      result.attention.push({ entry: e, reasons: [found.reason] });
+    const keep = found.reason ?? inUseReason(c, e.path);
+    if (keep) {
+      result.attention.push({ entry: e, reasons: [keep] });
       continue;
     }
     const onRemote = remoteHead(repo.base, repo.remoteName, e.branch, c.env);
@@ -30311,11 +30473,11 @@ function cleanup(args = {}, opts = {}) {
     const removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
-    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo, c.env);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.map((rel) => folderNote(e.path, rel)).join(", ")}`);
+    let stays = branchStays(e, repo, onRemote, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
-    if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
+    if (proven && !stays && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;
     appendLedger(c.home, ledger);
     c.log(`ledger: ${JSON.stringify(ledger)}`);
@@ -30334,7 +30496,7 @@ function cleanup(args = {}, opts = {}) {
         noRecovery = error62.message;
       }
     }
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(c, e, repo.base) ?? insideReason(e, repo, c.env, others).reason });
     const attempt = evidence?.attempt;
     if (!gone.ok) {
       if (attempt) clearResidualEvidence(c, e.path, attempt);
@@ -30383,6 +30545,7 @@ function cleanup(args = {}, opts = {}) {
       continue;
     }
     removal.removed = true;
+    stays ??= branchStays(e, repo, onRemote, c.env);
     if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
     else if (proven) {
       const why = deleteMerged(repo.base, e.branch, e.head, c.env);

@@ -60,6 +60,7 @@ const SELFTESTS = [
   ["tsx", "src/options.selftest.ts"],
   ["tsx", "scripts/job-config.selftest.mjs"],
   ["node", "scripts/contract.selftest.mjs"],
+  ["node", "scripts/program-path.selftest.mjs"],
 ];
 
 if (action === "typecheck") {

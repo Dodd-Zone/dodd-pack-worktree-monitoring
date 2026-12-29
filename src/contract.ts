@@ -22,6 +22,7 @@ import path from "node:path";
 import { listDecisions, openTaskStore, presenceState, readPresence, stateDirOf } from "./core.ts";
 import { gh } from "./exec.ts";
 import { loadProfiles, ownerRepo, placeOf, samePath } from "./profiles.ts";
+import { inUseReason } from "./residual.ts";
 import { reviewTier, type Tier } from "./review.ts";
 import { evidencePaths, fingerprint, readSidecar, type VerifyMode } from "./verify.ts";
 import { inProjectScope, projectScope } from "./scope.ts";
@@ -162,7 +163,7 @@ export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: s
     }
     const reasons = cleanupReasons(e, profiles.defaults.cleanupMinAgeDays, now);
     // The same look into the folder as `wt cleanup` takes, so that nothing is called removable that it would keep.
-    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason : null;
+    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason ?? inUseReason({ home, now: () => now, env: env2 }, e.path) : null;
     if (inside) reasons.push(inside);
     const open = e.pr?.state === "OPEN";
     let tier: Tier | null = null;

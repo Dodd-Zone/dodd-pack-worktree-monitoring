@@ -29,8 +29,8 @@ import { deepRan, freshEvidence, verify as verifyLevel, type VerifyMode } from "
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { taskIdOf, taskKeys } from "./tasks.ts";
 import { notePresence } from "./presence.ts";
-import { anotherRun, clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
-import { ignoredFiles, unsavedReason } from "./unsaved.ts";
+import { anotherRun, clearResidualEvidence, cutOffReason, inUseReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
+import { folderNote, ignoredFiles, takenOffReason, unsavedReason } from "./unsaved.ts";
 
 export class WtError extends Error {
   constructor(message: string) {
@@ -1270,7 +1270,10 @@ function placeReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv, othe
 }
 
 /** The last question to Git before cleanup touches a folder: why to keep it after all, or null. */
-function changedSince(e: WtEntry, base: string, env: NodeJS.ProcessEnv): string | null {
+function changedSince(c: Ctx, e: WtEntry, base: string): string | null {
+  const env = c.env;
+  const used = inUseReason(c, e.path);
+  if (used) return used;
   const now = askGit(base, e.path, env);
   if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
   if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
@@ -1298,12 +1301,13 @@ const mergedAsIs = (e: WtEntry): boolean => Boolean(e.branch && e.head) && e.pr?
 
 /**
  * Why the local branch outlives its worktree, or null when it may go too: its commits are in the base branch, or its
- * pull request was merged as it is. What `git branch -d` goes by is no proof: the last fetched state of the remote
- * branch, which can be long gone.
+ * pull request was merged as it is, and its log is not the last to know a commit. What `git branch -d` goes by is no
+ * proof: the last fetched state of the remote branch, which can be long gone (`onRemote` is what the remote says now).
  */
-function branchStays(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv): string | null {
+function branchStays(e: WtEntry, repo: RepoProfile, onRemote: string | null, env: NodeJS.ProcessEnv): string | null {
   if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
-  if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
+  if (!e.branch) return null;
+  if (e.mergedIntoBase || mergedAsIs(e)) return takenOffReason(repo.base, e.branch, `refs/remotes/${repo.remoteName}/${e.branch}`, onRemote, env);
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
 }
@@ -1344,8 +1348,9 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     // Asked in the dry run too, so that both list the same. Links (ignored and untracked included) are removed as links
     // before Git removes the worktree: Git for Windows follows them.
     const found = insideReason(e, repo, c.env, others);
-    if (found.reason) {
-      result.attention.push({ entry: e, reasons: [found.reason] });
+    const keep = found.reason ?? inUseReason(c, e.path);
+    if (keep) {
+      result.attention.push({ entry: e, reasons: [keep] });
       continue;
     }
     const onRemote = remoteHead(repo.base, repo.remoteName, e.branch, c.env);
@@ -1363,11 +1368,11 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     const removal: Removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
-    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo, c.env);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.map((rel) => folderNote(e.path, rel)).join(", ")}`);
+    let stays = branchStays(e, repo, onRemote, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr!.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
-    if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
+    if (proven && !stays && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;
 
     // Ledger line first (rule L1), then the removal.
@@ -1390,7 +1395,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     }
     // Last step before Git removes the worktree: scan again, ask Git again, then remove every link as a link (also when
     // the first scan found none). Nothing in the folder is touched before Git's answer, and it is asked again after the last link.
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(c, e, repo.base) ?? insideReason(e, repo, c.env, others).reason });
     const attempt = evidence?.attempt;
     if (!gone.ok) {
       if (attempt) clearResidualEvidence(c, e.path, attempt);
@@ -1446,6 +1451,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
       continue;
     }
     removal.removed = true;
+    stays ??= branchStays(e, repo, onRemote, c.env); // a commit can have been made and taken off since
     if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
     else if (proven) {
       const why = deleteMerged(repo.base, e.branch!, e.head!, c.env);
