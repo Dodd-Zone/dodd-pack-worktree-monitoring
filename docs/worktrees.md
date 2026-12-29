@@ -433,8 +433,10 @@ A worktree is removed only when **all** of these hold:
 - no rebase, merge, cherry-pick, revert or bisect is unfinished;
 - no live session works in it, by the core's presence records, and the command
   itself doesn't run in it. A session that waits for your answer counts,
-  too, until two hours after its last sign of life. Other programs, such as a
-  dev server, are not seen: stop them first;
+  too, until two hours after its last sign of life. One that works from another
+  folder (`git -C`) counts for two hours after it pushed or landed the worktree,
+  except in a cleanup it starts itself. Other programs, such as a dev server,
+  are not seen: stop them first;
 - no file is marked `skip-worktree` or `assume-unchanged`;
 - on Windows, no folder has two names that differ only in case.
 
@@ -467,7 +469,8 @@ Removal never uses `--force`. For each worktree:
    It also stays, with its log, when that log is the last to know a commit that
    was taken off it (`git reset`, `git branch -f`). The dry run names the
    commits. What an amend or a rebase replaced does not count, nor work that a
-   later commit of the branch has again. Git itself forgets such a commit after
+   later commit of the branch has again. Work that a commit added and the next
+   one took back does count. Git itself forgets such a commit after
    30 days: give it a branch to keep it.
    The base, the default and the protected branches always stay, and the remote
    branch is never touched.

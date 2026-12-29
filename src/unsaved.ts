@@ -230,7 +230,7 @@ function writtenFiles(raw: string): Set<string> {
 /**
  * Why a branch that could go stays: commits were taken off it, by a reset or by pointing it somewhere else, and its log is
  * the last to know them. Git deletes that log with the branch. What an amend or a rebase replaced does not count, nor work
- * that a later commit of the branch has again, as after a squash by hand. `tracking` is this clone's copy of the remote
+ * that a later commit of the branch has again, as after a squash by hand; a file that one of them took back must be there, too. `tracking` is this clone's copy of the remote
  * branch: it can be long gone there, so only `onRemote`, the commit the remote has now, counts. Reads only.
  */
 export function takenOffReason(base: string, branch: string, tracking: string, onRemote: string | null, env: NodeJS.ProcessEnv): string | null {
@@ -249,6 +249,18 @@ export function takenOffReason(base: string, branch: string, tracking: string, o
   if (!left.length) return null;
   const only = unheld(left.map((x) => x.id));
   if (!only) return unknown;
+  /** What the commits after `fork` wrote and took back before `id`: the difference between the two does not show it. Null when Git can't say. */
+  const takenBack = (fork: string, id: string, shown: Set<string>): string[] | null => {
+    const ids = unheld([id, `^${fork}`]);
+    if (!ids?.length) return ids;
+    const wrote = git(base, ["log", "--no-walk=unsorted", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, ids.join("\n") + "\n");
+    const before = git(base, ["ls-tree", "-r", "-z", fork], env);
+    if (wrote.code !== 0 || before.code !== 0) return null;
+    const pathOf = (file: string) => file.slice(file.indexOf(" ", 7) + 1); // "<mode of six digits> <blob> <path>"
+    const paths = new Set([...shown].map(pathOf));
+    const had = new Set(before.stdout.split("\0").map((line) => line.replace(/^(\d+) \w+ ([0-9a-f]+)\t/, "$1 $2 ")));
+    return [...writtenFiles(wrote.stdout)].filter((file) => !file.startsWith("000000 ") && !paths.has(pathOf(file)) && !had.has(file));
+  };
   const lost = new Set<string>();
   for (const { id, i } of left) {
     if (!only.includes(id) || lost.has(id)) continue;
@@ -256,9 +268,10 @@ export function takenOffReason(base: string, branch: string, tracking: string, o
     const fork = gitOut(base, ["merge-base", id, rows[i - 1]!.id], env);
     const had = fork === null ? null : git(base, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", fork, id], env);
     const has = fork === null ? null : git(base, ["log", "--ignore-missing", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, [...later, `^${fork}`].join("\n") + "\n");
-    if (had?.code === 0 && has?.code === 0) {
+    if (fork !== null && had?.code === 0 && has?.code === 0) {
       const again = writtenFiles(has.stdout);
-      if ([...writtenFiles(had.stdout)].every((file) => again.has(file))) continue;
+      const shown = writtenFiles(had.stdout);
+      if ([...shown].every((file) => again.has(file)) && takenBack(fork, id, shown)?.every((file) => again.has(file))) continue;
     }
     lost.add(id);
   }

@@ -28288,6 +28288,17 @@ function takenOffReason(base, branch, tracking, onRemote, env) {
   if (!left.length) return null;
   const only = unheld(left.map((x) => x.id));
   if (!only) return unknown2;
+  const takenBack = (fork, id, shown2) => {
+    const ids = unheld([id, `^${fork}`]);
+    if (!ids?.length) return ids;
+    const wrote = git(base, ["log", "--no-walk=unsorted", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, ids.join("\n") + "\n");
+    const before = git(base, ["ls-tree", "-r", "-z", fork], env);
+    if (wrote.code !== 0 || before.code !== 0) return null;
+    const pathOf = (file2) => file2.slice(file2.indexOf(" ", 7) + 1);
+    const paths = new Set([...shown2].map(pathOf));
+    const had = new Set(before.stdout.split("\0").map((line) => line.replace(/^(\d+) \w+ ([0-9a-f]+)\t/, "$1 $2 ")));
+    return [...writtenFiles(wrote.stdout)].filter((file2) => !file2.startsWith("000000 ") && !paths.has(pathOf(file2)) && !had.has(file2));
+  };
   const lost = /* @__PURE__ */ new Set();
   for (const { id, i } of left) {
     if (!only.includes(id) || lost.has(id)) continue;
@@ -28295,9 +28306,10 @@ function takenOffReason(base, branch, tracking, onRemote, env) {
     const fork = gitOut(base, ["merge-base", id, rows2[i - 1].id], env);
     const had = fork === null ? null : git(base, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", fork, id], env);
     const has = fork === null ? null : git(base, ["log", "--ignore-missing", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, [...later, `^${fork}`].join("\n") + "\n");
-    if (had?.code === 0 && has?.code === 0) {
+    if (fork !== null && had?.code === 0 && has?.code === 0) {
       const again = writtenFiles(has.stdout);
-      if ([...writtenFiles(had.stdout)].every((file2) => again.has(file2))) continue;
+      const shown2 = writtenFiles(had.stdout);
+      if ([...shown2].every((file2) => again.has(file2)) && takenBack(fork, id, shown2)?.every((file2) => again.has(file2))) continue;
     }
     lost.add(id);
   }
@@ -28593,17 +28605,26 @@ function assertIdle(c, target) {
   if (overlaps(process.cwd())) throw new Error("this command runs in it: run it from another folder");
   const dir = presenceDir(stateDirOf(c.home));
   if (!stat(dir)) return;
+  const caller = callerSession(c.env).session;
   for (const name of fs6.readdirSync(dir).filter((name2) => name2.endsWith(".json"))) {
     let rec;
+    let written;
     try {
       rec = JSON.parse(fs6.readFileSync(path7.join(dir, name), "utf8"));
+      written = fs6.statSync(path7.join(dir, name)).mtime.toISOString();
     } catch (error62) {
       if (error62.code === "ENOENT") continue;
       throw new Error(`can't tell whether a session is using it: ${path7.join(dir, name)} can't be read`);
     }
-    if (typeof rec?.worktree !== "string") continue;
-    const state = presenceState(rec, c.now().getTime());
-    if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using it");
+    const live = (lastSeen) => {
+      const state = presenceState({ ...rec, lastSeen: Number.isFinite(Date.parse(String(lastSeen))) ? String(lastSeen) : written }, c.now().getTime());
+      return state === "working" || state === "idle";
+    };
+    if (typeof rec?.worktree === "string" && live(rec.lastSeen) && overlaps(rec.worktree)) throw new Error("a live session is using it");
+    if (!Array.isArray(rec?.targets) || caller !== null && rec.session === caller) continue;
+    for (const pushed of rec.targets) {
+      if (typeof pushed?.worktree === "string" && live(pushed.at) && overlaps(pushed.worktree)) throw new Error("a live session pushed or landed it in the last two hours");
+    }
   }
 }
 function inUseReason(c, target) {
@@ -29828,7 +29849,7 @@ function scanRows(opts = {}) {
       }
     }
     const reasons = cleanupReasons(e, profiles.defaults.cleanupMinAgeDays, now);
-    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason ?? inUseReason({ home, now: () => now }, e.path) : null;
+    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason ?? inUseReason({ home, now: () => now, env: env2 }, e.path) : null;
     if (inside) reasons.push(inside);
     const open2 = e.pr?.state === "OPEN";
     let tier = null;

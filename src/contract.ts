@@ -163,7 +163,7 @@ export function scanRows(opts: EnrichOptions = {}): { rows: WtRow[]; prError?: s
     }
     const reasons = cleanupReasons(e, profiles.defaults.cleanupMinAgeDays, now);
     // The same look into the folder as `wt cleanup` takes, so that nothing is called removable that it would keep.
-    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason ?? inUseReason({ home, now: () => now }, e.path) : null;
+    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason ?? inUseReason({ home, now: () => now, env: env2 }, e.path) : null;
     if (inside) reasons.push(inside);
     const open = e.pr?.state === "OPEN";
     let tier: Tier | null = null;

@@ -11,7 +11,7 @@ import { z } from "zod";
 import { git, gitOut } from "./exec.ts";
 import { mayHold, maySame, normPath, placeOf, samePath, type RepoProfile } from "./profiles.ts";
 import { psQuote, quotePath, shQuote } from "./provider.ts";
-import { appendRecord } from "./records.ts";
+import { appendRecord, callerSession } from "./records.ts";
 import { unfinished } from "./unsaved.ts";
 import type { Ctx, WtEntry } from "./wt.ts";
 
@@ -363,7 +363,7 @@ function assertSameRepository(c: Ctx, evidence: Evidence, repo: RepoProfile): vo
   }
 }
 
-function assertIdle(c: Pick<Ctx, "home" | "now">, target: string): void {
+function assertIdle(c: Pick<Ctx, "home" | "now" | "env">, target: string): void {
   const overlaps = (dir: string) => {
     stat(dir); // one that may not be looked at stops here
     return maySame(dir, target) || mayHold(target, dir);
@@ -371,23 +371,35 @@ function assertIdle(c: Pick<Ctx, "home" | "now">, target: string): void {
   if (overlaps(process.cwd())) throw new Error("this command runs in it: run it from another folder");
   const dir = presenceDir(stateDirOf(c.home));
   if (!stat(dir)) return;
+  const caller = callerSession(c.env).session;
   for (const name of fs.readdirSync(dir).filter((name) => name.endsWith(".json"))) {
     // Read only. The regular presence listing can prune stale records.
     let rec;
+    let written: string;
     try {
       rec = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+      written = fs.statSync(path.join(dir, name)).mtime.toISOString();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; // its session has just ended
       throw new Error(`can't tell whether a session is using it: ${path.join(dir, name)} can't be read`);
     }
-    if (typeof rec?.worktree !== "string") continue;
-    const state = presenceState(rec, c.now().getTime());
-    if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using it");
+    // Without a usable time, the one when the record was written counts.
+    const live = (lastSeen: unknown) => {
+      const state = presenceState({ ...rec, lastSeen: Number.isFinite(Date.parse(String(lastSeen))) ? String(lastSeen) : written }, c.now().getTime());
+      return state === "working" || state === "idle";
+    };
+    if (typeof rec?.worktree === "string" && live(rec.lastSeen) && overlaps(rec.worktree)) throw new Error("a live session is using it");
+    // A session that stays in the workspace and works with `git -C`: the core notes what it pushed or landed, and when. The one
+    // that asks for this cleanup knows that itself.
+    if (!Array.isArray(rec?.targets) || (caller !== null && rec.session === caller)) continue;
+    for (const pushed of rec.targets) {
+      if (typeof pushed?.worktree === "string" && live(pushed.at) && overlaps(pushed.worktree)) throw new Error("a live session pushed or landed it in the last two hours");
+    }
   }
 }
 
 /** Why a worktree is in use, or null. A session that waits for an answer counts, too, until the core calls its record stale. A program that is no agent session is not seen. */
-export function inUseReason(c: Pick<Ctx, "home" | "now">, target: string): string | null {
+export function inUseReason(c: Pick<Ctx, "home" | "now" | "env">, target: string): string | null {
   try {
     assertIdle(c, target);
     return null;

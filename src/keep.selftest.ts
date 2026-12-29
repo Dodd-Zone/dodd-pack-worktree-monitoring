@@ -279,6 +279,36 @@ try {
     assert.equal(removal(run({ yes: true }), dir)?.removed, true);
   });
 
+  await test("a session that works from another folder keeps the worktree it just pushed or landed, but not from its own cleanup, nor after two hours", () => {
+    const [fresh, long] = ["use-target", "use-target-long"].map(make) as [string, string];
+    const state = stateDirOf(home);
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    fs.mkdirSync(presenceDir(state), { recursive: true });
+    const file = presenceFile(state, "session-target");
+    put(file, JSON.stringify({ session: "session-target", worktree: home, lastEvent: "tool", lastSeen: at(0), targets: [{ repo: "owner/app", worktree: fresh, branch: null, at: at(110) }, { repo: "owner/app", worktree: long, branch: null, at: at(130) }] }));
+    const own = { CLAUDE_CODE_SESSION_ID: "session-target" };
+    try {
+      assert.equal(scanRows({ home, env: { ...env, CLAUDE_CODE_SESSION_ID: "" }, noPr: true }).rows.find((x) => same(x.path, fresh))?.cleanup.eligible, false);
+      assert(removal(run({}, undefined, own), fresh), "the session that asks for the cleanup is not in its own way");
+      for (const args of [{}, { yes: true }]) assert.equal(reasons(run(args, undefined, { CLAUDE_CODE_SESSION_ID: "session-other" }), fresh), "a live session pushed or landed it in the last two hours");
+      assert(!fs.existsSync(long), "the one from longer ago went");
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
+  await test("a session's record without a usable time counts from when it was written", () => {
+    const dir = make("use-no-time");
+    const file = session("session-no-time", dir, "tool");
+    try {
+      for (const lastSeen of [undefined, "soon", Date.now()]) {
+        put(file, JSON.stringify({ session: "session-no-time", worktree: dir, lastEvent: "tool", lastSeen }));
+        kept(dir, "a live session is using it", path.join(dir, "README.md"));
+      }
+      const old = new Date(Date.now() - 3 * 3_600_000);
+      fs.utimesSync(file, old, old);
+      assert.equal(removal(run({ yes: true }), dir)?.removed, true);
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
   await test("a stash that cannot be read keeps the worktree", () => {
     const dir = make("stash");
     put(path.join(dir, "README.md"), "half done\n");
@@ -376,6 +406,26 @@ try {
     commit(dir, { "feature.txt": "feature\n" });
     sh(dir, "push", "-u", "origin", "HEAD");
     branchKept(dir, [aside], merged("off-squash"));
+  });
+
+  await test("commits taken off a branch: work that one of them took back again counts, too, unless a later commit has it", () => {
+    const tried = make("off-tried");
+    commit(tried, { "idea.txt": "work\n" });
+    sh(tried, "revert", "--no-edit", "HEAD");
+    const ids = sh(tried, "log", "--format=%H", "origin/main..HEAD").split("\n");
+    sh(tried, "reset", "--hard", "origin/main");
+    branchKept(tried, ids);
+    // Here the work comes back, and a file of the base was deleted and restored on the way: nothing is lost.
+    const next = make("off-tried-back");
+    commit(next, { "idea.txt": "work\n" });
+    sh(next, "revert", "--no-edit", "HEAD");
+    sh(next, "rm", "README.md");
+    sh(next, "commit", "-m", "without the readme");
+    sh(next, "revert", "--no-edit", "HEAD");
+    sh(next, "reset", "--hard", "origin/main");
+    commit(next, { "idea.txt": "work\n", "more.txt": "more\n" });
+    sh(next, "push", "-u", "origin", "HEAD");
+    bothGo([next], merged("off-tried-back"));
   });
 
   await test("commits taken off a branch: by pointing it somewhere else, and one that was amended before", () => {
