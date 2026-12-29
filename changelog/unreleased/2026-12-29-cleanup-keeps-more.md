@@ -1,6 +1,6 @@
 ---
-type: Fixed
-summary: "Cleanup keeps documents in build folders, commits that were taken off a branch, and worktrees a session works in."
+type: Security
+summary: "Cleanup keeps documents in build folders, commits that were taken off a branch, and worktrees a session works in; on Windows Git and gh start only from PATH."
 ---
 
 ## What changed
@@ -9,3 +9,4 @@ summary: "Cleanup keeps documents in build folders, commits that were taken off 
 - **Commits taken off a branch** with `git reset` or `git branch -f` stay. When only the branch's log still knows them, cleanup removes the worktree and keeps the branch with that log. The dry run names the commits. A branch after an amend, a rebase or a squash goes as before.
 - **A worktree that a live session works in** stays, and so does the one the command is started in. A session counts until its turn ends. The page and the MCP tools no longer call such a worktree removable.
 - `{changed}` in a `verify` line hands every file name to `sh` exactly as it is. On Windows nothing changes.
+- **On Windows** the pack starts Git and the GitHub CLI only from `PATH`, whatever the current folder holds. Your `setup` and `verify` lines find scripts in the worktree as before, such as `build.cmd`.

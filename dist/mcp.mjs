@@ -5,8 +5,12 @@ import { createRequire as createBundleRequire } from "node:module"; const requir
 // and scripts/build.mjs puts this file's text at the top of each ESM bundle.
 // tsx comes from the core named by DODD_CORE_ROOT (its services and packages
 // install it), else from this pack's own dev dependencies.
+//
+// Before that it makes Windows start programs, such as Git and gh, only from PATH and never from the current
+// folder. The value tells src/exec.ts that the pack set it, not the user.
 import { createRequire as __coreTsxRequire } from "node:module";
 import __coreTsxPath from "node:path";
+if (process.platform === "win32") process.env.NoDefaultCurrentDirectoryInExePath ??= "dodd-wt";
 {
   const core = process.env.DODD_CORE_ROOT?.trim();
   if (!core) throw new Error("Set DODD_CORE_ROOT to the installed Dodd core checkout (the core sets it when it runs this pack).");
@@ -7614,9 +7618,11 @@ function gitOut(dir, args, env) {
   return r.code === 0 ? r.stdout.trim() : null;
 }
 function runShell(command, cwd, env) {
+  const own2 = { ...env ?? process.env };
+  if (own2.NoDefaultCurrentDirectoryInExePath === "dodd-wt") delete own2.NoDefaultCurrentDirectoryInExePath;
   const r = spawnSync(command, {
     cwd,
-    env: env ?? process.env,
+    env: own2,
     shell: true,
     encoding: "utf8",
     windowsHide: true,
