@@ -5,9 +5,9 @@ label: Worktrees
 description: The `dodd wt` command (create, list, status, verify, land, cleanup), the Stop-hook verify, the Worktrees page with rows in the brief and the state on tasks and project pages, the weekly worktree health report and the stage watcher.
 packApi: 1
 # The MCP tools need the core's tool dispatcher and grants. CI tests both ends of host.core.
-# The upper bound stays below 0.67 because the engine reads core modules (x-core-internals).
+# The upper bound stays below 0.68 because the engine reads core modules (x-core-internals).
 host:
-  core: ">=0.60.0 <0.67.0"
+  core: ">=0.60.0 <0.68.0"
 requires:
   capabilities: []
   # Environment names the MCP tool handler reads (core 0.51 passes a handler only these and a

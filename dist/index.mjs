@@ -27199,12 +27199,12 @@ var SCHEME_END = /(:\\{0,4}\/\\{0,4}\/)/;
 function hideUserInfo(part) {
   const end = part.search(/\\{0,4}[/?#]|'[,\])}]/);
   const authority = end < 0 ? part : part.slice(0, end);
-  let at = authority.lastIndexOf("@");
-  const host = authority.slice(at + 1).replace(/^\[[^\]]*\]/, "");
-  if (/:(?!\d*$|\$\{\w+\}$)/.test(host)) at = Math.max(at, part.lastIndexOf("@"));
-  else if (at < 0 && /:\d+$/.test(host) && /^@[\w.-]+\.[a-z]{2,}(?::\d+)?\//i.test(part.slice(part.lastIndexOf("@")))) at = part.lastIndexOf("@");
-  if (at < 0 || part.slice(0, at) === "git" || /^@sha\d{3}:[0-9a-f]{32}/.test(part.slice(at, at + 40))) return part;
-  return MASK + part.slice(at);
+  let at2 = authority.lastIndexOf("@");
+  const host = authority.slice(at2 + 1).replace(/^\[[^\]]*\]/, "");
+  if (/:(?!\d*$|\$\{\w+\}$)/.test(host)) at2 = Math.max(at2, part.lastIndexOf("@"));
+  else if (at2 < 0 && /:\d+$/.test(host) && /^@[\w.-]+\.[a-z]{2,}(?::\d+)?\//i.test(part.slice(part.lastIndexOf("@")))) at2 = part.lastIndexOf("@");
+  if (at2 < 0 || part.slice(0, at2) === "git" || /^@sha\d{3}:[0-9a-f]{32}/.test(part.slice(at2, at2 + 40))) return part;
+  return MASK + part.slice(at2);
 }
 function hideInUrls(text) {
   return text.split(SCHEME_END).map((part, i) => i > 0 && i % 2 === 0 ? hideUserInfo(part) : part).join("");
@@ -27285,18 +27285,18 @@ function samePrefix(line, prefix) {
   return i;
 }
 function keyEnd(text, prefix) {
-  let [at, end, body] = [0, 0, false];
+  let [at2, end, body] = [0, 0, false];
   for (const [i, line] of text.split(/(\r?\n|\\{1,8}[nr])/).entries()) {
     if (i % 2 === 0) {
       const from = i > 0 ? samePrefix(line, prefix) : 0;
       const rest = line.slice(from);
       const part = keyPart(rest);
-      if (part) [end, body] = [at + from + part, true];
-      else if (!body && KEY_HEADER.test(rest)) end = at + line.length;
+      if (part) [end, body] = [at2 + from + part, true];
+      else if (!body && KEY_HEADER.test(rest)) end = at2 + line.length;
       else if (!BLANK.test(rest)) break;
       if (part && !BLANK.test(rest.slice(part))) break;
     }
-    at += line.length;
+    at2 += line.length;
   }
   return end;
 }
@@ -27455,14 +27455,14 @@ function splitRef(ref) {
 function onDisk(p) {
   const full = path3.resolve(p);
   const parents = [];
-  for (let at = full; path3.dirname(at) !== at; at = path3.dirname(at)) parents.push(at);
+  for (let at2 = full; path3.dirname(at2) !== at2; at2 = path3.dirname(at2)) parents.push(at2);
   let linked = false;
   let there = path3.parse(full).root;
-  for (const at of parents.reverse()) {
-    const info = fs3.lstatSync(at, { throwIfNoEntry: false });
+  for (const at2 of parents.reverse()) {
+    const info = fs3.lstatSync(at2, { throwIfNoEntry: false });
     if (!info) break;
     linked ||= info.isSymbolicLink();
-    there = at;
+    there = at2;
   }
   return { full, there, linked };
 }
@@ -27536,8 +27536,8 @@ function readAsCore(home, relative, isPrivate = false) {
   const doc = (0, import_yaml.parseDocument)(text, QUIET);
   const broken = doc.errors[0];
   if (broken) {
-    const at = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
-    return why(`not valid YAML (${at})`);
+    const at2 = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
+    return why(`not valid YAML (${at2})`);
   }
   try {
     legacy = !isPrivate && !doc.has("version") && doc.has("project") && !doc.has("key");
@@ -27556,9 +27556,9 @@ function readAsCore(home, relative, isPrivate = false) {
   if (parsed.success) return { data: parsed.data, legacy };
   if (!isPrivate) return { why: formatZod(relative, parsed.error) };
   const fields = parsed.error.issues.flatMap((i) => {
-    const at = i.path.map(String);
+    const at2 = i.path.map(String);
     const keys = i.keys;
-    return keys ? keys.map((k) => [...at, k].join(".")) : [at.join(".") || "(top level)"];
+    return keys ? keys.map((k) => [...at2, k].join(".")) : [at2.join(".") || "(top level)"];
   });
   return why(`not a valid machine registry; check ${[...new Set(fields)].join(", ")}`);
 }
@@ -27816,8 +27816,8 @@ function ownerRepo(remote) {
   const [name, owner, host] = s.split("/").reverse();
   if (name && owner) {
     if (host?.slice(-10) === "github.com") return `${owner}/${name}`;
-    const at = owner.indexOf("github.com:");
-    if (at >= 0 && owner.length > at + 11) return `${owner.slice(at + 11)}/${name}`;
+    const at2 = owner.indexOf("github.com:");
+    if (at2 >= 0 && owner.length > at2 + 11) return `${owner.slice(at2 + 11)}/${name}`;
   }
   const m = /^[^@]+@[^:]+:([^/]+)\/([^/]+)$/.exec(s);
   return m ? `${m[1]}/${m[2]}` : null;
@@ -28250,6 +28250,158 @@ function matchesAny(file2, globs) {
   return null;
 }
 
+// src/placeholders.ts
+var CHANGED = /\{changed(?::([^}]+))?\}/g;
+var at = (command, i) => {
+  const m = new RegExp(CHANGED.source, "y");
+  m.lastIndex = i;
+  return m.exec(command)?.[0] ?? null;
+};
+function misplaced(command) {
+  const inside = [];
+  const has = (kind) => inside.includes(kind);
+  const find = (from, to, where) => {
+    for (let i2 = from; i2 < to; i2++) {
+      const name = at(command, i2);
+      if (name) return { where, name };
+    }
+    return null;
+  };
+  const rest = (i2) => find(i2, command.length, "unclear");
+  let wordStart = true;
+  let hereDoc = false;
+  let i = 0;
+  while (i < command.length) {
+    const ch = command[i];
+    const top = inside.at(-1);
+    const next = command[i + 1];
+    const name = at(command, i);
+    if (name) {
+      if (inside.length) return { where: has("double") ? "quotes" : "expression", name };
+      i += name.length;
+      wordStart = false;
+      continue;
+    }
+    if ((ch === "\\" || ch === "$") && at(command, i + 1)) return { where: has("double") ? "quotes" : "beside", name: at(command, i + 1) };
+    if (ch === "\\") {
+      i += 2;
+      if (next !== "\n") wordStart = false;
+      continue;
+    }
+    if (ch === "`") {
+      let end = i + 1;
+      while (end < command.length && command[end] !== "`") end += command[end] === "\\" ? 2 : 1;
+      const found = find(i + 1, end, has("double") ? "quotes" : "backquotes");
+      if (found) return found;
+      i = end + 1;
+      wordStart = false;
+      continue;
+    }
+    if (ch === "$" && next === "$" && /[({]/.test(command[i + 2] ?? "")) return rest(i);
+    if (ch === "$" && next === "(") {
+      if (command[i + 2] === "(") {
+        const end = /^\$\(\(([^()'"\\`$]|\$(?=\w)|\((?:[^()'"\\`$]|\$(?=\w))*\))*\)\)/.exec(command.slice(i))?.[0].length;
+        if (!end) return rest(i);
+        const found = find(i, i + end, has("double") ? "quotes" : "expression");
+        if (found) return found;
+        i += end;
+        wordStart = false;
+        continue;
+      }
+      if (inside.length) inside.push({ parens: 0 });
+      i += 2;
+      wordStart = true;
+      continue;
+    }
+    if (ch === "$" && next === "{") {
+      if (top === "double") {
+        const end = /^\$\{(?:[^'"\\`${}]|\$(?=\w))*\}/.exec(command.slice(i))?.[0].length;
+        if (!end) return rest(i);
+        i += end;
+      } else {
+        inside.push("brace");
+        i += 2;
+      }
+      wordStart = false;
+      continue;
+    }
+    if (top === "double") {
+      if (ch === '"') inside.pop();
+      i++;
+      wordStart = false;
+      continue;
+    }
+    if (ch === '"') {
+      inside.push("double");
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      const end = command.indexOf("'", i + 1);
+      const found = find(i + 1, end < 0 ? command.length : end, "quotes");
+      if (found) return found;
+      if (end < 0 || command[i - 1] === "$" && command[end - 1] === "\\") return rest(i);
+      i = end + 1;
+      wordStart = false;
+      continue;
+    }
+    if (top === "brace") {
+      if (ch === "}") inside.pop();
+      i++;
+      wordStart = false;
+      continue;
+    }
+    if (ch === "#" && wordStart) {
+      if (command[i - 1] === ")") return rest(i);
+      const end = command.indexOf("\n", i);
+      const found = find(i, end < 0 ? command.length : end, has("double") ? "quotes" : "comment");
+      if (found) return found;
+      i = end < 0 ? command.length : end;
+      continue;
+    }
+    if (ch === "<" && next === "<") {
+      if (command[i + 2] === "<") i++;
+      else hereDoc = true;
+      i += 2;
+      wordStart = true;
+      continue;
+    }
+    if (ch === "\n" && hereDoc) return rest(i);
+    if (typeof top === "object") {
+      if (wordStart && /^case\s/.test(command.slice(i))) return rest(i);
+      if (ch === "(") top.parens++;
+      else if (ch === ")" && top.parens-- === 0) {
+        inside.pop();
+        i++;
+        wordStart = false;
+        continue;
+      }
+    }
+    wordStart = /[ \t\n;&|()<>]/.test(ch);
+    i++;
+  }
+  return null;
+}
+function withoutQuotes(command) {
+  const out = command.replace(new RegExp(`(["'])(${CHANGED.source})\\1`, "g"), "$2");
+  return out !== command && !misplaced(out) ? out : null;
+}
+function placeholderProblem(command, platform = process.platform) {
+  const found = platform === "win32" ? null : misplaced(command);
+  if (!found) return null;
+  const { where, name } = found;
+  const [stands, advice] = {
+    quotes: ["inside quotes", "Take it out of the quotes"],
+    backquotes: ["inside backquotes", "Take it out of them; $( ) without quotes around it works"],
+    comment: ["in a comment", "Take it out of the comment"],
+    beside: ["right after a backslash or a $", "Take that character away"],
+    expression: ["inside ${ } or $(( ))", "Take it out of there"],
+    unclear: ["where it can't be told whether it is inside quotes", "Put it before the other quotes, or into a shorter line"]
+  }[where];
+  const good = where === "quotes" ? withoutQuotes(command) : null;
+  return `refused, nothing ran: in the line \`${command}\` ${name} stands ${stands}, and the file names come quoted already. ${good ? `Write it without the quotes: \`${good}\`` : `${advice}.`}`;
+}
+
 // src/pin.ts
 import path7 from "node:path";
 var checkKeyOf = (repo) => `check:${repo.project}/${repo.name}`;
@@ -28472,9 +28624,11 @@ function quoteArg(p, platform) {
   return platform === "win32" ? `"${p.replace(/"/g, "")}"` : shQuote(p);
 }
 function expandCommand(command, seed, changed, platform = process.platform) {
+  const problem = placeholderProblem(command, platform);
+  if (problem) return { error: problem };
   let skip;
   let out = command.replace(/\{seed\}/g, String(seed));
-  out = out.replace(/\{changed(?::([^}]+))?\}/g, (_m, glob) => {
+  out = out.replace(CHANGED, (_m, glob) => {
     const files = glob ? changed().filter((f) => globToRegExp(glob.trim()).test(f)) : changed();
     if (!files.length) skip ??= glob ? `no changed files match ${glob.trim()}` : "no changed files";
     return files.map((f) => quoteArg(f, platform)).join(" ");
@@ -28482,6 +28636,13 @@ function expandCommand(command, seed, changed, platform = process.platform) {
   if (skip) return { skip };
   if (platform === "win32" && out.length > MAX_COMMAND_CHARS) return { error: `the command is ${out.length} characters after expansion, over the ${MAX_COMMAND_CHARS} cmd.exe allows; narrow the glob` };
   return { command: out };
+}
+function refusedLines(list2, platform) {
+  return list2.flatMap(({ label, command }) => {
+    const level = VERIFY_LEVELS.find((l) => label === `verify.${l}`);
+    const problem = level ? placeholderProblem(command, platform) : null;
+    return level && problem ? [{ level, command, problem }] : [];
+  });
 }
 function randomSeed() {
   return crypto.randomInt(0, 2 ** 32);
@@ -28521,7 +28682,7 @@ function verifyMarkdown(r) {
       out.push("");
       continue;
     }
-    out.push(`### ${lvl}\`${c.command}\`: ${c.status ?? (c.exit === 0 ? "pass" : "fail")}, exit ${c.exit} (${(c.ms / 1e3).toFixed(1)} s)`);
+    out.push(c.refused ? `### ${lvl}\`${c.command}\`: refused` : `### ${lvl}\`${c.command}\`: ${c.status ?? (c.exit === 0 ? "pass" : "fail")}, exit ${c.exit} (${(c.ms / 1e3).toFixed(1)} s)`);
     out.push("");
     if (c.expanded && c.expanded !== c.command) {
       out.push(`ran: \`${c.expanded.length > 400 ? `${c.expanded.slice(0, 400)}...` : c.expanded}\``);
@@ -28531,7 +28692,7 @@ function verifyMarkdown(r) {
     out.push("");
   }
   if (r.notRun.length) {
-    out.push(`Not run (an earlier command failed): ${r.notRun.map((c) => `\`${c}\``).join(", ")}`);
+    out.push(`Not run (${r.commands.some((c) => c.refused) ? "a line was refused" : "an earlier command failed"}): ${r.notRun.map((c) => `\`${c}\``).join(", ")}`);
     out.push("");
   }
   out.push(`### Test-gaming check: ${r.gaming.findings.length ? r.gaming.allowed ? "findings allowed" : "FAIL" : "clean"}`);
@@ -28586,10 +28747,12 @@ function verify(args = {}, opts = {}) {
   const headBefore = gitOut(abs, ["rev-parse", "HEAD"], c.env);
   const files = evidencePaths(c.home, repo.name, branch, headBefore);
   const now = c.now();
-  const at = now.toISOString();
+  const at2 = now.toISOString();
   const levels = levelsUpTo(mode);
   const { info: checkPin, pin } = readPin(c.home, repo);
   const planned = pin?.run && args.pinned ? levels.flatMap((level) => pin.commands.filter((x) => x.label === `verify.${level}`).map((x) => ({ level, command: x.command }))) : levels.flatMap((level) => repo.verify[level].map((command) => ({ level, command })));
+  const whole = args.pinned ? pin.run ? pin.commands : [] : resolvedCommands(repo);
+  const refused = refusedLines(whole).map(({ level, command, problem }) => ({ command, exit: 2, tail: problem, ms: 0, level, status: "fail", refused: true }));
   const generated = repo.verify.generated;
   const quarantine = quarantineNotes(repo, now);
   if (args.ifChanged) {
@@ -28598,7 +28761,7 @@ function verify(args = {}, opts = {}) {
     const mb = mergeBaseOf(abs, repo.baseRef, c.env);
     let why = null;
     if (!hasChanges(abs, mb, c.env)) why = `no changes against ${repo.baseRef}`;
-    else if (last && last.fingerprint === before && levelCovers(last.level, mode))
+    else if (!refused.length && last && last.fingerprint === before && levelCovers(last.level, mode))
       why = `unchanged since the last verify (${last.level}, ${last.at}, ${last.ok ? "pass" : "fail"})`;
     if (why) {
       const r = {
@@ -28610,7 +28773,7 @@ function verify(args = {}, opts = {}) {
         level: mode,
         seed: last?.seed ?? null,
         seedExported: false,
-        at,
+        at: at2,
         skipped: why,
         ok: last ? last.ok : true,
         commands: [],
@@ -28637,7 +28800,7 @@ function verify(args = {}, opts = {}) {
       level: mode,
       seed: null,
       seedExported: false,
-      at,
+      at: at2,
       skipped: why,
       ok: true,
       commands: [],
@@ -28657,9 +28820,11 @@ function verify(args = {}, opts = {}) {
   if (!seedExported) delete runEnv.DODD_TEST_SEED;
   let changedCache = null;
   const changed = () => changedCache ??= changedPaths(abs, mergeBaseOf(abs, repo.baseRef, c.env), c.env, generated);
-  const commands = [];
+  const commands = [...refused];
   const notRun = [];
+  for (const x of refused) c.log(`verify: ${x.tail}`);
   for (const { level, command } of planned) {
+    if (refused.some((x2) => x2.level === level && x2.command === command)) continue;
     if (commands.some((x2) => x2.status === "fail")) {
       notRun.push(command);
       continue;
@@ -28704,13 +28869,13 @@ ${r.stderr}` : ""}`, VERIFY_TAIL_LINES),
     level: mode,
     seed,
     seedExported,
-    at,
+    at: at2,
     ok,
     commands,
     notRun,
     gaming,
     quarantine,
-    ...bad ? { failed: { command: bad.command, exit: bad.exit, tail: bad.tail } } : {},
+    ...bad ? { failed: { command: bad.command, exit: bad.exit, tail: bad.tail, ...bad.refused ? { refused: true } : {} } } : {},
     evidenceFile: files.md,
     fingerprint: fp,
     checkPin
@@ -28723,7 +28888,7 @@ ${r.stderr}` : ""}`, VERIFY_TAIL_LINES),
     mode,
     level: mode,
     ok,
-    at,
+    at: at2,
     head,
     seed,
     commands,
@@ -28858,7 +29023,7 @@ function reviewMarkdown(t, reviewer) {
 function q(p, platform) {
   if (platform !== "win32") return /[\s"'\\$`!*?[\]{}()<>|&;]/.test(p) ? `'${p.replace(/'/g, "'\\''")}'` : p;
   if (!/[\s"'&|<>^(){};,]/.test(p)) return p;
-  const body = p.replace(/(\\+)("?)|"/g, (m, slashes = "", quote = m, at) => quote ? `${slashes}${slashes}\\"` : at + m.length === p.length ? slashes + slashes : slashes);
+  const body = p.replace(/(\\+)("?)|"/g, (m, slashes = "", quote = m, at2) => quote ? `${slashes}${slashes}\\"` : at2 + m.length === p.length ? slashes + slashes : slashes);
   return `"${body}"`;
 }
 var ADD_FOLDER_ENV = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
@@ -29033,9 +29198,9 @@ function notCopies(repo, dir, files, longNames, env) {
 function folderNote(dir, rel) {
   let files = 0;
   let newest = { name: "", at: -1 };
-  const walk = (at) => {
-    for (const ent of fs10.readdirSync(path12.join(dir, rel, at), { withFileTypes: true })) {
-      const child = at ? `${at}/${ent.name}` : ent.name;
+  const walk = (at2) => {
+    for (const ent of fs10.readdirSync(path12.join(dir, rel, at2), { withFileTypes: true })) {
+      const child = at2 ? `${at2}/${ent.name}` : ent.name;
       if (ent.isDirectory()) walk(child);
       else if (!ent.isSymbolicLink()) {
         files++;
@@ -29704,10 +29869,10 @@ ${tail(add.stderr || add.stdout, 10)}`);
     warnings.push(`could not delete what an earlier cleanup saved for this path: ${error62.message}`);
   }
   const who = callerSession(c.env);
-  const at = c.now().toISOString();
+  const at2 = c.now().toISOString();
   const record2 = {
     event: "create",
-    at,
+    at: at2,
     repo: repo.name,
     path: wtPath,
     branch,
@@ -29715,7 +29880,7 @@ ${tail(add.stderr || add.stdout, 10)}`);
     taskKey: taskKeys(c.home, [task]).get(task ?? ""),
     session: who.session,
     harness: who.harness,
-    created: at,
+    created: at2,
     ...marker ? { marker } : {}
   };
   appendRecord(c.home, record2);
@@ -29787,7 +29952,7 @@ ${tail(add.stderr || add.stdout, 10)}`);
 ${tail(r.stdout + r.stderr, 15)}` };
     if (r.code !== 0) warnings.push(`setup command failed (exit ${r.code}); the worktree is there, fix and rerun it by hand`);
   }
-  notePresence({ home: c.home, env: c.env, worktree: wtPath, branch, at });
+  notePresence({ home: c.home, env: c.env, worktree: wtPath, branch, at: at2 });
   return { repo: repo.name, path: wtPath, branch, from, copied, setup, warnings, record: record2, addFolder: addFolderHint(wtPath) };
 }
 var STALE_PR_DAYS = 7;
@@ -30158,6 +30323,8 @@ function landInner(c, args, opts) {
   if ("refused" in approved || approved.differs) checksOf(c.home, [repo], { observe: true });
   if ("refused" in approved) return { ...base, stage: "verify", ok: false, message: `wt land runs only approved checks, and ${approved.refused}. Nothing was changed or pushed.` };
   if (approved.differs) c.log("note: the profile's check commands differ from the approved list; the approved ones run, and the change waits on the dashboard's Review page (/review/activation)");
+  const unusable = refusedLines(approved.commands);
+  if (unusable.length) return { ...base, stage: "verify", ok: false, message: `${unusable.map((x) => `verify.${x.level}: ${x.problem}`).join(" ")} ${approved.differs ? "The changed list waits for approval" : "Change it in the profile and approve the list"} on the dashboard's Review page (/review/activation), then land again. Nothing was changed or pushed.` };
   const commandsOf = (level) => approved.commands.filter((x) => x.label === `verify.${level}`).map((x) => x.command);
   const preferred = repo.ghUser ?? (repo.canonical && !c.env.GH_TOKEN ? parseGhAccounts(c.env.DODD_GH_ACCOUNTS).get(repo.remote.split("/")[0].toLowerCase()) : void 0);
   const ghEnv = repoGhEnv({ ...repo, ghUser: preferred }, repo.canonical ? { ...c.env, GH_HOST: "github.com" } : c.env);
