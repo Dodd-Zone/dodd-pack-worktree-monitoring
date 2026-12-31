@@ -307,6 +307,9 @@ commands and writes it into the evidence.
 | `{changed}` | the existing files that differ from the merge base (committed, uncommitted, untracked), minus `verify.generated`, each quoted as one argument |
 | `{changed:<glob>}` | the same, filtered by a glob (`{changed:src/**/*.ts}`) |
 
+On Linux and macOS each name comes quoted, so a line with quotes of its own around `{changed}`, also around a longer
+text such as `bash -c "eslint {changed}"`, is refused before anything runs, whatever its level.
+
 A command whose placeholder expands to nothing is skipped and the evidence says
 so. On Windows a command over 8000 characters after expansion fails; narrow the
 glob.

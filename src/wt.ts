@@ -25,7 +25,7 @@ import { askDecision, listDecisions } from "./core.ts";
 import { findProject, loadTaskSettings, openTaskStore } from "./core.ts";
 import { reviewMarkdown, reviewTier, type ReviewTierResult, type Tier } from "./review.ts";
 import { approvedList, checksOf } from "./pin.ts";
-import { deepRan, freshEvidence, verify as verifyLevel, type VerifyMode } from "./verify.ts";
+import { deepRan, freshEvidence, refusedLines, verify as verifyLevel, type VerifyMode } from "./verify.ts";
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
 import { taskIdOf, taskKeys } from "./tasks.ts";
 import { notePresence } from "./presence.ts";
@@ -958,6 +958,8 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   if ("refused" in approved || approved.differs) checksOf(c.home, [repo], { observe: true });
   if ("refused" in approved) return { ...base, stage: "verify", ok: false, message: `wt land runs only approved checks, and ${approved.refused}. Nothing was changed or pushed.` };
   if (approved.differs) c.log("note: the profile's check commands differ from the approved list; the approved ones run, and the change waits on the dashboard's Review page (/review/activation)");
+  const unusable = refusedLines(approved.commands);
+  if (unusable.length) return { ...base, stage: "verify", ok: false, message: `${unusable.map((x) => `verify.${x.level}: ${x.problem}`).join(" ")} ${approved.differs ? "The changed list waits for approval" : "Change it in the profile and approve the list"} on the dashboard's Review page (/review/activation), then land again. Nothing was changed or pushed.` };
   const commandsOf = (level: VerifyMode) => approved.commands.filter((x) => x.label === `verify.${level}`).map((x) => x.command);
   // The repo's gh account (ghUser), resolved before anything changes: a missing
   // account stops here, never falls back to the default one.

@@ -136,7 +136,7 @@ function runVerify(home: string, wt: string, env: NodeJS.ProcessEnv): { error?: 
 }
 
 /** The one line a check pin adds (null when the commands were the approved ones, or there is no pin). */
-export function pinNote(r: { path: string; skipped?: string | null; checkPin?: CheckPinInfo }): string | null {
+export function pinNote(r: { path: string; skipped?: string | null; checkPin?: CheckPinInfo; failed?: VerifyResult["failed"] }): string | null {
   const pin = r.checkPin;
   if (!pin) return null;
   if (pin.state === "new" || pin.state === "paused" || pin.state === "damaged" || pin.state === "invalid") {
@@ -146,7 +146,7 @@ export function pinNote(r: { path: string; skipped?: string | null; checkPin?: C
       ? `dodd verify: ${r.path}: the Stop-hook checks could not be checked (${pin.reason ?? "invalid"}), so nothing ran. See the Review page (/review/activation).`
       : `dodd verify: ${r.path}: the Stop-hook checks are not approved (${pin.state}), so nothing ran. Approve them on the Review page (/review/activation).`;
   }
-  if (pin.state === "differs" && !r.skipped) return `dodd verify: ${r.path}: this repo's check commands differ from the approved list, so the approved list ran. The change waits on the Review page (/review/activation).`;
+  if (pin.state === "differs" && !r.skipped) return `dodd verify: ${r.path}: this repo's check commands differ from the approved list, so the approved list ${r.failed?.refused ? "counts" : "ran"}. The change waits on the Review page (/review/activation).`;
   return null;
 }
 
@@ -154,8 +154,9 @@ export function pinNote(r: { path: string; skipped?: string | null; checkPin?: C
 function describeFailure(r: VerifyResult): string {
   const lines: string[] = [];
   if (r.failed) {
-    lines.push(`\`${r.failed.command}\` exited ${r.failed.exit} in ${r.path}. Last lines:`);
+    lines.push(r.failed.refused ? `A verify line of ${r.repo} can't run as it is written:` : `\`${r.failed.command}\` exited ${r.failed.exit} in ${r.path}. Last lines:`);
     lines.push(r.failed.tail.split(/\r?\n/).slice(-TAIL_IN_REASON).join("\n"));
+    if (r.failed.refused) lines.push("Change it in the project's profile; the changed list then waits for approval on the Review page (/review/activation).");
   }
   if (r.gaming && !r.gaming.ok) {
     lines.push(`Test-gaming check failed in ${r.path}:`);

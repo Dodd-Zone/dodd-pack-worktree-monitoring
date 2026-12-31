@@ -19,9 +19,10 @@ import { stateDirOf, writeFileAtomic } from "./core.ts";
 import { git, gitOut, runShell, tail } from "./exec.ts";
 import { globToRegExp, matchesAny } from "./glob.ts";
 import { maskText } from "./mask.ts";
+import { CHANGED, placeholderProblem } from "./placeholders.ts";
 import type { RepoProfile } from "./profiles.ts";
 import { shQuote } from "./provider.ts";
-import { approvedList, readPin, type CheckPinInfo } from "./pin.ts";
+import { approvedList, readPin, resolvedCommands, type CheckPinInfo } from "./pin.ts";
 import { context, repoForPath, type VerifyEvidence, type WtOptions } from "./wt.ts";
 
 /** Lines of output kept per command. */
@@ -112,6 +113,8 @@ export interface CommandEvidence extends VerifyEvidence {
   status?: CommandStatus;
   /** The command as run, when a placeholder changed it. */
   expanded?: string;
+  /** The line was refused as it is written, before any command ran. */
+  refused?: true;
 }
 
 export interface QuarantineNote {
@@ -146,7 +149,7 @@ export interface VerifyResult {
   /** The profile's flaky.quarantine entries, active and expired. */
   quarantine: QuarantineNote[];
   /** The first failing command, if any. */
-  failed?: { command: string; exit: number; tail: string };
+  failed?: { command: string; exit: number; tail: string; refused?: true };
   evidenceFile: string;
   /** Whether the commands matched what the owner approved. */
   checkPin?: CheckPinInfo;
@@ -335,7 +338,7 @@ export interface Expansion {
   command?: string;
   /** Why the command is skipped (a placeholder expanded to nothing). */
   skip?: string;
-  /** Why the command cannot run (too long after expansion). */
+  /** Why the command cannot run (quotes around a placeholder, too long after expansion). */
   error?: string;
 }
 
@@ -343,11 +346,14 @@ export interface Expansion {
  * Expand `{seed}`, `{changed}` and `{changed:<glob>}` in a profile command.
  * A changed-file placeholder that expands to nothing skips the command, never
  * runs it with an empty argument. `changed` is computed only when needed.
+ * On Linux and macOS a placeholder inside quotes is an error, whether files match or not.
  */
 export function expandCommand(command: string, seed: number, changed: () => string[], platform: NodeJS.Platform = process.platform): Expansion {
+  const problem = placeholderProblem(command, platform);
+  if (problem) return { error: problem };
   let skip: string | undefined;
   let out = command.replace(/\{seed\}/g, String(seed));
-  out = out.replace(/\{changed(?::([^}]+))?\}/g, (_m, glob?: string) => {
+  out = out.replace(CHANGED, (_m, glob?: string) => {
     const files = glob ? changed().filter((f) => globToRegExp(glob.trim()).test(f)) : changed();
     if (!files.length) skip ??= glob ? `no changed files match ${glob.trim()}` : "no changed files";
     return files.map((f) => quoteArg(f, platform)).join(" ");
@@ -355,6 +361,15 @@ export function expandCommand(command: string, seed: number, changed: () => stri
   if (skip) return { skip };
   if (platform === "win32" && out.length > MAX_COMMAND_CHARS) return { error: `the command is ${out.length} characters after expansion, over the ${MAX_COMMAND_CHARS} cmd.exe allows; narrow the glob` };
   return { command: out };
+}
+
+/** The verify lines of a check list that can't run as they are written. A `setup` has no placeholders. */
+export function refusedLines(list: { label: string; command: string }[], platform?: NodeJS.Platform): { level: VerifyMode; command: string; problem: string }[] {
+  return list.flatMap(({ label, command }) => {
+    const level = VERIFY_LEVELS.find((l) => label === `verify.${l}`);
+    const problem = level ? placeholderProblem(command, platform) : null;
+    return level && problem ? [{ level, command, problem }] : [];
+  });
 }
 
 /** A random 32-bit seed. */
@@ -401,7 +416,7 @@ export function verifyMarkdown(r: Omit<VerifyResult, "markdown">): string {
       out.push("");
       continue;
     }
-    out.push(`### ${lvl}\`${c.command}\`: ${c.status ?? (c.exit === 0 ? "pass" : "fail")}, exit ${c.exit} (${(c.ms / 1000).toFixed(1)} s)`);
+    out.push(c.refused ? `### ${lvl}\`${c.command}\`: refused` : `### ${lvl}\`${c.command}\`: ${c.status ?? (c.exit === 0 ? "pass" : "fail")}, exit ${c.exit} (${(c.ms / 1000).toFixed(1)} s)`);
     out.push("");
     if (c.expanded && c.expanded !== c.command) {
       out.push(`ran: \`${c.expanded.length > 400 ? `${c.expanded.slice(0, 400)}...` : c.expanded}\``);
@@ -411,7 +426,7 @@ export function verifyMarkdown(r: Omit<VerifyResult, "markdown">): string {
     out.push("");
   }
   if (r.notRun.length) {
-    out.push(`Not run (an earlier command failed): ${r.notRun.map((c) => `\`${c}\``).join(", ")}`);
+    out.push(`Not run (${r.commands.some((c) => c.refused) ? "a line was refused" : "an earlier command failed"}): ${r.notRun.map((c) => `\`${c}\``).join(", ")}`);
     out.push("");
   }
   out.push(`### Test-gaming check: ${r.gaming.findings.length ? (r.gaming.allowed ? "findings allowed" : "FAIL") : "clean"}`);
@@ -511,6 +526,9 @@ export function verify(args: VerifyArgs = {}, opts: WtOptions = {}): VerifyResul
   const planned = pin?.run && args.pinned
     ? levels.flatMap((level) => pin.commands.filter((x) => x.label === `verify.${level}`).map((x) => ({ level, command: x.command })))
     : levels.flatMap((level) => repo.verify[level].map((command) => ({ level, command })));
+  // Every line of the list, also of the levels that this run leaves out: one that can't run as it is written stops the run.
+  const whole = args.pinned ? (pin.run ? pin.commands : []) : resolvedCommands(repo);
+  const refused: CommandEvidence[] = refusedLines(whole).map(({ level, command, problem }) => ({ command, exit: 2, tail: problem, ms: 0, level, status: "fail", refused: true }));
   const generated = repo.verify.generated;
   const quarantine = quarantineNotes(repo, now);
 
@@ -520,7 +538,7 @@ export function verify(args: VerifyArgs = {}, opts: WtOptions = {}): VerifyResul
     const mb = mergeBaseOf(abs, repo.baseRef, c.env);
     let why: string | null = null;
     if (!hasChanges(abs, mb, c.env)) why = `no changes against ${repo.baseRef}`;
-    else if (last && last.fingerprint === before && levelCovers(last.level, mode))
+    else if (!refused.length && last && last.fingerprint === before && levelCovers(last.level, mode))
       why = `unchanged since the last verify (${last.level}, ${last.at}, ${last.ok ? "pass" : "fail"})`;
     if (why) {
       const r = {
@@ -548,9 +566,11 @@ export function verify(args: VerifyArgs = {}, opts: WtOptions = {}): VerifyResul
   let changedCache: string[] | null = null;
   const changed = () => (changedCache ??= changedPaths(abs, mergeBaseOf(abs, repo.baseRef, c.env), c.env, generated));
 
-  const commands: CommandEvidence[] = [];
+  const commands: CommandEvidence[] = [...refused];
   const notRun: string[] = [];
+  for (const x of refused) c.log(`verify: ${x.tail}`);
   for (const { level, command } of planned) {
+    if (refused.some((x) => x.level === level && x.command === command)) continue;
     if (commands.some((x) => x.status === "fail")) {
       notRun.push(command);
       continue;
@@ -583,7 +603,7 @@ export function verify(args: VerifyArgs = {}, opts: WtOptions = {}): VerifyResul
   const fp = moved ? `moved from ${headBefore ?? "no commit"} during the run` : fingerprint(abs, c.env);
   const base: Omit<VerifyResult, "markdown"> = {
     repo: repo.name, path: abs, branch, head, mode, level: mode, seed, seedExported, at, ok, commands, notRun, gaming, quarantine,
-    ...(bad ? { failed: { command: bad.command, exit: bad.exit, tail: bad.tail } } : {}),
+    ...(bad ? { failed: { command: bad.command, exit: bad.exit, tail: bad.tail, ...(bad.refused ? { refused: true as const } : {}) } } : {}),
     evidenceFile: files.md, fingerprint: fp, checkPin,
   };
   const markdown = verifyMarkdown(base);

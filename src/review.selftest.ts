@@ -406,6 +406,36 @@ try {
     names();
   });
 
+  if (process.platform !== "win32") test("land: an approved line with quotes around {changed}, of any level, stops it before anything runs or changes", () => {
+    const wt = change("quoted", "src/quoted.js");
+    const head = sh(wt, ["rev-parse", "HEAD"]);
+    const good = { quick: [cmd("quick")], full: [`${cmd("full")} {changed}`] };
+    for (const [level, checks] of [["quick", { quick: [cmd("quick"), `${cmd("odd")} "{changed}"`] }], ["deep", { ...good, deep: [`${cmd("odd")} '{changed:test/**}'`] }]] as const) {
+      profile(checks);
+      approveChecks(home, env);
+      for (const runMissing of [true, false]) {
+        const r = land({ path: wt, runMissing }, opts);
+        assert.deepEqual([r.ok, r.stage, r.verify], [false, "verify", []]);
+        assert.match(r.message, new RegExp(`^verify\\.${level}: refused, nothing ran.*Write it without the quotes.*approve the list.*Nothing was changed or pushed`));
+      }
+      // The Stop hook's own run, and the evidence of it.
+      const v = verify({ path: wt, pinned: true, ifChanged: true }, opts);
+      assert.deepEqual([v.ok, v.skipped, v.failed?.refused], [false, undefined, true]);
+      // The profile is right again, the approved list isn't: that one counts until the new one is approved.
+      profile(good);
+      assert.match(land({ path: wt }, opts).message, /The changed list waits for approval/);
+      assert.equal(verify({ path: wt, pinned: true, ifChanged: true }, opts).ok, false);
+      assert.equal(sh(wt, ["rev-parse", "HEAD"]), head);
+      assert.deepEqual(names(), []);
+    }
+    assert(!onRemote("feat/quoted"));
+    approveChecks(home, env);
+    assert.equal(land({ path: wt }, opts).ok, true);
+    profile({ quick: [cmd("quick")] });
+    approveChecks(home, env);
+    names();
+  });
+
   test("land: checks added to an approved list that had only a setup are not passed over", () => {
     const only = (verify: object) => put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [{ name: "app", base, remote: "owner/app", setup: cmd("setup"), verify }] }));
     only({});
