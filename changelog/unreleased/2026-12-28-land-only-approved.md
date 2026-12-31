@@ -15,6 +15,5 @@ summary: "`dodd wt land` runs only the check commands you approved, always wants
 
 ## Upgrade steps
 
-**After:**
-- Approve the check commands of each repository you land from, on the dashboard's Review page (`/review/activation`), if you haven't yet. A repository without check commands needs nothing.
-- If you land changes of tier T4 (CI, login, migrations, your `high-risk` paths, a deleted test), add `verify.deep` to the repository's profile, at least one command without `{changed}`, and approve the list again.
+- **After:** approve the check commands of each repository you land from, on the dashboard's Review page (`/review/activation`), if you haven't yet. A repository without check commands needs nothing.
+- **After:** if you land changes of tier T4 (CI, login, migrations, your `high-risk` paths, a deleted test), add `verify.deep` to the repository's profile, at least one command without `{changed}`, and approve the list again.

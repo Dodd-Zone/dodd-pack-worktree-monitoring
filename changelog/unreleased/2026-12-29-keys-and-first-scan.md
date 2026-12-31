@@ -14,4 +14,4 @@ summary: "Worktrees show a task by its key, such as ATLAS-12, and the page lists
 
 ## Upgrade steps
 
-**After:** restart the dashboard, as after each update of a pack.
+- **After:** restart the dashboard, as after each update of a pack.
