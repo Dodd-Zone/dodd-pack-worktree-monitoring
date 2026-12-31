@@ -6,7 +6,7 @@ summary: "On Linux and macOS a `verify` line with its own quotes around `{change
 ## What changed
 
 - `dodd wt verify`, `dodd wt land` and the check at the end of a session stop before the first command when any `verify` line of the repository has `{changed}` or `{changed:<glob>}` inside quotes, also in a longer text such as `bash -c "eslint {changed}"`. The message names the line and, where that is simple, shows it without the quotes.
-- The same goes for the placeholder in backquotes, in a comment, inside `${ }`, right after a backslash or a `$`, and where it can't be told whether it is inside quotes. Quotes elsewhere in the line change nothing.
+- The same goes for the placeholder in backquotes, in a comment, inside `${ }`, right after a backslash or a `$`, and where it can't be told whether it is inside quotes. Other quotes in a line are fine as long as it stays clear where the placeholder stands.
 - On Windows nothing changes.
 
 ## Upgrade steps

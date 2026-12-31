@@ -422,6 +422,10 @@ try {
     ['echo "${X:-\'}" {changed}', /can't be told/],
     ['echo "$(case x in x) echo;; esac)" {changed}', /can't be told/],
     ["cat <<E\n{changed}\nE", /can't be told/],
+    ['(x "$$(" " #"\n); x "{changed}"', /can't be told/], // `$$(` is no `$(`
+    ["x $${ # } '\n'{changed}'", /can't be told/],
+    ["x a\u00a0#'\n{changed}'", /inside quotes/], // no comment: that blank doesn't end a word
+    ["x a\r#'\n{changed}'", /inside quotes/],
   ];
   test("a line with quotes around {changed} is refused on Linux and macOS, whether files match or not, and runs on Windows as before", () => {
     for (const [line, says] of quoted) {
@@ -455,6 +459,7 @@ try {
       [`${show} $((1 + (2 * 3))) \${X:-"it's"} "\${X}" {changed}`, ["7", "it's", ""]],
       [`${show} a#'b' {changed} # don't "`, ["a#b"]],
       [`# don't\n${show} {changed}`, []],
+      [`${show} "\${Y:-a $X b}" {changed}`, ["a  b"]],
       [`echo "$(${show} x)" >&2; ${show} {changed}`, []],
       [`(${show} {changed})`, []],
       [`echo $(${show} {changed}) > /dev/null; ${show} {changed}`, []],

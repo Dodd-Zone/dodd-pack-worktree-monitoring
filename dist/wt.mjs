@@ -28328,6 +28328,7 @@ function misplaced(command) {
       wordStart = false;
       continue;
     }
+    if (ch === "$" && next === "$" && /[({]/.test(command[i + 2] ?? "")) return rest(i);
     if (ch === "$" && next === "(") {
       if (command[i + 2] === "(") {
         const end = /^\$\(\(([^()'"\\`$]|\$(?=\w)|\((?:[^()'"\\`$]|\$(?=\w))*\))*\)\)/.exec(command.slice(i))?.[0].length;
@@ -28345,7 +28346,7 @@ function misplaced(command) {
     }
     if (ch === "$" && next === "{") {
       if (top === "double") {
-        const end = /^\$\{[^'"\\`${}]*\}/.exec(command.slice(i))?.[0].length;
+        const end = /^\$\{(?:[^'"\\`${}]|\$(?=\w))*\}/.exec(command.slice(i))?.[0].length;
         if (!end) return rest(i);
         i += end;
       } else {
@@ -28407,7 +28408,7 @@ function misplaced(command) {
         continue;
       }
     }
-    wordStart = /[\s;&|()<>]/.test(ch);
+    wordStart = /[ \t\n;&|()<>]/.test(ch);
     i++;
   }
   return null;

@@ -60,6 +60,8 @@ function misplaced(command: string): { where: Where; name: string } | null {
       wordStart = false;
       continue;
     }
+    // `$$` is one parameter, so the `(` or `{` behind it opens nothing: what follows is not read on.
+    if (ch === "$" && next === "$" && /[({]/.test(command[i + 2] ?? "")) return rest(i);
     if (ch === "$" && next === "(") {
       if (command[i + 2] === "(") {
         const end = /^\$\(\(([^()'"\\`$]|\$(?=\w)|\((?:[^()'"\\`$]|\$(?=\w))*\))*\)\)/.exec(command.slice(i))?.[0].length;
@@ -77,7 +79,7 @@ function misplaced(command: string): { where: Where; name: string } | null {
     }
     if (ch === "$" && next === "{") {
       if (top === "double") {
-        const end = /^\$\{[^'"\\`${}]*\}/.exec(command.slice(i))?.[0].length;
+        const end = /^\$\{(?:[^'"\\`${}]|\$(?=\w))*\}/.exec(command.slice(i))?.[0].length;
         if (!end) return rest(i); // quotes in there mean something else in each shell
         i += end;
       } else {
@@ -141,7 +143,7 @@ function misplaced(command: string): { where: Where; name: string } | null {
         continue;
       }
     }
-    wordStart = /[\s;&|()<>]/.test(ch);
+    wordStart = /[ \t\n;&|()<>]/.test(ch); // for `sh` no other blank starts a new word
     i++;
   }
   return null;
