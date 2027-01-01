@@ -24,6 +24,13 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${re}$`);
 }
 
+/** A glob with `{a,b}` in it as the globs without; braces that hold no comma are part of a name. */
+export function withoutBraces(glob: string): string[] {
+  const m = /\{([^{}]*,[^{}]*)\}/.exec(glob);
+  if (!m) return [glob];
+  return m[1]!.split(",").flatMap((part) => withoutBraces(glob.slice(0, m.index) + part + glob.slice(m.index + m[0].length)));
+}
+
 /** The first glob `file` matches, or null. */
 export function matchesAny(file: string, globs: string[]): string | null {
   const p = file.replace(/\\/g, "/");

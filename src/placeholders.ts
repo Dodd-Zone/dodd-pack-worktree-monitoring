@@ -1,8 +1,11 @@
 // `{changed}` and `{changed:<glob>}` in a verify command. The file names that take their place come quoted, so a
 // command that puts quotes of its own around the placeholder is refused (docs/worktrees.md, "Deep verify").
 
-/** The placeholder for changed files, with its glob. */
-export const CHANGED = /\{changed(?::([^}]+))?\}/g;
+/**
+ * The placeholder for changed files, with its glob. A glob may hold `{a,b}`; behind its first "}" nothing may follow
+ * that means something to a shell, so that the longer match never takes in a quote, a comment or another command.
+ */
+export const CHANGED = /\{changed(?::([^{}]*\{[^{}]*\}(?:[^{}"'`\\$#;&|<>\n]|\{[^{}"'`\\$#;&|<>\n]*\})*|[^}]+))?\}/g;
 
 const at = (command: string, i: number): string | null => {
   const m = new RegExp(CHANGED.source, "y");
@@ -161,7 +164,7 @@ export function placeholderProblem(command: string, platform: NodeJS.Platform = 
   if (!found) return null;
   const { where, name } = found;
   const [stands, advice] = {
-    quotes: ["inside quotes", "Take it out of the quotes"],
+    quotes: ["inside quotes", `Take it out of the quotes; a command that needs quotes of its own gets the names as "$@": \`bash -c 'eslint "$@"' sh {changed}\``],
     backquotes: ["inside backquotes", "Take it out of them; $( ) without quotes around it works"],
     comment: ["in a comment", "Take it out of the comment"],
     beside: ["right after a backslash or a $", "Take that character away"],

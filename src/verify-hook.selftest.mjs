@@ -268,6 +268,11 @@ try {
     approveChecks();
     out = stop();
     check("a line with quotes around {changed} blocks, and the reason says how to write it", out?.decision === "block" && /can't run as it is written:\n.*Write it without the quotes: `echo \{changed\}`/.test(out.reason) && /\/review\/activation/.test(out.reason) && !/exited/.test(out.reason), out?.reason);
+    quoted.repos[0].verify.full = ["echo \"{changed:src/**}\""];
+    put(profileFile, JSON.stringify(quoted));
+    approveChecks();
+    out = stop({ stop_hook_active: false });
+    check("…with two such lines it names both, also the one of another level", out?.decision === "block" && /^2 verify lines of .* can't run as they are written:\nverify\.quick: .*`echo \{changed\}`\nverify\.full: .*`echo \{changed:src\/\*\*\}`\nChange them /m.test(out.reason), out?.reason);
     check("…no line of the list ran", !fs.existsSync(`${env.HOOK_MARK}-first`));
     put(profileFile, original);
     out = stop({ stop_hook_active: true });

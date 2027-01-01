@@ -305,10 +305,17 @@ commands and writes it into the evidence.
 |---|---|
 | `{seed}` | the run's seed |
 | `{changed}` | the existing files that differ from the merge base (committed, uncommitted, untracked), minus `verify.generated`, each quoted as one argument |
-| `{changed:<glob>}` | the same, filtered by a glob (`{changed:src/**/*.ts}`) |
+| `{changed:<glob>}` | the same, filtered by a glob (`{changed:src/**/*.ts}`, or for more than one ending `{changed:src/**/*.{ts,tsx}}`) |
 
 On Linux and macOS each name comes quoted, so a line with quotes of its own around `{changed}`, also around a longer
-text such as `bash -c "eslint {changed}"`, is refused before anything runs, whatever its level.
+text such as `bash -c "eslint {changed}"`, is refused before anything runs, whatever its level. A command that needs
+quotes of its own gets the names behind them, as `"$@"`; the `sh` fills the place of the script's own name:
+
+```sh
+bash -c 'eslint "$@"' sh {changed}
+```
+
+Braces in a glob can't stand inside each other.
 
 A command whose placeholder expands to nothing is skipped and the evidence says
 so. On Windows a command over 8000 characters after expansion fails; narrow the
