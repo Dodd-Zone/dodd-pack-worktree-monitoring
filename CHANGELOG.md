@@ -4,6 +4,19 @@ Worktrees pack (`Dodd-Zone/dodd-pack-worktree-monitoring`). Each release has its
 
 ## Unreleased
 
+## 0.6.0 (2027-01-04)
+
+- **Changed:** Worktrees show a task by its key, such as ATLAS-12, and the page lists what it knows before the first scan has ended.
+- **Changed:** Support Dodd 0.67.x — host.core is >=0.60.0 <0.68.0. The minimum core version is unchanged.
+- **Changed:** On Linux and macOS a `verify` line with its own quotes around `{changed}` is refused, because the file names come quoted already.
+- **Fixed:** The README and the guide say where the pack is listed and how to grant the MCP tools, as it is since Dodd 0.66.
+- **Security:** `dodd wt land` runs only the check commands you approved, always wants deep evidence for the highest review tier, and leaves worktrees alone that Dodd didn't create.
+- **Security:** Cleanup keeps documents in build folders, commits that were taken off a branch, and worktrees a session works in; on Windows Git and gh start only from PATH.
+
+### Upgrade notes
+
+See `changelog/0.6.0.md` for the steps (Before, Automatic, After, Optional, Verify).
+
 ## 0.5.0 (2026-12-25)
 
 - **Added:** The dashboard provider gives each worktree's facts, so a core can show a project's worktrees.
