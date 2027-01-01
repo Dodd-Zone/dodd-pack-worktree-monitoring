@@ -28244,6 +28244,11 @@ function globToRegExp(glob) {
   }
   return new RegExp(`^${re}$`);
 }
+function withoutBraces(glob) {
+  const m = /\{([^{}]*,[^{}]*)\}/.exec(glob);
+  if (!m) return [glob];
+  return m[1].split(",").flatMap((part) => withoutBraces(glob.slice(0, m.index) + part + glob.slice(m.index + m[0].length)));
+}
 function matchesAny(file2, globs) {
   const p = file2.replace(/\\/g, "/");
   for (const g of globs) if (globToRegExp(g).test(p)) return g;
@@ -28251,7 +28256,7 @@ function matchesAny(file2, globs) {
 }
 
 // src/placeholders.ts
-var CHANGED = /\{changed(?::([^}]+))?\}/g;
+var CHANGED = /\{changed(?::([^{}]*\{[^{}]*\}(?:[^{}"'`\\$#;&|<>\n]|\{[^{}"'`\\$#;&|<>\n]*\})*|[^}]+))?\}/g;
 var at = (command, i) => {
   const m = new RegExp(CHANGED.source, "y");
   m.lastIndex = i;
@@ -28391,7 +28396,7 @@ function placeholderProblem(command, platform = process.platform) {
   if (!found) return null;
   const { where, name } = found;
   const [stands, advice] = {
-    quotes: ["inside quotes", "Take it out of the quotes"],
+    quotes: ["inside quotes", `Take it out of the quotes; a command that needs quotes of its own gets the names as "$@": \`bash -c 'eslint "$@"' sh {changed}\``],
     backquotes: ["inside backquotes", "Take it out of them; $( ) without quotes around it works"],
     comment: ["in a comment", "Take it out of the comment"],
     beside: ["right after a backslash or a $", "Take that character away"],
@@ -28629,7 +28634,8 @@ function expandCommand(command, seed, changed, platform = process.platform) {
   let skip;
   let out = command.replace(/\{seed\}/g, String(seed));
   out = out.replace(CHANGED, (_m, glob) => {
-    const files = glob ? changed().filter((f) => globToRegExp(glob.trim()).test(f)) : changed();
+    const globs = glob ? withoutBraces(glob.trim()) : [];
+    const files = glob ? changed().filter((f) => matchesAny(f, globs)) : changed();
     if (!files.length) skip ??= glob ? `no changed files match ${glob.trim()}` : "no changed files";
     return files.map((f) => quoteArg(f, platform)).join(" ");
   });

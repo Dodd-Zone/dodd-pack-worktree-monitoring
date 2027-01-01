@@ -398,11 +398,15 @@ try {
     ['eslint "{changed:src/**/*.ts}" --fix', "eslint {changed:src/**/*.ts} --fix"],
     ['eslint --files="{changed}"', "eslint --files={changed}"],
     [`a {changed} && b "{changed:x/*}" '{changed}'`, "a {changed} && b {changed:x/*} {changed}"],
-    ['bash -c "eslint {changed}"', /inside quotes.*Take it out of the quotes\.$/],
-    ["bash -c 'eslint {changed}'", /inside quotes.*Take it out of the quotes\.$/],
-    [`bash -c "eslint '{changed}'"`, /inside quotes.*Take it out of the quotes\.$/],
-    ['eslint " {changed}"', /Take it out of the quotes\.$/],
-    ['eslint "src/{changed}"', /Take it out of the quotes\.$/],
+    ['bash -c "eslint {changed}"', /inside quotes.*Take it out of the quotes; .*: `bash -c 'eslint "\$@"' sh \{changed\}`\.$/],
+    ["bash -c 'eslint {changed}'", /inside quotes.*Take it out of the quotes; .*: `bash -c 'eslint "\$@"' sh \{changed\}`\.$/],
+    ['eslint "{changed:src/**/*.{ts,tsx}}"', "eslint {changed:src/**/*.{ts,tsx}}"],
+    ["bash -c 'eslint {changed:src/**/*.{ts,tsx}}'", /\{changed:src\/\*\*\/\*\.\{ts,tsx\}\} stands inside quotes/],
+    ['x {changed:a{b} "{changed}"}', /inside quotes/], // braces don't hide a second placeholder
+    ["x {changed:a{b} # {changed}}", /in a comment/],
+    [`bash -c "eslint '{changed}'"`, /inside quotes.*Take it out of the quotes; .* sh \{changed\}`\.$/],
+    ['eslint " {changed}"', /Take it out of the quotes; .* sh \{changed\}`\.$/],
+    ['eslint "src/{changed}"', /Take it out of the quotes; .* sh \{changed\}`\.$/],
     ['eslint "$(printf %s {changed})"', /inside quotes/],
     ['eslint "`printf %s {changed}`"', /inside quotes/],
     ['eslint "a\\"{changed}"', /inside quotes/],
@@ -462,6 +466,7 @@ try {
       [`${show} "\${Y:-a $X b}" {changed}`, ["a  b"]],
       [`echo "$(${show} x)" >&2; ${show} {changed}`, []],
       [`(${show} {changed})`, []],
+      [`sh -c '${show} "$@"' sh {changed}`, []], // as the message and the guide show it
       [`echo $(${show} {changed}) > /dev/null; ${show} {changed}`, []],
     ];
     for (const [line, before, after = []] of lines) {
@@ -501,6 +506,27 @@ try {
         assert.equal(freshEvidence(home, "app", wt, "quick", null, env).ok, false);
       }
     } finally { put(file, kept); }
+  });
+
+  test("{changed:<glob>} with braces finds the files of each alternative", () => {
+    const files = ["src/a.ts", "src/b/c.tsx", "src/d.js", "lib/e.ts", "src/{id}/f.ts", "src/(app)/g.tsx"];
+    const found = (glob: string) => {
+      const x = expandCommand(`x {changed:${glob}} y`, 1, () => files, "linux");
+      assert(x.skip || /^x .* y$/.test(x.command!), x.command);
+      return x.skip ?? x.command!.slice(2, -2).split(" ").map((f) => f.slice(1, -1));
+    };
+    assert.deepEqual(found("src/**/*.{ts,tsx}"), ["src/a.ts", "src/b/c.tsx", "src/{id}/f.ts", "src/(app)/g.tsx"]);
+    assert.deepEqual(found("{src,lib}/*.{js,ts}"), ["src/a.ts", "src/d.js", "lib/e.ts"]);
+    assert.deepEqual(found("src/{b/,}*.{ts,tsx}"), ["src/a.ts", "src/b/c.tsx"]);
+    assert.deepEqual(found("{src/b/,lib/}"), ["src/b/c.tsx", "lib/e.ts"]);
+    assert.deepEqual(found("src/(app)/*.{ts,tsx}"), ["src/(app)/g.tsx"]);
+    assert.deepEqual(found("{src,lib}/(app)/*"), ["src/(app)/g.tsx"]);
+    assert.deepEqual(found("src/{id}/*"), ["src/{id}/f.ts"], "without a comma they are part of the name");
+    assert.equal(found("src/**/*.{css,scss}"), "no changed files match src/**/*.{css,scss}");
+    assert.deepEqual(expandCommand("x {changed:src/*.{ts,js}} {changed:lib/{e,f}.ts}; z {a,b}", 1, () => files, "linux"), { command: "x 'src/a.ts' 'src/d.js' 'lib/e.ts'; z {a,b}" });
+    assert.deepEqual(expandCommand("x {changed:src/*.{ts,js}}", 1, () => files, "win32"), { command: 'x "src/a.ts" "src/d.js"' });
+    // A brace that nothing closes ends at the first "}", as before.
+    assert.deepEqual(expandCommand("x {changed:{a} {changed}", 1, () => ["{a", "b"], "linux"), { command: "x '{a' '{a' 'b'" });
   });
 
   test("{changed} hands odd file names to sh as they are", () => {

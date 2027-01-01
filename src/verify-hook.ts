@@ -153,10 +153,15 @@ export function pinNote(r: { path: string; skipped?: string | null; checkPin?: C
 /** One failure, short: the top failing command and its tail, or the gaming findings. */
 function describeFailure(r: VerifyResult): string {
   const lines: string[] = [];
-  if (r.failed) {
-    lines.push(r.failed.refused ? `A verify line of ${r.repo} can't run as it is written:` : `\`${r.failed.command}\` exited ${r.failed.exit} in ${r.path}. Last lines:`);
+  const refused = r.commands.filter((x) => x.refused);
+  if (refused.length) {
+    const one = refused.length === 1;
+    lines.push(one ? `A verify line of ${r.repo} can't run as it is written:` : `${refused.length} verify lines of ${r.repo} can't run as they are written:`);
+    for (const x of refused) lines.push(`verify.${x.level}: ${x.tail}`);
+    lines.push(`Change ${one ? "it" : "them"} in the project's profile; the changed list then waits for approval on the Review page (/review/activation).`);
+  } else if (r.failed) {
+    lines.push(`\`${r.failed.command}\` exited ${r.failed.exit} in ${r.path}. Last lines:`);
     lines.push(r.failed.tail.split(/\r?\n/).slice(-TAIL_IN_REASON).join("\n"));
-    if (r.failed.refused) lines.push("Change it in the project's profile; the changed list then waits for approval on the Review page (/review/activation).");
   }
   if (r.gaming && !r.gaming.ok) {
     lines.push(`Test-gaming check failed in ${r.path}:`);

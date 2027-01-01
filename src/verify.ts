@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { stateDirOf, writeFileAtomic } from "./core.ts";
 import { git, gitOut, runShell, tail } from "./exec.ts";
-import { globToRegExp, matchesAny } from "./glob.ts";
+import { matchesAny, withoutBraces } from "./glob.ts";
 import { maskText } from "./mask.ts";
 import { CHANGED, placeholderProblem } from "./placeholders.ts";
 import type { RepoProfile } from "./profiles.ts";
@@ -354,7 +354,8 @@ export function expandCommand(command: string, seed: number, changed: () => stri
   let skip: string | undefined;
   let out = command.replace(/\{seed\}/g, String(seed));
   out = out.replace(CHANGED, (_m, glob?: string) => {
-    const files = glob ? changed().filter((f) => globToRegExp(glob.trim()).test(f)) : changed();
+    const globs = glob ? withoutBraces(glob.trim()) : [];
+    const files = glob ? changed().filter((f) => matchesAny(f, globs)) : changed();
     if (!files.length) skip ??= glob ? `no changed files match ${glob.trim()}` : "no changed files";
     return files.map((f) => quoteArg(f, platform)).join(" ");
   });
