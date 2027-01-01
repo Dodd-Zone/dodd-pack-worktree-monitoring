@@ -5,10 +5,12 @@
 // (setup, verify.quick, verify.full, verify.deep) as { label, command } in that order. Core's
 // @dodd/activation decides. When it cannot be used, or refuses a list's key (an over-long repo name),
 // the state is "invalid" and the pinned run runs nothing. The pin covers the command line, not the program
-// it runs, and `wt verify` or `wt land` typed by a person keep running the working profile (they
-// only record whether it matched).
+// it runs. `wt land` runs the approved list too, and stops without one. Only `wt verify` without
+// `--approved` runs the working profile, and records whether it matched.
 
-import { activationLoad, type ActivationLoad, type CheckCommand, type CheckPin } from "./core.ts";
+import path from "node:path";
+import { activationLoad, stateDirOf, type ActivationLoad, type CheckCommand, type CheckPin } from "./core.ts";
+import { pathState } from "./fsstate.ts";
 import type { RepoProfile } from "./profiles.ts";
 
 export type PinState = "match" | "differs" | "new" | "paused" | "damaged" | "invalid";
@@ -46,6 +48,34 @@ export function readPin(home: string, repo: RepoProfile, source: ActivationLoad 
   } catch (e) {
     return { info: { state: "invalid", digest: null, reason: `the core could not check ${checkKeyOf(repo).slice(0, 80)}: ${(e as Error).message.split("\n")[0]}` }, pin: FAIL_CLOSED };
   }
+}
+
+/** Why a run with approved commands only runs nothing, and where to approve them. */
+export function notApproved(repo: Pick<RepoProfile, "project" | "name">, info: CheckPinInfo): string {
+  return info.state === "invalid"
+    ? `the check list for ${repo.project}/${repo.name} could not be checked (${info.reason ?? "invalid"}), so nothing ran; see the dashboard's Review page (/review/activation)`
+    : `the check list for ${repo.project}/${repo.name} is not approved (${info.state}); approve it on the dashboard's Review page (/review/activation)`;
+}
+
+export interface ApprovedList {
+  commands: CheckCommand[];
+  /** The approved list's digest; null when the repo has no commands and none were ever approved. */
+  digest: string | null;
+  /** The working profile has other commands, which wait for approval. */
+  differs: boolean;
+}
+
+/** The commands `wt land` may run, or why it may not land. A repo without check commands has nothing to approve: a `setup` runs only in `wt create`. */
+export function approvedList(home: string, repo: RepoProfile, source?: ActivationLoad): ApprovedList | { refused: string } {
+  const { info, pin } = readPin(home, repo, source);
+  const checks = (list: CheckCommand[]) => list.some((x) => x.label.startsWith("verify."));
+  // Only a setup was approved, and checks were added since: landing on none of them would pass over all of them.
+  if (pin.run && !checks(pin.commands) && checks(resolvedCommands(repo))) return { refused: `the approved list for ${repo.project}/${repo.name} has no check commands yet; approve the changed list on the dashboard's Review page (/review/activation)` };
+  if (pin.run) return { commands: pin.commands, digest: pin.digest, differs: pin.state === "differs" };
+  // "paused" is also what the core says before anything was ever approved in this workspace.
+  const none = info.state === "new" || (info.state === "paused" && pathState(path.join(stateDirOf(home), "activation", "state.json")) === "missing");
+  if (none && !checks(resolvedCommands(repo))) return { commands: [], digest: null, differs: false };
+  return { refused: notApproved(repo, info) };
 }
 
 export interface ObservedCheck {

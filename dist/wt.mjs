@@ -5,8 +5,12 @@ import { createRequire as createBundleRequire } from "node:module"; const requir
 // and scripts/build.mjs puts this file's text at the top of each ESM bundle.
 // tsx comes from the core named by DODD_CORE_ROOT (its services and packages
 // install it), else from this pack's own dev dependencies.
+//
+// Before that it makes Windows start programs, such as Git and gh, only from PATH and never from the current
+// folder. The value tells src/exec.ts that the pack set it, not the user.
 import { createRequire as __coreTsxRequire } from "node:module";
 import __coreTsxPath from "node:path";
+if (process.platform === "win32") process.env.NoDefaultCurrentDirectoryInExePath ??= "dodd-wt";
 {
   const core = process.env.DODD_CORE_ROOT?.trim();
   if (!core) throw new Error("Set DODD_CORE_ROOT to the installed Dodd core checkout (the core sets it when it runs this pack).");
@@ -141,17 +145,17 @@ var require_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    function visit_(key, node2, visitor, path17) {
-      const ctrl = callVisitor(key, node2, visitor, path17);
+    function visit_(key, node2, visitor, path19) {
+      const ctrl = callVisitor(key, node2, visitor, path19);
       if (identity2.isNode(ctrl) || identity2.isPair(ctrl)) {
-        replaceNode(key, path17, ctrl);
-        return visit_(key, ctrl, visitor, path17);
+        replaceNode(key, path19, ctrl);
+        return visit_(key, ctrl, visitor, path19);
       }
       if (typeof ctrl !== "symbol") {
         if (identity2.isCollection(node2)) {
-          path17 = Object.freeze(path17.concat(node2));
+          path19 = Object.freeze(path19.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = visit_(i, node2.items[i], visitor, path17);
+            const ci = visit_(i, node2.items[i], visitor, path19);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -162,13 +166,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity2.isPair(node2)) {
-          path17 = Object.freeze(path17.concat(node2));
-          const ck = visit_("key", node2.key, visitor, path17);
+          path19 = Object.freeze(path19.concat(node2));
+          const ck = visit_("key", node2.key, visitor, path19);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = visit_("value", node2.value, visitor, path17);
+          const cv = visit_("value", node2.value, visitor, path19);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -189,17 +193,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node2, visitor, path17) {
-      const ctrl = await callVisitor(key, node2, visitor, path17);
+    async function visitAsync_(key, node2, visitor, path19) {
+      const ctrl = await callVisitor(key, node2, visitor, path19);
       if (identity2.isNode(ctrl) || identity2.isPair(ctrl)) {
-        replaceNode(key, path17, ctrl);
-        return visitAsync_(key, ctrl, visitor, path17);
+        replaceNode(key, path19, ctrl);
+        return visitAsync_(key, ctrl, visitor, path19);
       }
       if (typeof ctrl !== "symbol") {
         if (identity2.isCollection(node2)) {
-          path17 = Object.freeze(path17.concat(node2));
+          path19 = Object.freeze(path19.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = await visitAsync_(i, node2.items[i], visitor, path17);
+            const ci = await visitAsync_(i, node2.items[i], visitor, path19);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -210,13 +214,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity2.isPair(node2)) {
-          path17 = Object.freeze(path17.concat(node2));
-          const ck = await visitAsync_("key", node2.key, visitor, path17);
+          path19 = Object.freeze(path19.concat(node2));
+          const ck = await visitAsync_("key", node2.key, visitor, path19);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = await visitAsync_("value", node2.value, visitor, path17);
+          const cv = await visitAsync_("value", node2.value, visitor, path19);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -243,23 +247,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node2, visitor, path17) {
+    function callVisitor(key, node2, visitor, path19) {
       if (typeof visitor === "function")
-        return visitor(key, node2, path17);
+        return visitor(key, node2, path19);
       if (identity2.isMap(node2))
-        return visitor.Map?.(key, node2, path17);
+        return visitor.Map?.(key, node2, path19);
       if (identity2.isSeq(node2))
-        return visitor.Seq?.(key, node2, path17);
+        return visitor.Seq?.(key, node2, path19);
       if (identity2.isPair(node2))
-        return visitor.Pair?.(key, node2, path17);
+        return visitor.Pair?.(key, node2, path19);
       if (identity2.isScalar(node2))
-        return visitor.Scalar?.(key, node2, path17);
+        return visitor.Scalar?.(key, node2, path19);
       if (identity2.isAlias(node2))
-        return visitor.Alias?.(key, node2, path17);
+        return visitor.Alias?.(key, node2, path19);
       return void 0;
     }
-    function replaceNode(key, path17, node2) {
-      const parent = path17[path17.length - 1];
+    function replaceNode(key, path19, node2) {
+      const parent = path19[path19.length - 1];
       if (identity2.isCollection(parent)) {
         parent.items[key] = node2;
       } else if (identity2.isPair(parent)) {
@@ -869,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity2 = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path17, value) {
+    function collectionFromPath(schema, path19, value) {
       let v = value;
-      for (let i = path17.length - 1; i >= 0; --i) {
-        const k = path17[i];
+      for (let i = path19.length - 1; i >= 0; --i) {
+        const k = path19[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -891,7 +895,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path17) => path17 == null || typeof path17 === "object" && !!path17[Symbol.iterator]().next().done;
+    var isEmptyPath = (path19) => path19 == null || typeof path19 === "object" && !!path19[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -921,11 +925,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path17, value) {
-        if (isEmptyPath(path17))
+      addIn(path19, value) {
+        if (isEmptyPath(path19))
           this.add(value);
         else {
-          const [key, ...rest] = path17;
+          const [key, ...rest] = path19;
           const node2 = this.get(key, true);
           if (identity2.isCollection(node2))
             node2.addIn(rest, value);
@@ -939,8 +943,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path17) {
-        const [key, ...rest] = path17;
+      deleteIn(path19) {
+        const [key, ...rest] = path19;
         if (rest.length === 0)
           return this.delete(key);
         const node2 = this.get(key, true);
@@ -954,8 +958,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path17, keepScalar) {
-        const [key, ...rest] = path17;
+      getIn(path19, keepScalar) {
+        const [key, ...rest] = path19;
         const node2 = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity2.isScalar(node2) ? node2.value : node2;
@@ -973,8 +977,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path17) {
-        const [key, ...rest] = path17;
+      hasIn(path19) {
+        const [key, ...rest] = path19;
         if (rest.length === 0)
           return this.has(key);
         const node2 = this.get(key, true);
@@ -984,8 +988,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path17, value) {
-        const [key, ...rest] = path17;
+      setIn(path19, value) {
+        const [key, ...rest] = path19;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3500,9 +3504,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path17, value) {
+      addIn(path19, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path17, value);
+          this.contents.addIn(path19, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3577,14 +3581,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path17) {
-        if (Collection.isEmptyPath(path17)) {
+      deleteIn(path19) {
+        if (Collection.isEmptyPath(path19)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path17) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path19) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3599,10 +3603,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path17, keepScalar) {
-        if (Collection.isEmptyPath(path17))
+      getIn(path19, keepScalar) {
+        if (Collection.isEmptyPath(path19))
           return !keepScalar && identity2.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity2.isCollection(this.contents) ? this.contents.getIn(path17, keepScalar) : void 0;
+        return identity2.isCollection(this.contents) ? this.contents.getIn(path19, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3613,10 +3617,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path17) {
-        if (Collection.isEmptyPath(path17))
+      hasIn(path19) {
+        if (Collection.isEmptyPath(path19))
           return this.contents !== void 0;
-        return identity2.isCollection(this.contents) ? this.contents.hasIn(path17) : false;
+        return identity2.isCollection(this.contents) ? this.contents.hasIn(path19) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3633,13 +3637,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path17, value) {
-        if (Collection.isEmptyPath(path17)) {
+      setIn(path19, value) {
+        if (Collection.isEmptyPath(path19)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path17), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path19), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path17, value);
+          this.contents.setIn(path19, value);
         }
       }
       /**
@@ -5599,9 +5603,9 @@ var require_cst_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    visit2.itemAtPath = (cst, path17) => {
+    visit2.itemAtPath = (cst, path19) => {
       let item = cst;
-      for (const [field, index] of path17) {
+      for (const [field, index] of path19) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5610,23 +5614,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit2.parentCollection = (cst, path17) => {
-      const parent = visit2.itemAtPath(cst, path17.slice(0, -1));
-      const field = path17[path17.length - 1][0];
+    visit2.parentCollection = (cst, path19) => {
+      const parent = visit2.itemAtPath(cst, path19.slice(0, -1));
+      const field = path19[path19.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path17, item, visitor) {
-      let ctrl = visitor(item, path17);
+    function _visit(path19, item, visitor) {
+      let ctrl = visitor(item, path19);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path17.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path19.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5637,10 +5641,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path17);
+            ctrl = ctrl(item, path19);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path17) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path19) : ctrl;
     }
     exports.visit = visit2;
   }
@@ -7392,7 +7396,7 @@ var require_dist = __commonJS({
 });
 
 // src/cli.ts
-import path13 from "node:path";
+import path15 from "node:path";
 
 // src/profiles.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -8216,10 +8220,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path17) {
-  if (!path17)
+function getElementAtPath(obj, path19) {
+  if (!path19)
     return obj;
-  return path17.reduce((acc, key) => acc?.[key], obj);
+  return path19.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8559,11 +8563,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path17, issues) {
+function prefixIssues(path19, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path17);
+    iss.path.unshift(path19);
     return iss;
   });
 }
@@ -9025,16 +9029,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path17 = []) => {
+  const processError = (error63, path19 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path17, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path19, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path17, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path19, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path17, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path19, ...issue2.path]);
       } else {
-        const fullpath = [...path17, ...issue2.path];
+        const fullpath = [...path19, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -9073,17 +9077,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path17 = []) => {
+  const processError = (error63, path19 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path17, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path19, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path17, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path19, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path17, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path19, ...issue2.path]);
       } else {
-        const fullpath = [...path17, ...issue2.path];
+        const fullpath = [...path19, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -9122,8 +9126,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path17 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path17) {
+  const path19 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path19) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -26261,13 +26265,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path17 = ref.slice(1).split("/").filter(Boolean);
-  if (path17.length === 0) {
+  const path19 = ref.slice(1).split("/").filter(Boolean);
+  if (path19.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path17[0] === defsKey) {
-    const key = path17[1] === void 0 ? void 0 : decodeJSONPointerSegment(path17[1]);
+  if (path19[0] === defsKey) {
+    const key = path19[1] === void 0 ? void 0 : decodeJSONPointerSegment(path19[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -27198,12 +27202,12 @@ var SCHEME_END = /(:\\{0,4}\/\\{0,4}\/)/;
 function hideUserInfo(part) {
   const end = part.search(/\\{0,4}[/?#]|'[,\])}]/);
   const authority = end < 0 ? part : part.slice(0, end);
-  let at = authority.lastIndexOf("@");
-  const host = authority.slice(at + 1).replace(/^\[[^\]]*\]/, "");
-  if (/:(?!\d*$|\$\{\w+\}$)/.test(host)) at = Math.max(at, part.lastIndexOf("@"));
-  else if (at < 0 && /:\d+$/.test(host) && /^@[\w.-]+\.[a-z]{2,}(?::\d+)?\//i.test(part.slice(part.lastIndexOf("@")))) at = part.lastIndexOf("@");
-  if (at < 0 || part.slice(0, at) === "git" || /^@sha\d{3}:[0-9a-f]{32}/.test(part.slice(at, at + 40))) return part;
-  return MASK + part.slice(at);
+  let at2 = authority.lastIndexOf("@");
+  const host = authority.slice(at2 + 1).replace(/^\[[^\]]*\]/, "");
+  if (/:(?!\d*$|\$\{\w+\}$)/.test(host)) at2 = Math.max(at2, part.lastIndexOf("@"));
+  else if (at2 < 0 && /:\d+$/.test(host) && /^@[\w.-]+\.[a-z]{2,}(?::\d+)?\//i.test(part.slice(part.lastIndexOf("@")))) at2 = part.lastIndexOf("@");
+  if (at2 < 0 || part.slice(0, at2) === "git" || /^@sha\d{3}:[0-9a-f]{32}/.test(part.slice(at2, at2 + 40))) return part;
+  return MASK + part.slice(at2);
 }
 function hideInUrls(text) {
   return text.split(SCHEME_END).map((part, i) => i > 0 && i % 2 === 0 ? hideUserInfo(part) : part).join("");
@@ -27284,18 +27288,18 @@ function samePrefix(line, prefix) {
   return i;
 }
 function keyEnd(text, prefix) {
-  let [at, end, body] = [0, 0, false];
+  let [at2, end, body] = [0, 0, false];
   for (const [i, line] of text.split(/(\r?\n|\\{1,8}[nr])/).entries()) {
     if (i % 2 === 0) {
       const from = i > 0 ? samePrefix(line, prefix) : 0;
       const rest = line.slice(from);
       const part = keyPart(rest);
-      if (part) [end, body] = [at + from + part, true];
-      else if (!body && KEY_HEADER.test(rest)) end = at + line.length;
+      if (part) [end, body] = [at2 + from + part, true];
+      else if (!body && KEY_HEADER.test(rest)) end = at2 + line.length;
       else if (!BLANK.test(rest)) break;
       if (part && !BLANK.test(rest.slice(part))) break;
     }
-    at += line.length;
+    at2 += line.length;
   }
   return end;
 }
@@ -27454,14 +27458,14 @@ function splitRef(ref) {
 function onDisk(p) {
   const full = path3.resolve(p);
   const parents = [];
-  for (let at = full; path3.dirname(at) !== at; at = path3.dirname(at)) parents.push(at);
+  for (let at2 = full; path3.dirname(at2) !== at2; at2 = path3.dirname(at2)) parents.push(at2);
   let linked = false;
   let there = path3.parse(full).root;
-  for (const at of parents.reverse()) {
-    const info = fs3.lstatSync(at, { throwIfNoEntry: false });
+  for (const at2 of parents.reverse()) {
+    const info = fs3.lstatSync(at2, { throwIfNoEntry: false });
     if (!info) break;
     linked ||= info.isSymbolicLink();
-    there = at;
+    there = at2;
   }
   return { full, there, linked };
 }
@@ -27535,8 +27539,8 @@ function readAsCore(home, relative, isPrivate = false) {
   const doc = (0, import_yaml.parseDocument)(text, QUIET);
   const broken = doc.errors[0];
   if (broken) {
-    const at = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
-    return why(`not valid YAML (${at})`);
+    const at2 = isPrivate ? `line ${broken.linePos?.[0].line ?? "unknown"}` : broken.message.split("\n")[0];
+    return why(`not valid YAML (${at2})`);
   }
   try {
     legacy = !isPrivate && !doc.has("version") && doc.has("project") && !doc.has("key");
@@ -27555,9 +27559,9 @@ function readAsCore(home, relative, isPrivate = false) {
   if (parsed.success) return { data: parsed.data, legacy };
   if (!isPrivate) return { why: formatZod(relative, parsed.error) };
   const fields = parsed.error.issues.flatMap((i) => {
-    const at = i.path.map(String);
+    const at2 = i.path.map(String);
     const keys = i.keys;
-    return keys ? keys.map((k) => [...at, k].join(".")) : [at.join(".") || "(top level)"];
+    return keys ? keys.map((k) => [...at2, k].join(".")) : [at2.join(".") || "(top level)"];
   });
   return why(`not a valid machine registry; check ${[...new Set(fields)].join(", ")}`);
 }
@@ -27815,8 +27819,8 @@ function ownerRepo(remote) {
   const [name, owner, host] = s.split("/").reverse();
   if (name && owner) {
     if (host?.slice(-10) === "github.com") return `${owner}/${name}`;
-    const at = owner.indexOf("github.com:");
-    if (at >= 0 && owner.length > at + 11) return `${owner.slice(at + 11)}/${name}`;
+    const at2 = owner.indexOf("github.com:");
+    if (at2 >= 0 && owner.length > at2 + 11) return `${owner.slice(at2 + 11)}/${name}`;
   }
   const m = /^[^@]+@[^:]+:([^/]+)\/([^/]+)$/.exec(s);
   return m ? `${m[1]}/${m[2]}` : null;
@@ -27826,7 +27830,7 @@ function ownerRepo(remote) {
 function q(p, platform) {
   if (platform !== "win32") return /[\s"'\\$`!*?[\]{}()<>|&;]/.test(p) ? `'${p.replace(/'/g, "'\\''")}'` : p;
   if (!/[\s"'&|<>^(){};,]/.test(p)) return p;
-  const body = p.replace(/(\\+)("?)|"/g, (m, slashes = "", quote = m, at) => quote ? `${slashes}${slashes}\\"` : at + m.length === p.length ? slashes + slashes : slashes);
+  const body = p.replace(/(\\+)("?)|"/g, (m, slashes = "", quote = m, at2) => quote ? `${slashes}${slashes}\\"` : at2 + m.length === p.length ? slashes + slashes : slashes);
   return `"${body}"`;
 }
 var ADD_FOLDER_ENV = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
@@ -27852,7 +27856,7 @@ function addFolderLines(h) {
 
 // src/wt.ts
 import fs12 from "node:fs";
-import path12 from "node:path";
+import path14 from "node:path";
 
 // src/links.ts
 import { spawnSync } from "node:child_process";
@@ -27982,9 +27986,11 @@ function gitOut(dir, args, env) {
   return r.code === 0 ? r.stdout.trim() : null;
 }
 function runShell(command, cwd, env) {
+  const own2 = { ...env ?? process.env };
+  if (own2.NoDefaultCurrentDirectoryInExePath === "dodd-wt") delete own2.NoDefaultCurrentDirectoryInExePath;
   const r = spawnSync2(command, {
     cwd,
-    env: env ?? process.env,
+    env: own2,
     shell: true,
     encoding: "utf8",
     windowsHide: true,
@@ -28123,6 +28129,7 @@ function filesInTheWay(dir, baseRef, env, longNames = []) {
 var STALE_AFTER_MS = 2 * 60 * 60 * 1e3;
 var DROP_AFTER_MS = 24 * 60 * 60 * 1e3;
 var MAX_SCAN_BYTES = 5 * 1024 * 1024;
+var LOOKING_MS = 60 * 60 * 1e3;
 var psQuote = (s) => `'${s.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
 var shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 function quotePath(p) {
@@ -28132,6 +28139,8 @@ function quotePath(p) {
   if (!/[$`!"\u201c-\u201e]/.test(slashed)) return `"${slashed}"`;
   return process.platform === "win32" ? psQuote(slashed) : shQuote(slashed);
 }
+var FILL_IT = "The worktree-scan job writes it every 30 minutes. To fill it now, press Run now on worktree-scan in System, Jobs (/system?tab=jobs&job=worktree-scan), or run `dodd wt scan`.";
+var NO_SCAN = `No worktree scan yet. ${FILL_IT}`;
 
 // src/records.ts
 import { randomUUID } from "node:crypto";
@@ -28238,12 +28247,12 @@ function callerSession(env) {
 
 // src/review.ts
 import fs8 from "node:fs";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/verify.ts
 import crypto from "node:crypto";
 import fs7 from "node:fs";
-import path7 from "node:path";
+import path8 from "node:path";
 
 // src/glob.ts
 function globToRegExp(glob) {
@@ -28272,7 +28281,160 @@ function matchesAny(file2, globs) {
   return null;
 }
 
+// src/placeholders.ts
+var CHANGED = /\{changed(?::([^}]+))?\}/g;
+var at = (command, i) => {
+  const m = new RegExp(CHANGED.source, "y");
+  m.lastIndex = i;
+  return m.exec(command)?.[0] ?? null;
+};
+function misplaced(command) {
+  const inside = [];
+  const has = (kind) => inside.includes(kind);
+  const find = (from, to, where) => {
+    for (let i2 = from; i2 < to; i2++) {
+      const name = at(command, i2);
+      if (name) return { where, name };
+    }
+    return null;
+  };
+  const rest = (i2) => find(i2, command.length, "unclear");
+  let wordStart = true;
+  let hereDoc = false;
+  let i = 0;
+  while (i < command.length) {
+    const ch = command[i];
+    const top = inside.at(-1);
+    const next = command[i + 1];
+    const name = at(command, i);
+    if (name) {
+      if (inside.length) return { where: has("double") ? "quotes" : "expression", name };
+      i += name.length;
+      wordStart = false;
+      continue;
+    }
+    if ((ch === "\\" || ch === "$") && at(command, i + 1)) return { where: has("double") ? "quotes" : "beside", name: at(command, i + 1) };
+    if (ch === "\\") {
+      i += 2;
+      if (next !== "\n") wordStart = false;
+      continue;
+    }
+    if (ch === "`") {
+      let end = i + 1;
+      while (end < command.length && command[end] !== "`") end += command[end] === "\\" ? 2 : 1;
+      const found = find(i + 1, end, has("double") ? "quotes" : "backquotes");
+      if (found) return found;
+      i = end + 1;
+      wordStart = false;
+      continue;
+    }
+    if (ch === "$" && next === "$" && /[({]/.test(command[i + 2] ?? "")) return rest(i);
+    if (ch === "$" && next === "(") {
+      if (command[i + 2] === "(") {
+        const end = /^\$\(\(([^()'"\\`$]|\$(?=\w)|\((?:[^()'"\\`$]|\$(?=\w))*\))*\)\)/.exec(command.slice(i))?.[0].length;
+        if (!end) return rest(i);
+        const found = find(i, i + end, has("double") ? "quotes" : "expression");
+        if (found) return found;
+        i += end;
+        wordStart = false;
+        continue;
+      }
+      if (inside.length) inside.push({ parens: 0 });
+      i += 2;
+      wordStart = true;
+      continue;
+    }
+    if (ch === "$" && next === "{") {
+      if (top === "double") {
+        const end = /^\$\{(?:[^'"\\`${}]|\$(?=\w))*\}/.exec(command.slice(i))?.[0].length;
+        if (!end) return rest(i);
+        i += end;
+      } else {
+        inside.push("brace");
+        i += 2;
+      }
+      wordStart = false;
+      continue;
+    }
+    if (top === "double") {
+      if (ch === '"') inside.pop();
+      i++;
+      wordStart = false;
+      continue;
+    }
+    if (ch === '"') {
+      inside.push("double");
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      const end = command.indexOf("'", i + 1);
+      const found = find(i + 1, end < 0 ? command.length : end, "quotes");
+      if (found) return found;
+      if (end < 0 || command[i - 1] === "$" && command[end - 1] === "\\") return rest(i);
+      i = end + 1;
+      wordStart = false;
+      continue;
+    }
+    if (top === "brace") {
+      if (ch === "}") inside.pop();
+      i++;
+      wordStart = false;
+      continue;
+    }
+    if (ch === "#" && wordStart) {
+      if (command[i - 1] === ")") return rest(i);
+      const end = command.indexOf("\n", i);
+      const found = find(i, end < 0 ? command.length : end, has("double") ? "quotes" : "comment");
+      if (found) return found;
+      i = end < 0 ? command.length : end;
+      continue;
+    }
+    if (ch === "<" && next === "<") {
+      if (command[i + 2] === "<") i++;
+      else hereDoc = true;
+      i += 2;
+      wordStart = true;
+      continue;
+    }
+    if (ch === "\n" && hereDoc) return rest(i);
+    if (typeof top === "object") {
+      if (wordStart && /^case\s/.test(command.slice(i))) return rest(i);
+      if (ch === "(") top.parens++;
+      else if (ch === ")" && top.parens-- === 0) {
+        inside.pop();
+        i++;
+        wordStart = false;
+        continue;
+      }
+    }
+    wordStart = /[ \t\n;&|()<>]/.test(ch);
+    i++;
+  }
+  return null;
+}
+function withoutQuotes(command) {
+  const out = command.replace(new RegExp(`(["'])(${CHANGED.source})\\1`, "g"), "$2");
+  return out !== command && !misplaced(out) ? out : null;
+}
+function placeholderProblem(command, platform = process.platform) {
+  const found = platform === "win32" ? null : misplaced(command);
+  if (!found) return null;
+  const { where, name } = found;
+  const [stands, advice] = {
+    quotes: ["inside quotes", "Take it out of the quotes"],
+    backquotes: ["inside backquotes", "Take it out of them; $( ) without quotes around it works"],
+    comment: ["in a comment", "Take it out of the comment"],
+    beside: ["right after a backslash or a $", "Take that character away"],
+    expression: ["inside ${ } or $(( ))", "Take it out of there"],
+    unclear: ["where it can't be told whether it is inside quotes", "Put it before the other quotes, or into a shorter line"]
+  }[where];
+  const good = where === "quotes" ? withoutQuotes(command) : null;
+  return `refused, nothing ran: in the line \`${command}\` ${name} stands ${stands}, and the file names come quoted already. ${good ? `Write it without the quotes: \`${good}\`` : `${advice}.`}`;
+}
+
 // src/pin.ts
+import path7 from "node:path";
 var checkKeyOf = (repo) => `check:${repo.project}/${repo.name}`;
 function resolvedCommands(repo) {
   const out = [];
@@ -28289,6 +28451,18 @@ function readPin(home, repo, source = activationLoad) {
   } catch (e) {
     return { info: { state: "invalid", digest: null, reason: `the core could not check ${checkKeyOf(repo).slice(0, 80)}: ${e.message.split("\n")[0]}` }, pin: FAIL_CLOSED };
   }
+}
+function notApproved(repo, info) {
+  return info.state === "invalid" ? `the check list for ${repo.project}/${repo.name} could not be checked (${info.reason ?? "invalid"}), so nothing ran; see the dashboard's Review page (/review/activation)` : `the check list for ${repo.project}/${repo.name} is not approved (${info.state}); approve it on the dashboard's Review page (/review/activation)`;
+}
+function approvedList(home, repo, source) {
+  const { info, pin } = readPin(home, repo, source);
+  const checks = (list2) => list2.some((x) => x.label.startsWith("verify."));
+  if (pin.run && !checks(pin.commands) && checks(resolvedCommands(repo))) return { refused: `the approved list for ${repo.project}/${repo.name} has no check commands yet; approve the changed list on the dashboard's Review page (/review/activation)` };
+  if (pin.run) return { commands: pin.commands, digest: pin.digest, differs: pin.state === "differs" };
+  const none = info.state === "new" || info.state === "paused" && pathState(path7.join(stateDirOf(home), "activation", "state.json")) === "missing";
+  if (none && !checks(resolvedCommands(repo))) return { commands: [], digest: null, differs: false };
+  return { refused: notApproved(repo, info) };
 }
 function checksOf(home, repos, { observe }) {
   return repos.map((repo) => {
@@ -28339,8 +28513,8 @@ function levelCovers(have, want) {
 }
 function evidencePaths(home, repo, branch, head) {
   const slug = (branch ?? `detached-${(head ?? "unknown").slice(0, 8)}`).replace(/[\\/:*?"<>|\s]+/g, "-");
-  const dir = path7.join(stateDirOf(home), "verify", repo);
-  return { md: path7.join(dir, `${slug}.md`), json: path7.join(dir, `${slug}.json`) };
+  const dir = path8.join(stateDirOf(home), "verify", repo);
+  return { md: path8.join(dir, `${slug}.md`), json: path8.join(dir, `${slug}.json`) };
 }
 function fingerprint(wt, env) {
   const h = crypto.createHash("sha256");
@@ -28350,7 +28524,7 @@ function fingerprint(wt, env) {
   h.update("\0");
   h.update(git(wt, ["-c", "core.quotepath=off", "diff", "HEAD", "--no-color", "--no-ext-diff", "--binary"], env).stdout);
   for (const rel of untracked(wt, env)) {
-    const abs = path7.join(wt, rel);
+    const abs = path8.join(wt, rel);
     h.update(`\0${rel}\0`);
     try {
       const st = fs7.statSync(abs);
@@ -28428,9 +28602,9 @@ function gamingCheck(wt, baseRef, env, generated = []) {
   for (const rel of untracked(wt, env)) {
     if (!isTestFile(rel)) continue;
     try {
-      const st = fs7.statSync(path7.join(wt, rel));
+      const st = fs7.statSync(path8.join(wt, rel));
       if (!st.isFile() || st.size > FINGERPRINT_MAX_BYTES) continue;
-      for (const l of fs7.readFileSync(path7.join(wt, rel), "utf8").split(/\r?\n/)) push(added, rel.replace(/\\/g, "/"), l);
+      for (const l of fs7.readFileSync(path8.join(wt, rel), "utf8").split(/\r?\n/)) push(added, rel.replace(/\\/g, "/"), l);
     } catch {
     }
   }
@@ -28477,20 +28651,29 @@ function gamingCheck(wt, baseRef, env, generated = []) {
   }
   return { mergeBase, findings, ...info.length ? { info } : {}, allowed, ok: findings.length === 0 || allowed !== null };
 }
-function quoteArg(p) {
-  return `"${p.replace(/"/g, "")}"`;
+function quoteArg(p, platform) {
+  return platform === "win32" ? `"${p.replace(/"/g, "")}"` : shQuote(p);
 }
 function expandCommand(command, seed, changed, platform = process.platform) {
+  const problem = placeholderProblem(command, platform);
+  if (problem) return { error: problem };
   let skip;
   let out = command.replace(/\{seed\}/g, String(seed));
-  out = out.replace(/\{changed(?::([^}]+))?\}/g, (_m, glob) => {
+  out = out.replace(CHANGED, (_m, glob) => {
     const files = glob ? changed().filter((f) => globToRegExp(glob.trim()).test(f)) : changed();
     if (!files.length) skip ??= glob ? `no changed files match ${glob.trim()}` : "no changed files";
-    return files.map(quoteArg).join(" ");
+    return files.map((f) => quoteArg(f, platform)).join(" ");
   });
   if (skip) return { skip };
   if (platform === "win32" && out.length > MAX_COMMAND_CHARS) return { error: `the command is ${out.length} characters after expansion, over the ${MAX_COMMAND_CHARS} cmd.exe allows; narrow the glob` };
   return { command: out };
+}
+function refusedLines(list2, platform) {
+  return list2.flatMap(({ label, command }) => {
+    const level = VERIFY_LEVELS.find((l) => label === `verify.${l}`);
+    const problem = level ? placeholderProblem(command, platform) : null;
+    return level && problem ? [{ level, command, problem }] : [];
+  });
 }
 function randomSeed() {
   return crypto.randomInt(0, 2 ** 32);
@@ -28530,7 +28713,7 @@ function verifyMarkdown(r) {
       out.push("");
       continue;
     }
-    out.push(`### ${lvl}\`${c.command}\`: ${c.status ?? (c.exit === 0 ? "pass" : "fail")}, exit ${c.exit} (${(c.ms / 1e3).toFixed(1)} s)`);
+    out.push(c.refused ? `### ${lvl}\`${c.command}\`: refused` : `### ${lvl}\`${c.command}\`: ${c.status ?? (c.exit === 0 ? "pass" : "fail")}, exit ${c.exit} (${(c.ms / 1e3).toFixed(1)} s)`);
     out.push("");
     if (c.expanded && c.expanded !== c.command) {
       out.push(`ran: \`${c.expanded.length > 400 ? `${c.expanded.slice(0, 400)}...` : c.expanded}\``);
@@ -28540,7 +28723,7 @@ function verifyMarkdown(r) {
     out.push("");
   }
   if (r.notRun.length) {
-    out.push(`Not run (an earlier command failed): ${r.notRun.map((c) => `\`${c}\``).join(", ")}`);
+    out.push(`Not run (${r.commands.some((c) => c.refused) ? "a line was refused" : "an earlier command failed"}): ${r.notRun.map((c) => `\`${c}\``).join(", ")}`);
     out.push("");
   }
   out.push(`### Test-gaming check: ${r.gaming.findings.length ? r.gaming.allowed ? "findings allowed" : "FAIL" : "clean"}`);
@@ -28562,6 +28745,7 @@ function verifyMarkdown(r) {
   }
   return out.join("\n");
 }
+var deepRan = (s) => (s.commands ?? []).some((x) => x.level === "deep" && x.status === "pass");
 function readSidecar(file2) {
   try {
     const s = JSON.parse(fs7.readFileSync(file2, "utf8"));
@@ -28570,7 +28754,7 @@ function readSidecar(file2) {
     return null;
   }
 }
-function freshEvidence(home, repoName, wt, want, env) {
+function freshEvidence(home, repoName, wt, want, approved, env) {
   const branch = gitOut(wt, ["symbolic-ref", "--short", "HEAD"], env);
   const head = gitOut(wt, ["rev-parse", "HEAD"], env);
   const files = evidencePaths(home, repoName, branch, head);
@@ -28579,22 +28763,27 @@ function freshEvidence(home, repoName, wt, want, env) {
   if (s.fingerprint !== fingerprint(wt, env)) return { ok: false, reason: `the saved evidence (${s.level}, ${s.at}) is for an older state of the worktree`, sidecar: s, evidenceFile: files.md };
   if (!levelCovers(s.level, want)) return { ok: false, reason: `the saved evidence is ${s.level}, not ${want}`, sidecar: s, evidenceFile: files.md };
   if (!s.ok) return { ok: false, reason: `the saved ${s.level} verify failed (${s.at})`, sidecar: s, evidenceFile: files.md };
+  const ran = s.ranApproved !== void 0 ? s.ranApproved : s.checkPin?.state === "match" ? s.checkPin.digest : null;
+  if (ran !== approved) return { ok: false, reason: "the saved evidence is from other commands than the approved ones", sidecar: s, evidenceFile: files.md };
+  if (want === "deep" && !deepRan(s)) return { ok: false, deepSkipped: true, reason: "every verify.deep command was skipped, because no changed file matched it", sidecar: s, evidenceFile: files.md };
   return { ok: true, sidecar: s, evidenceFile: files.md };
 }
 function verify(args = {}, opts = {}) {
   const c = context(opts);
   const mode = args.mode ?? "quick";
-  const top = gitOut(path7.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
-  const abs = path7.resolve(top ?? args.path ?? process.cwd());
+  const top = gitOut(path8.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
+  const abs = path8.resolve(top ?? args.path ?? process.cwd());
   const repo = repoForPath(c, abs);
   const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
   const headBefore = gitOut(abs, ["rev-parse", "HEAD"], c.env);
   const files = evidencePaths(c.home, repo.name, branch, headBefore);
   const now = c.now();
-  const at = now.toISOString();
+  const at2 = now.toISOString();
   const levels = levelsUpTo(mode);
   const { info: checkPin, pin } = readPin(c.home, repo);
   const planned = pin?.run && args.pinned ? levels.flatMap((level) => pin.commands.filter((x) => x.label === `verify.${level}`).map((x) => ({ level, command: x.command }))) : levels.flatMap((level) => repo.verify[level].map((command) => ({ level, command })));
+  const whole = args.pinned ? pin.run ? pin.commands : [] : resolvedCommands(repo);
+  const refused = refusedLines(whole).map(({ level, command, problem }) => ({ command, exit: 2, tail: problem, ms: 0, level, status: "fail", refused: true }));
   const generated = repo.verify.generated;
   const quarantine = quarantineNotes(repo, now);
   if (args.ifChanged) {
@@ -28603,7 +28792,7 @@ function verify(args = {}, opts = {}) {
     const mb = mergeBaseOf(abs, repo.baseRef, c.env);
     let why = null;
     if (!hasChanges(abs, mb, c.env)) why = `no changes against ${repo.baseRef}`;
-    else if (last && last.fingerprint === before && levelCovers(last.level, mode))
+    else if (!refused.length && last && last.fingerprint === before && levelCovers(last.level, mode))
       why = `unchanged since the last verify (${last.level}, ${last.at}, ${last.ok ? "pass" : "fail"})`;
     if (why) {
       const r = {
@@ -28615,7 +28804,7 @@ function verify(args = {}, opts = {}) {
         level: mode,
         seed: last?.seed ?? null,
         seedExported: false,
-        at,
+        at: at2,
         skipped: why,
         ok: last ? last.ok : true,
         commands: [],
@@ -28631,7 +28820,8 @@ function verify(args = {}, opts = {}) {
     }
   }
   if (args.pinned && pin && !pin.run) {
-    const why = checkPin.state === "invalid" ? `the check list for ${repo.project}/${repo.name} could not be checked (${checkPin.reason ?? "invalid"}), so nothing ran; see the dashboard's Review page (/review/activation)` : `the check list for ${repo.project}/${repo.name} is not approved (${pin.state}); approve it on the dashboard's Review page (/review/activation)`;
+    const list2 = approvedList(c.home, repo);
+    const why = "refused" in list2 ? list2.refused : `${repo.project}/${repo.name} has no check commands, so there is nothing to approve; run it without --approved`;
     const r = {
       repo: repo.name,
       path: abs,
@@ -28641,7 +28831,7 @@ function verify(args = {}, opts = {}) {
       level: mode,
       seed: null,
       seedExported: false,
-      at,
+      at: at2,
       skipped: why,
       ok: true,
       commands: [],
@@ -28661,9 +28851,11 @@ function verify(args = {}, opts = {}) {
   if (!seedExported) delete runEnv.DODD_TEST_SEED;
   let changedCache = null;
   const changed = () => changedCache ??= changedPaths(abs, mergeBaseOf(abs, repo.baseRef, c.env), c.env, generated);
-  const commands = [];
+  const commands = [...refused];
   const notRun = [];
+  for (const x of refused) c.log(`verify: ${x.tail}`);
   for (const { level, command } of planned) {
+    if (refused.some((x2) => x2.level === level && x2.command === command)) continue;
     if (commands.some((x2) => x2.status === "fail")) {
       notRun.push(command);
       continue;
@@ -28696,7 +28888,9 @@ ${r.stderr}` : ""}`, VERIFY_TAIL_LINES),
   const bad = commands.find((x) => x.status === "fail");
   const ok = !bad && gaming.ok;
   const head = gitOut(abs, ["rev-parse", "HEAD"], c.env);
-  const fp = fingerprint(abs, c.env);
+  const moved = head !== headBefore;
+  if (moved) c.log("note: the worktree got another commit while the checks ran, so this evidence does not count for it; run verify again");
+  const fp = moved ? `moved from ${headBefore ?? "no commit"} during the run` : fingerprint(abs, c.env);
   const base = {
     repo: repo.name,
     path: abs,
@@ -28706,32 +28900,33 @@ ${r.stderr}` : ""}`, VERIFY_TAIL_LINES),
     level: mode,
     seed,
     seedExported,
-    at,
+    at: at2,
     ok,
     commands,
     notRun,
     gaming,
     quarantine,
-    ...bad ? { failed: { command: bad.command, exit: bad.exit, tail: bad.tail } } : {},
+    ...bad ? { failed: { command: bad.command, exit: bad.exit, tail: bad.tail, ...bad.refused ? { refused: true } : {} } } : {},
     evidenceFile: files.md,
     fingerprint: fp,
     checkPin
   };
   const markdown = verifyMarkdown(base);
-  fs7.mkdirSync(path7.dirname(files.md), { recursive: true });
+  fs7.mkdirSync(path8.dirname(files.md), { recursive: true });
   writeFileAtomic(files.md, markdown);
   const sidecar = {
     fingerprint: fp,
     mode,
     level: mode,
     ok,
-    at,
+    at: at2,
     head,
     seed,
     commands,
     gaming,
     quarantine,
-    checkPin
+    checkPin,
+    ranApproved: args.pinned || checkPin.state === "match" ? checkPin.digest : null
   };
   writeFileAtomic(files.json, `${JSON.stringify(sidecar, null, 2)}
 `);
@@ -28824,8 +29019,8 @@ function changedFiles(wt, mergeBase, env) {
   for (const rel of others) {
     let added = 0;
     try {
-      const st = fs8.statSync(path8.join(wt, rel));
-      if (st.isFile() && st.size < 2 * 1024 * 1024) added = fs8.readFileSync(path8.join(wt, rel), "utf8").split(/\r?\n/).filter((l, i, a) => i < a.length - 1 || l !== "").length;
+      const st = fs8.statSync(path9.join(wt, rel));
+      if (st.isFile() && st.size < 2 * 1024 * 1024) added = fs8.readFileSync(path9.join(wt, rel), "utf8").split(/\r?\n/).filter((l, i, a) => i < a.length - 1 || l !== "").length;
     } catch {
     }
     files.push({ path: rel.replace(/\\/g, "/"), status: "A", added, deleted: 0 });
@@ -28834,8 +29029,8 @@ function changedFiles(wt, mergeBase, env) {
 }
 function reviewTier(args = {}, opts = {}) {
   const c = context(opts);
-  const top = gitOut(path8.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
-  const abs = path8.resolve(top ?? args.path ?? process.cwd());
+  const top = gitOut(path9.resolve(args.path ?? process.cwd()), ["rev-parse", "--show-toplevel"], c.env);
+  const abs = path9.resolve(top ?? args.path ?? process.cwd());
   const repo = repoForPath(c, abs);
   const branch = gitOut(abs, ["symbolic-ref", "--short", "HEAD"], c.env);
   const mergeBase = mergeBaseOf(abs, repo.baseRef, c.env);
@@ -28855,9 +29050,28 @@ function reviewMarkdown(t, reviewer) {
   return lines2.join("\n") + "\n";
 }
 
+// src/tasks.ts
+import path10 from "node:path";
+var TASK_ID = /^T-\d{4,}$/;
+var storeOf = (home) => openTaskStore({ contentDir: path10.join(home, "content"), stateDir: stateDirOf(home) });
+function taskIdOf(home, named) {
+  const id = named.trim().toUpperCase();
+  return TASK_ID.test(id) ? id : storeOf(home).get(id)?.id ?? null;
+}
+function taskKeys(home, ids) {
+  const wanted = new Set([...ids].filter((id) => id !== null));
+  const keys = /* @__PURE__ */ new Map();
+  if (!wanted.size) return keys;
+  try {
+    for (const t of storeOf(home).list()) if (t.key && wanted.has(t.id)) keys.set(t.id, t.key);
+  } catch {
+  }
+  return keys;
+}
+
 // src/presence.ts
 import fs9 from "node:fs";
-import path9 from "node:path";
+import path11 from "node:path";
 var LANDED_MAX = 5;
 function nextLanded(prev, entry) {
   const old = Array.isArray(prev) ? prev.filter((x) => x && typeof x.pr === "string" && x.pr !== entry.pr) : [];
@@ -28870,7 +29084,7 @@ function notePresence(u) {
     const stateDir = stateDirOf(u.home);
     const prev = readPresence(stateDir, session);
     if (!prev) return false;
-    const worktree = gitInfo(u.worktree).worktree ?? path9.resolve(u.worktree);
+    const worktree = gitInfo(u.worktree).worktree ?? path11.resolve(u.worktree);
     const patch = { worktree, branch: u.branch };
     if (u.pr) patch.landed = nextLanded(prev.landed, { branch: u.branch, pr: u.pr, at: u.at });
     if (!patchPresence(stateDir, session, patch)) return false;
@@ -28885,9 +29099,9 @@ function notePresence(u) {
         pr: u.pr,
         branch: u.branch
       };
-      const dir = path9.join(stateDir, "activity");
+      const dir = path11.join(stateDir, "activity");
       fs9.mkdirSync(dir, { recursive: true });
-      fs9.appendFileSync(path9.join(dir, `${u.at.slice(0, 7)}.jsonl`), `${JSON.stringify(line)}
+      fs9.appendFileSync(path11.join(dir, `${u.at.slice(0, 7)}.jsonl`), `${JSON.stringify(line)}
 `);
     }
     return true;
@@ -28900,13 +29114,13 @@ function notePresence(u) {
 import { createHash, randomUUID as randomUUID2 } from "node:crypto";
 import { spawn, spawnSync as spawnSync3 } from "node:child_process";
 import fs11 from "node:fs";
-import path11 from "node:path";
+import path13 from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 // src/unsaved.ts
 import fs10 from "node:fs";
-import path10 from "node:path";
+import path12 from "node:path";
 var REBUILT = /* @__PURE__ */ new Set([
   "node_modules",
   "dist",
@@ -28941,24 +29155,80 @@ function ruleNames(pattern, name) {
 }
 function rebuiltByRule(dir, rels, longNames, env) {
   const out = /* @__PURE__ */ new Set();
-  const anyName = (rel) => path10.posix.join(path10.posix.dirname(rel), "dodd-wt-any-name/");
-  const named = rels.filter((rel) => rebuiltFolder(path10.posix.basename(rel)));
+  const anyName = (rel) => path12.posix.join(path12.posix.dirname(rel), "dodd-wt-any-name/");
+  const named = rels.filter((rel) => rebuiltFolder(path12.posix.basename(rel)));
   if (!named.length) return out;
   const r = git(dir, [...longNames, "check-ignore", "-v", "-z", "--stdin"], env, named.flatMap((rel) => [rel, anyName(rel)]).join("\0") + "\0");
   if (r.code !== 0) return out;
   const fields = r.stdout.split("\0");
   const rule = /* @__PURE__ */ new Map();
   for (let i = 0; i + 3 < fields.length; i += 4) if (!fields[i + 2].startsWith("!")) rule.set(fields[i + 3], fields[i + 2]);
-  for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path10.posix.basename(rel))) out.add(rel);
+  for (const rel of named) if (!rule.has(anyName(rel)) && ruleNames(rule.get(rel) ?? "", path12.posix.basename(rel))) out.add(rel);
   return out;
+}
+var OWN_FILE = /^\.env|\.env$|\.(?:md|markdown|pdf|docx?|docm|odt|rtf|xls[xmb]?|ods|ppt[xm]?|odp|pages|numbers|pem|key|p12|pfx|jks|keystore|ppk|kdbx|gpg)$|^id_(?:rsa|dsa|ecdsa|ed25519)$/i;
+var TOOL_TEXT = /(?:^|\/)(?:\.pytest_cache\/README\.md|test-results\/(?:.+\/)?error-context\.md|playwright-report\/data\/[0-9a-f]{40}\.md)$/i;
+var isVenv = (entries) => entries.some((ent) => ent.name.toLowerCase() === "pyvenv.cfg");
+function ownFiles(dir, rel) {
+  const entries = fs10.readdirSync(path12.join(dir, rel), { withFileTypes: true });
+  if (isVenv(entries)) return [];
+  return entries.flatMap((ent) => {
+    const child = `${rel}/${ent.name}`;
+    if (ent.isSymbolicLink()) return [];
+    if (ent.isDirectory()) return TOOL_ONLY.has(ent.name.toLowerCase()) ? [] : ownFiles(dir, child);
+    return OWN_FILE.test(ent.name) && !TOOL_TEXT.test(child) ? [child] : [];
+  });
+}
+function notCopies(repo, dir, files, longNames, env) {
+  const asked = files.filter((rel) => !/[\r\n]/.test(rel));
+  if (!asked.length) return files;
+  const hashes = git(dir, [...longNames, "hash-object", "--stdin-paths"], env, asked.join("\n") + "\n");
+  const tracked = git(dir, ["ls-files", "--stage", "-z"], env);
+  const ids = hashes.stdout.split(/\r?\n/).filter(Boolean);
+  const known = new Set(tracked.stdout.split("\0").map((line) => line.split(" ")[1]));
+  const sure = hashes.code === 0 && tracked.code === 0 && ids.length === asked.length;
+  const sources = repo.copy.flatMap((cp) => {
+    try {
+      return [fs10.readFileSync(path12.resolve(repo.base, cp.from))];
+    } catch {
+      return [];
+    }
+  });
+  return files.filter((rel) => {
+    if (sure && known.has(ids[asked.indexOf(rel)])) return false;
+    return !sources.some((source) => source.equals(fs10.readFileSync(path12.join(dir, rel))));
+  });
+}
+function folderNote(dir, rel) {
+  let files = 0;
+  let newest = { name: "", at: -1 };
+  const walk = (at2) => {
+    for (const ent of fs10.readdirSync(path12.join(dir, rel, at2), { withFileTypes: true })) {
+      const child = at2 ? `${at2}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) walk(child);
+      else if (!ent.isSymbolicLink()) {
+        files++;
+        const time3 = fs10.lstatSync(path12.join(dir, rel, child)).mtimeMs;
+        if (time3 > newest.at) newest = { name: child, at: time3 };
+      }
+    }
+  };
+  try {
+    if (TOOL_ONLY.has(path12.posix.basename(rel).toLowerCase()) || isVenv(fs10.readdirSync(path12.join(dir, rel), { withFileTypes: true }))) return rel;
+    walk("");
+  } catch {
+    return rel;
+  }
+  if (!files) return `${rel} (empty)`;
+  return `${rel} (${files} file${files === 1 ? "" : "s"}, newest ${newest.name.replace(/[\x00-\x1f\x7f]/g, " ")} of ${new Date(newest.at).toISOString().slice(0, 10)})`;
 }
 var rebuiltFile = (name) => /\.(tsbuildinfo|pyc)$/i.test(name) || /^(\.ds_store|thumbs\.db|desktop\.ini|\.eslintcache)$/i.test(name);
 function unchangedCopy(repo, dir, rel) {
-  const file2 = path10.resolve(dir, rel);
+  const file2 = path12.resolve(dir, rel);
   return repo.copy.some((cp) => {
-    if (path10.relative(path10.resolve(dir, cp.to), file2) !== "") return false;
+    if (path12.relative(path12.resolve(dir, cp.to), file2) !== "") return false;
     try {
-      return fs10.readFileSync(path10.resolve(repo.base, cp.from)).equals(fs10.readFileSync(file2));
+      return fs10.readFileSync(path12.resolve(repo.base, cp.from)).equals(fs10.readFileSync(file2));
     } catch {
       return false;
     }
@@ -28970,29 +29240,32 @@ function ignoredFiles(repo, dir, links, longNames, env) {
   const isLink2 = new Set(links);
   const lost = [];
   const rebuilt = [];
+  const own2 = [];
   const entries = r.out.split("\0").filter((line) => line.startsWith("!! ")).map((line) => line.slice(3).replace(/\/$/, ""));
   const byRule = rebuiltByRule(dir, entries, longNames, env);
   const visit2 = (rel, folder) => {
     if (isLink2.has(rel)) return;
-    const name = path10.posix.basename(rel);
+    const name = path12.posix.basename(rel);
     if (!folder) {
       if (!rebuiltFile(name) && !unchangedCopy(repo, dir, rel)) lost.push(rel);
       return;
     }
     if (TOOL_ONLY.has(name.toLowerCase()) || byRule.has(rel)) {
       rebuilt.push(rel);
+      if (!TOOL_ONLY.has(name.toLowerCase())) own2.push(...ownFiles(dir, rel));
       return;
     }
-    for (const ent of fs10.readdirSync(path10.join(dir, rel), { withFileTypes: true })) {
+    for (const ent of fs10.readdirSync(path12.join(dir, rel), { withFileTypes: true })) {
       if (!ent.isSymbolicLink()) visit2(`${rel}/${ent.name}`, ent.isDirectory());
     }
   };
   try {
     for (const rel of entries) {
-      const info = fs10.lstatSync(path10.join(dir, rel), { throwIfNoEntry: false });
+      const info = fs10.lstatSync(path12.join(dir, rel), { throwIfNoEntry: false });
       if (!info) lost.push(rel);
       else if (!info.isSymbolicLink()) visit2(rel, info.isDirectory());
     }
+    lost.push(...notCopies(repo, dir, own2, longNames, env));
   } catch (error62) {
     return { reason: `can't be read: its ignored files (${error62.code ?? "unknown error"})`, rebuilt };
   }
@@ -29003,7 +29276,7 @@ function stashReason(dir, common, branch, head, env) {
   let there = gitOut(dir, ["rev-parse", "--verify", "--quiet", "refs/stash"], env) !== null;
   for (const file2 of ["refs/stash", "logs/refs/stash"]) {
     try {
-      there = fs10.readFileSync(path10.join(common, file2)).length > 0 || there;
+      there = fs10.readFileSync(path12.join(common, file2)).length > 0 || there;
     } catch (error62) {
       if (error62.code !== "ENOENT") return "can't be read: the stash";
     }
@@ -29018,7 +29291,7 @@ function stashReason(dir, common, branch, head, env) {
 function logReason(dir, admin, branch, env) {
   let text;
   try {
-    text = fs10.readFileSync(path10.join(admin, "logs", "HEAD"), "utf8");
+    text = fs10.readFileSync(path12.join(admin, "logs", "HEAD"), "utf8");
   } catch (error62) {
     if (error62.code !== "ENOENT") return "can't be read: the worktree's own log";
     const log = gitOut(dir, ["reflog", "show", "--format=0 %H x%x09%gs", "HEAD", "--"], env);
@@ -29039,6 +29312,60 @@ function logReason(dir, admin, branch, env) {
   const only = r.stdout.split(/\r?\n/).filter(Boolean);
   return only.length ? `commits that only this worktree's log knows (${only.length}): keep them with git branch <name> ${only[0].slice(0, 12)}` : null;
 }
+function writtenFiles(raw) {
+  const out = /* @__PURE__ */ new Set();
+  const fields = raw.split("\0");
+  for (let i = 0; i < fields.length; i++) {
+    const m = /^\s*:\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) /.exec(fields[i]);
+    if (m) out.add(`${m[1]} ${m[2]} ${fields[++i]}`);
+  }
+  return out;
+}
+function takenOffReason(base, branch, tracking, onRemote, env) {
+  const unknown2 = "can't tell whether its log is the last to know a commit";
+  const log = gitOut(base, ["reflog", "show", "--format=%H%x09%gs", `refs/heads/${branch}`, "--"], env);
+  if (log === null) return unknown2;
+  const rows = log.split(/\r?\n/).filter(Boolean).map((line) => ({ id: line.split("	")[0], by: line.slice(line.indexOf("	") + 1) }));
+  const copied = /^(?:commit \(amend\)|(?:rebase|pull)\b.*\(finish\)|rebase finished|rewritten during rebase)/;
+  const unheld = (tips) => {
+    const r = git(base, ["rev-list", "--ignore-missing", "--stdin", "--not", `--exclude=${tracking}`, "--all"], env, [...tips, ...onRemote ? [`^${onRemote}`] : []].join("\n") + "\n");
+    return r.code === 0 ? r.stdout.split(/\r?\n/).filter(Boolean) : null;
+  };
+  const left = rows.flatMap(({ id }, i) => i && id !== rows[i - 1].id && !copied.test(rows[i - 1].by) ? [{ id, i }] : []);
+  if (!left.length) return null;
+  const only = unheld(left.map((x) => x.id));
+  if (!only) return unknown2;
+  const takenBack = (fork, id, shown2) => {
+    const ids = unheld([id, `^${fork}`]);
+    if (!ids?.length) return ids;
+    const wrote = git(base, ["log", "--no-walk=unsorted", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, ids.join("\n") + "\n");
+    const before = git(base, ["ls-tree", "-r", "-z", fork], env);
+    if (wrote.code !== 0 || before.code !== 0) return null;
+    const pathOf = (file2) => file2.slice(file2.indexOf(" ", 7) + 1);
+    const paths = new Set([...shown2].map(pathOf));
+    const had = new Set(before.stdout.split("\0").map((line) => line.replace(/^(\d+) \w+ ([0-9a-f]+)\t/, "$1 $2 ")));
+    return [...writtenFiles(wrote.stdout)].filter((file2) => !file2.startsWith("000000 ") && !paths.has(pathOf(file2)) && !had.has(file2));
+  };
+  const lost = /* @__PURE__ */ new Set();
+  for (const { id, i } of left) {
+    if (!only.includes(id) || lost.has(id)) continue;
+    const later = [...new Set(rows.slice(0, i).map((row) => row.id))];
+    const fork = gitOut(base, ["merge-base", id, rows[i - 1].id], env);
+    const had = fork === null ? null : git(base, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", fork, id], env);
+    const has = fork === null ? null : git(base, ["log", "--ignore-missing", "--stdin", "--format=", "-z", "--raw", "--no-renames", "--no-abbrev"], env, [...later, `^${fork}`].join("\n") + "\n");
+    if (fork !== null && had?.code === 0 && has?.code === 0) {
+      const again = writtenFiles(has.stdout);
+      const shown2 = writtenFiles(had.stdout);
+      if ([...shown2].every((file2) => again.has(file2)) && takenBack(fork, id, shown2)?.every((file2) => again.has(file2))) continue;
+    }
+    lost.add(id);
+  }
+  if (!lost.size) return null;
+  const commits = unheld([...lost]);
+  if (!commits) return unknown2;
+  const names2 = commits.slice(0, 5).map((id) => id.slice(0, 12)).join(", ") + (commits.length > 5 ? ", ..." : "");
+  return `only its log still knows ${commits.length} commit${commits.length === 1 ? "" : "s"} taken off it: ${names2}. To keep them for good: git -C ${quotePath(base)} branch <name> ${commits[0].slice(0, 12)}`;
+}
 var UNFINISHED = [
   ["rebase-merge", "rebase"],
   ["rebase-apply", "rebase"],
@@ -29049,7 +29376,7 @@ var UNFINISHED = [
   ["BISECT_LOG", "bisect"]
 ];
 function unfinished(admin) {
-  const found = UNFINISHED.find(([name]) => fs10.existsSync(path10.join(admin, name)));
+  const found = UNFINISHED.find(([name]) => fs10.existsSync(path12.join(admin, name)));
   return found ? `a ${found[1]} is not finished` : null;
 }
 function unsavedReason(repo, e, links, longNames, env) {
@@ -29084,7 +29411,7 @@ var evidenceSchema = external_exports.object({
 });
 function evidenceFile(c, target) {
   const key = createHash("sha256").update(normPath(target)).digest("hex");
-  return path11.join(stateDirOf(c.home), "wt", "residual", key + ".json");
+  return path13.join(stateDirOf(c.home), "wt", "residual", key + ".json");
 }
 function stat(file2) {
   try {
@@ -29107,7 +29434,7 @@ function canonicalDirectory(dir) {
   return real2;
 }
 function scope2(c, target) {
-  const root = path11.resolve(c.profiles.defaults.wtRoot);
+  const root = path13.resolve(c.profiles.defaults.wtRoot);
   if (!under(target, root)) throw new Error("the folder is outside the worktree root");
   for (const repo of c.profiles.repos) {
     for (const configured2 of [repo.base, ...repo.protected]) {
@@ -29121,13 +29448,13 @@ function scope2(c, target) {
 }
 function gitDirectory(c, cwd, flag) {
   const dir = gitOut(cwd, ["rev-parse", "--path-format=absolute", flag], c.env);
-  if (!dir || !path11.isAbsolute(dir)) throw new Error("Git can't say which repository the folder belongs to");
+  if (!dir || !path13.isAbsolute(dir)) throw new Error("Git can't say which repository the folder belongs to");
   return fs11.realpathSync.native(dir);
 }
 function registrations(c, repo) {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
   const paths = listed.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice(9));
-  if (listed.code !== 0 || !paths.length || paths.some((dir) => !path11.isAbsolute(dir))) {
+  if (listed.code !== 0 || !paths.length || paths.some((dir) => !path13.isAbsolute(dir))) {
     throw new Error("Git could not list its worktrees");
   }
   return paths;
@@ -29148,7 +29475,7 @@ function inventory(target, { links, previous: previous2 }) {
   function visit2(file2, depth) {
     if (depth > MAX_DEPTH || entries.length >= MAX_ENTRIES) throw new Error(`the folder has more than ${MAX_ENTRIES} entries or ${MAX_DEPTH} levels`);
     const info = stat(file2);
-    const name = path11.relative(target, file2);
+    const name = path13.relative(target, file2);
     if (links && (info?.isSymbolicLink() || skip.has(name.replace(/\\/g, "/")))) return;
     if (!info || !info.isDirectory() && !info.isFile() || !samePath(fs11.realpathSync.native(file2), file2)) {
       throw new Error(`it holds a link or a special file: ${shown(name)}`);
@@ -29163,7 +29490,7 @@ function inventory(target, { links, previous: previous2 }) {
       const dir = fs11.opendirSync(file2);
       try {
         for (let child = dir.readSync(); child; child = dir.readSync()) {
-          visit2(path11.join(file2, child.name), depth + 1);
+          visit2(path13.join(file2, child.name), depth + 1);
         }
       } finally {
         dir.closeSync();
@@ -29175,11 +29502,11 @@ function inventory(target, { links, previous: previous2 }) {
 }
 function helper() {
   const { SystemRoot, TEMP, TMP } = process.env;
-  if (!SystemRoot || !path11.isAbsolute(SystemRoot)) throw new Error("Windows PowerShell was not found");
-  const system = path11.join(SystemRoot, "System32");
+  if (!SystemRoot || !path13.isAbsolute(SystemRoot)) throw new Error("Windows PowerShell was not found");
+  const system = path13.join(SystemRoot, "System32");
   return {
-    host: path11.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
-    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
+    host: path13.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("./windows/remove-residual.ps1", import.meta.url))],
     options: { cwd: system, windowsHide: true, timeout: 3e5, env: { SystemRoot, WINDIR: SystemRoot, TEMP, TMP, Path: system } }
   };
 }
@@ -29211,7 +29538,7 @@ function prepareResidual(c, repo, e, links) {
   const target = canonicalDirectory(e.path);
   const common = gitDirectory(c, repo.base, "--git-common-dir");
   const admin = gitDirectory(c, target, "--git-dir");
-  if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) || !samePath(path11.dirname(admin), path11.join(common, "worktrees")) || !isRegistered(c, repo, target) || !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) || !samePath(path11.resolve(admin, fs11.readFileSync(path11.join(admin, "gitdir"), "utf8").trim()), path11.join(target, ".git"))) {
+  if (!samePath(gitDirectory(c, target, "--git-common-dir"), common) || !samePath(path13.dirname(admin), path13.join(common, "worktrees")) || !isRegistered(c, repo, target) || !e.head || e.head !== gitOut(target, ["rev-parse", "--verify", "HEAD"], c.env) || !samePath(path13.resolve(admin, fs11.readFileSync(path13.join(admin, "gitdir"), "utf8").trim()), path13.join(target, ".git"))) {
     throw new Error("Git does not confirm that the folder belongs to this repository");
   }
   const evidence = {
@@ -29237,7 +29564,7 @@ function markRemoving(c, evidence) {
   evidence.state = "removing";
   writeFileAtomic(evidenceFile(c, evidence.target), JSON.stringify(evidence));
 }
-var someGone = (evidence) => evidence.entries.some((entry) => !stat(path11.join(evidence.target, entry.name)));
+var someGone = (evidence) => evidence.entries.some((entry) => !stat(path13.join(evidence.target, entry.name)));
 var homeFlag = (c) => c.env.DODD_HOME && samePath(c.env.DODD_HOME, c.home) ? "" : ` --home ${quotePath(c.home)}`;
 var recoverCommand = (c, target) => `dodd wt cleanup --recover ${quotePath(target)}${homeFlag(c)}`;
 var TWICE = "This command shows what would go. Add --yes to delete it: ";
@@ -29278,7 +29605,7 @@ function recordRemovalOutcome(c, repo, evidence) {
   if (stat(evidence.target)) {
     for (const entry of evidence.entries) {
       if (!entry.file || entry.directory || entry.identity.endsWith(":*")) continue;
-      const info = stat(path11.join(evidence.target, entry.name));
+      const info = stat(path13.join(evidence.target, entry.name));
       if (info?.isFile() && identity(info, true) === entry.identity.replace(/[^:]+$/, "*")) entry.identity = identity(info, false);
     }
     writeFileAtomic(file2, JSON.stringify({ ...evidence, state: "deregistered" }));
@@ -29297,16 +29624,16 @@ function leftoverNote(c, target, noRecovery) {
     } catch {
     }
     for (const entry of entries) {
-      const file2 = path11.join(dir, entry.name);
+      const file2 = path13.join(dir, entry.name);
       if (entry.isDirectory()) walk(file2);
-      else if (!files++) first = path11.relative(target, file2).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ");
+      else if (!files++) first = path13.relative(target, file2).replace(/\\/g, "/").replace(/[\x00-\x1f\x7f]/g, " ");
     }
   };
   walk(target);
   const stayed = files ? `${files} file${files === 1 ? "" : "s"} stayed in ${target}, the first is ${first}` : `empty folders stayed in ${target}`;
   const windows = process.platform === "win32";
   const why = windows ? noRecovery : "it is for Windows";
-  const rd = `$env:WT_LEFT = ${psQuote(path11.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
+  const rd = `$env:WT_LEFT = ${psQuote(path13.toNamespacedPath(target))}; cmd /v:on /c 'rd /s /q "!WT_LEFT!"'`;
   const next = !why ? `. ${TWICE}${recoverCommand(c, target)}` : `, then delete the folder by hand (cleanup --recover cannot: ${why})${windows ? `, in PowerShell: ${rd}` : `: rm -rf -- ${shQuote(target)}`}`;
   return `Git no longer lists the worktree, but ${stayed}. Close the programs that use it, or get the rights to it${next}`;
 }
@@ -29320,7 +29647,7 @@ function readEvidence(c, target) {
 function assertCutOff(c, evidence, repo) {
   const listed = git(repo.base, ["worktree", "list", "--porcelain", "-z"], c.env);
   const entry = listed.code !== 0 ? void 0 : listed.stdout.split("\0\0").map((text) => text.split("\0")).find(([first]) => first?.startsWith("worktree ") && samePath(placeOf(first.slice(9)), evidence.target));
-  if (!entry || entry.some((field) => /^locked(?: |$)/.test(field)) || stat(path11.join(evidence.admin, "locked"))) {
+  if (!entry || entry.some((field) => /^locked(?: |$)/.test(field)) || stat(path13.join(evidence.admin, "locked"))) {
     throw new Error("Git has locked the worktree, or does not list it as before");
   }
   const own2 = ["--git-dir", evidence.admin, "--work-tree", evidence.target];
@@ -29339,7 +29666,7 @@ function assertRemoval(c, evidence, repo) {
 }
 function assertSameRepository(c, evidence, repo) {
   const common = gitDirectory(c, repo.base, "--git-common-dir");
-  if (!samePath(common, evidence.common) || !samePath(path11.dirname(evidence.admin), path11.join(common, "worktrees")) || identity(fs11.lstatSync(common, { bigint: true }), false) !== evidence.commonIdentity) {
+  if (!samePath(common, evidence.common) || !samePath(path13.dirname(evidence.admin), path13.join(common, "worktrees")) || identity(fs11.lstatSync(common, { bigint: true }), false) !== evidence.commonIdentity) {
     throw new Error("the repository in the profile is not the one that cleanup worked in");
   }
 }
@@ -29348,14 +29675,37 @@ function assertIdle(c, target) {
     stat(dir2);
     return maySame(dir2, target) || mayHold(target, dir2);
   };
-  if (overlaps(process.cwd())) throw new Error("the current process is using this worktree");
+  if (overlaps(process.cwd())) throw new Error("this command runs in it: run it from another folder");
   const dir = presenceDir(stateDirOf(c.home));
   if (!stat(dir)) return;
+  const caller = callerSession(c.env).session;
   for (const name of fs11.readdirSync(dir).filter((name2) => name2.endsWith(".json"))) {
-    const rec = JSON.parse(fs11.readFileSync(path11.join(dir, name), "utf8"));
-    if (typeof rec?.worktree !== "string" || rec.lastEvent === "stop") continue;
-    const state = presenceState(rec, c.now().getTime());
-    if ((state === "working" || state === "idle") && overlaps(rec.worktree)) throw new Error("a live session is using this worktree");
+    let rec;
+    let written;
+    try {
+      rec = JSON.parse(fs11.readFileSync(path13.join(dir, name), "utf8"));
+      written = fs11.statSync(path13.join(dir, name)).mtime.toISOString();
+    } catch (error62) {
+      if (error62.code === "ENOENT") continue;
+      throw new Error(`can't tell whether a session is using it: ${path13.join(dir, name)} can't be read`);
+    }
+    const live = (lastSeen) => {
+      const state = presenceState({ ...rec, lastSeen: Number.isFinite(Date.parse(String(lastSeen))) ? String(lastSeen) : written }, c.now().getTime());
+      return state === "working" || state === "idle";
+    };
+    if (typeof rec?.worktree === "string" && live(rec.lastSeen) && overlaps(rec.worktree)) throw new Error("a live session is using it");
+    if (!Array.isArray(rec?.targets) || caller !== null && rec.session === caller) continue;
+    for (const pushed of rec.targets) {
+      if (typeof pushed?.worktree === "string" && live(pushed.at) && overlaps(pushed.worktree)) throw new Error("a live session pushed or landed it in the last two hours");
+    }
+  }
+}
+function inUseReason(c, target) {
+  try {
+    assertIdle(c, target);
+    return null;
+  } catch (error62) {
+    return error62.message;
   }
 }
 function verifiedInventory(target, evidence) {
@@ -29409,12 +29759,12 @@ async function removePinned(root, target, entries, confirm) {
   }
 }
 async function recoverResidual(c, requested, yes) {
-  const target = path11.resolve(requested);
+  const target = path13.resolve(requested);
   const result = (status2, message) => ({ path: target, dryRun: !yes, status: status2, message });
   try {
     if (process.platform !== "win32") throw new Error("--recover works on Windows only");
     const root = scope2(c, target);
-    canonicalDirectory(path11.dirname(target));
+    canonicalDirectory(path13.dirname(target));
     if (!stat(target)) return result("absent", "the folder is already gone");
     canonicalDirectory(target);
     const evidence = readEvidence(c, target);
@@ -29455,7 +29805,7 @@ function resolveHome(opts = {}) {
   const env = opts.env ?? process.env;
   const home = (opts.home ?? env.DODD_HOME ?? env.JARVIS_HOME)?.trim();
   if (!home) throw new WtError("DODD_HOME is not set: wt needs the workspace (where profiles/ and .dodd/ live). Set DODD_HOME or pass --home.");
-  const abs = path12.resolve(home);
+  const abs = path14.resolve(home);
   if (!fs12.existsSync(abs)) throw new WtError(`Workspace not found: ${abs}`);
   return abs;
 }
@@ -29475,7 +29825,6 @@ function context(opts) {
 }
 var LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 var SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
-var TASK_RE = /^T-\d{4,}$/;
 function isGitRepo(dir, env) {
   return fs12.existsSync(dir) && gitOut(dir, ["rev-parse", "--git-dir"], env) !== null;
 }
@@ -29500,7 +29849,7 @@ function checkCanonicalBase(repo, env) {
 }
 function checkCanonicalBindings(repo, home, taskId) {
   if (!repo.canonical) return;
-  const content = path12.join(home, "content");
+  const content = path14.join(home, "content");
   const settings = loadTaskSettings(content);
   if (settings.error) throw new WtError("Task project settings are invalid; fix them before creating a worktree.");
   if (taskId) {
@@ -29559,7 +29908,7 @@ function isIgnored(worktree, rel, env) {
   return git(worktree, ["check-ignore", "-q", "--no-index", rel.replace(/\\/g, "/")], env).code === 0;
 }
 function wtPathFor(profiles, repo, slug) {
-  return path12.join(profiles.defaults.wtRoot, repo.name, slug);
+  return path14.join(profiles.defaults.wtRoot, repo.name, slug);
 }
 function validateProfiles(opts = {}) {
   const c = context(opts);
@@ -29583,10 +29932,10 @@ function validateProfiles(opts = {}) {
       } else if (!url2) problems.push(`the base has no remote "${r.remoteName}"`);
       else if (want && have && want.toLowerCase() !== have.toLowerCase()) problems.push(`remote ${safeRemote(r.remote)} does not match the base's ${r.remoteName} (${have})`);
       for (const cp of r.copy) {
-        const src = path12.isAbsolute(cp.from) ? cp.from : path12.join(r.base, cp.from);
+        const src = path14.isAbsolute(cp.from) ? cp.from : path14.join(r.base, cp.from);
         notes.push(`copy ${cp.from} -> ${cp.to}: ${fs12.existsSync(src) ? "present" : "missing (will be skipped)"}`);
       }
-      if (r.setup === "link-node-modules") notes.push(`node_modules in base: ${fs12.existsSync(path12.join(r.base, "node_modules")) ? "present" : "missing"}`);
+      if (r.setup === "link-node-modules") notes.push(`node_modules in base: ${fs12.existsSync(path14.join(r.base, "node_modules")) ? "present" : "missing"}`);
     }
     for (const p of r.protected) if (!fs12.existsSync(p)) notes.push(`protected path not found: ${p}`);
     if (!ownerRepo(r.remote)) notes.push(`remote "${safeRemote(r.remote)}" is not owner/name or a GitHub URL: gh calls will be skipped`);
@@ -29599,7 +29948,8 @@ function create(args, opts = {}) {
   const repo = findRepo(c.profiles, args.repo);
   if (!repo.worktrees) throw new WtError(`${repo.name} is worked on in place (worktrees: false in ${repo.file}); wt does not make worktrees of it.`);
   if (!SLUG_RE.test(args.slug)) throw new WtError(`Bad slug "${args.slug}": letters, digits, '.', '_' and '-' only, no slashes.`);
-  if (args.task && !TASK_RE.test(args.task)) throw new WtError(`Bad task id "${args.task}": expected T-NNNN.`);
+  const task = args.task ? taskIdOf(c.home, args.task) : null;
+  if (args.task && !task) throw new WtError(`No task "${args.task}" here: give its key, like ATLAS-12, or its id, T-NNNN.`);
   if (!isGitRepo(repo.base, c.env)) throw new WtError(`Base clone not found or not a git repo: ${repo.base}`);
   checkCanonicalBase(repo, c.env);
   checkCanonicalBindings(repo, c.home, args.task);
@@ -29617,7 +29967,7 @@ function create(args, opts = {}) {
   const from = args.from ?? repo.baseRef;
   if (gitOut(repo.base, ["rev-parse", "--verify", "--quiet", `${from}^{commit}`], c.env) === null)
     throw new WtError(`${from} does not resolve in ${repo.base}.`);
-  fs12.mkdirSync(path12.dirname(wtPath), { recursive: true });
+  fs12.mkdirSync(path14.dirname(wtPath), { recursive: true });
   c.log(`git -C ${repo.base} worktree add --no-track -b ${branch} ${wtPath} ${from}`);
   const add = git(repo.base, ["worktree", "add", "--no-track", "-b", branch, wtPath, from], c.env);
   if (add.code !== 0) throw new WtError(`git worktree add failed:
@@ -29634,24 +29984,25 @@ ${tail(add.stderr || add.stdout, 10)}`);
     warnings.push(`could not delete what an earlier cleanup saved for this path: ${error62.message}`);
   }
   const who = callerSession(c.env);
-  const at = c.now().toISOString();
+  const at2 = c.now().toISOString();
   const record2 = {
     event: "create",
-    at,
+    at: at2,
     repo: repo.name,
     path: wtPath,
     branch,
-    task: args.task ?? null,
+    task,
+    taskKey: taskKeys(c.home, [task]).get(task ?? ""),
     session: who.session,
     harness: who.harness,
-    created: at,
+    created: at2,
     ...marker ? { marker } : {}
   };
   appendRecord(c.home, record2);
   const copied = [];
   for (const cp of repo.copy) {
-    const src = path12.isAbsolute(cp.from) ? cp.from : path12.join(repo.base, cp.from);
-    const dst = path12.join(wtPath, cp.to);
+    const src = path14.isAbsolute(cp.from) ? cp.from : path14.join(repo.base, cp.from);
+    const dst = path14.join(wtPath, cp.to);
     if (!fs12.existsSync(src)) {
       copied.push({ from: cp.from, to: cp.to, status: "missing" });
       warnings.push(`copy skipped: ${cp.from} not found`);
@@ -29672,14 +30023,14 @@ ${tail(add.stderr || add.stdout, 10)}`);
       warnings.push(`copy refused: ${cp.to} is not gitignored in ${repo.name}, so it could be committed`);
       continue;
     }
-    fs12.mkdirSync(path12.dirname(dst), { recursive: true });
+    fs12.mkdirSync(path14.dirname(dst), { recursive: true });
     fs12.copyFileSync(src, dst);
     copied.push({ from: cp.from, to: cp.to, status: "copied" });
   }
   let setup = { kind: repo.setup, status: "skipped" };
   if (repo.setup === "link-node-modules") {
-    const target = path12.join(repo.base, "node_modules");
-    const link = path12.join(wtPath, "node_modules");
+    const target = path14.join(repo.base, "node_modules");
+    const link = path14.join(wtPath, "node_modules");
     if (!fs12.existsSync(target)) {
       setup = { kind: repo.setup, status: "skipped", detail: `no node_modules in ${repo.base}` };
       warnings.push(`setup skipped: no node_modules in the base; install there first`);
@@ -29693,7 +30044,7 @@ ${tail(add.stderr || add.stdout, 10)}`);
       if (shown2) {
         const exclude = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], c.env);
         if (exclude) {
-          fs12.mkdirSync(path12.dirname(exclude), { recursive: true });
+          fs12.mkdirSync(path14.dirname(exclude), { recursive: true });
           const prev = fs12.existsSync(exclude) ? fs12.readFileSync(exclude, "utf8") : "";
           fs12.appendFileSync(exclude, `${prev && !prev.endsWith("\n") ? "\n" : ""}/node_modules
 `, "utf8");
@@ -29716,7 +30067,7 @@ ${tail(add.stderr || add.stdout, 10)}`);
 ${tail(r.stdout + r.stderr, 15)}` };
     if (r.code !== 0) warnings.push(`setup command failed (exit ${r.code}); the worktree is there, fix and rerun it by hand`);
   }
-  notePresence({ home: c.home, env: c.env, worktree: wtPath, branch, at });
+  notePresence({ home: c.home, env: c.env, worktree: wtPath, branch, at: at2 });
   return { repo: repo.name, path: wtPath, branch, from, copied, setup, warnings, record: record2, addFolder: addFolderHint(wtPath) };
 }
 var STALE_PR_DAYS = 7;
@@ -29740,7 +30091,7 @@ function worktreeList(base, env) {
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith("worktree ")) {
       if (cur) entries.push(cur);
-      const listed = path12.resolve(line.slice(9));
+      const listed = path14.resolve(line.slice(9));
       cur = { path: placeOf(listed), listed, head: null, branch: null, bare: false, prunable: false, locked: null };
     } else if (cur && line.startsWith("HEAD ")) cur.head = line.slice(5);
     else if (cur && line.startsWith("branch ")) cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
@@ -29925,9 +30276,9 @@ function listWith(c, args) {
     try {
       const entry = describe3(c, repo, p, dir, kind, records, prs, doubt);
       out.push(entry);
-      if (kind !== "unknown" && entry.exists && entry.dirty === null) skip(path12.basename(dir), "worktree folder unreadable");
+      if (kind !== "unknown" && entry.exists && entry.dirty === null) skip(path14.basename(dir), "worktree folder unreadable");
     } catch (error62) {
-      denied(path12.basename(dir), error62);
+      denied(path14.basename(dir), error62);
     }
   };
   for (const repo of c.profiles.repos) {
@@ -29957,14 +30308,14 @@ function listWith(c, args) {
       }
       let children;
       try {
-        children = fs12.readdirSync(path12.join(wtRoot, repoDir.name), { withFileTypes: true });
+        children = fs12.readdirSync(path14.join(wtRoot, repoDir.name), { withFileTypes: true });
       } catch (error62) {
         denied(repoDir.name, error62);
         continue;
       }
       for (const d of children) {
         if (!d.isDirectory()) continue;
-        const p = path12.join(wtRoot, repoDir.name, d.name);
+        const p = path14.join(wtRoot, repoDir.name, d.name);
         if (known.has(normPath(p))) continue;
         const stub = repo ?? { name: repoDir.name, project: "?", protected: [], remote: "", baseRef: "", remoteName: "", baseBranch: "" };
         add(stub, null, p, "unknown");
@@ -29976,7 +30327,7 @@ function listWith(c, args) {
 function repoForPath(c, wtPath) {
   const common = gitOut(wtPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"], c.env);
   if (common === null) throw new WtError(`Not a git worktree: ${wtPath}`);
-  const base = path12.dirname(path12.resolve(common));
+  const base = path14.dirname(path14.resolve(common));
   const repo = c.profiles.repos.find((r) => samePath(r.base, base));
   if (!repo) throw new WtError(`${wtPath} belongs to ${base}, which no profile lists as a base.`);
   return repo;
@@ -29993,8 +30344,8 @@ function status(wtPath, opts = {}) {
   const [ahead, behind] = counts ? counts.split(/\s+/).map(Number) : [null, null];
   return { ...e, aheadOfBase: ahead ?? null, behindBase: behind ?? null, baseRef: repo.baseRef, verify: repo.verify, landing: repo.landing };
 }
-function requiredLevel(tier, repo) {
-  if (tier === "T4") return repo.verify.deep.length ? "deep" : "full";
+function requiredLevel(tier) {
+  if (tier === "T4") return "deep";
   if (tier === "T3") return "full";
   return "quick";
 }
@@ -30029,7 +30380,7 @@ ${r.stderr}` : ""}`, 30) });
   return out;
 }
 function evidenceMarkdown(ev) {
-  if (!ev.length) return "No `verify.quick` commands in the profile.\n";
+  if (!ev.length) return "No `verify.quick` commands in the approved list.\n";
   return ev.map((e) => `### \`${e.command}\`: exit ${e.exit}
 
 \`\`\`text
@@ -30066,10 +30417,13 @@ function land(args, opts = {}) {
   return r;
 }
 function landInner(c, args, opts) {
-  const abs = withoutLinks(args.path);
+  const given = withoutLinks(args.path);
+  const abs = withoutLinks(gitOut(given, ["rev-parse", "--show-toplevel"], c.env) ?? given);
   const repo = repoForPath(c, abs);
   if ([repo.base, ...c.profiles.repos.flatMap((r2) => r2.protected)].some((p) => maySame(p, abs) || maySame(p, args.path))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
   if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
+  const foreign = notMadeHere(loadRecords(c.home), repo.name, abs);
+  if (foreign) throw new WtError(`${foreign.startsWith(CANT_TELL) ? `${abs}: ${foreign}` : `${abs} was not made by dodd wt: ${foreign}`}. wt land only lands worktrees made by \`dodd wt create\`; nothing was changed or pushed. Push this one and open its PR with git and gh, or move the commits to a worktree from \`dodd wt create\`.`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
   landNotices(c.home, ownerRepo(repo.remote), abs, repo.baseBranch, c.log);
@@ -30080,6 +30434,13 @@ function landInner(c, args, opts) {
   const base = { repo: repo.name, path: abs, branch, verify: [] };
   const dirty = gitOut(abs, ["status", "--porcelain"], c.env);
   if (dirty) return { ...base, stage: "verify", ok: false, message: `Uncommitted changes (${dirty.split(/\r?\n/).length}); commit them first.` };
+  const approved = approvedList(c.home, repo);
+  if ("refused" in approved || approved.differs) checksOf(c.home, [repo], { observe: true });
+  if ("refused" in approved) return { ...base, stage: "verify", ok: false, message: `wt land runs only approved checks, and ${approved.refused}. Nothing was changed or pushed.` };
+  if (approved.differs) c.log("note: the profile's check commands differ from the approved list; the approved ones run, and the change waits on the dashboard's Review page (/review/activation)");
+  const unusable = refusedLines(approved.commands);
+  if (unusable.length) return { ...base, stage: "verify", ok: false, message: `${unusable.map((x) => `verify.${x.level}: ${x.problem}`).join(" ")} ${approved.differs ? "The changed list waits for approval" : "Change it in the profile and approve the list"} on the dashboard's Review page (/review/activation), then land again. Nothing was changed or pushed.` };
+  const commandsOf = (level) => approved.commands.filter((x) => x.label === `verify.${level}`).map((x) => x.command);
   const preferred = repo.ghUser ?? (repo.canonical && !c.env.GH_TOKEN ? parseGhAccounts(c.env.DODD_GH_ACCOUNTS).get(repo.remote.split("/")[0].toLowerCase()) : void 0);
   const ghEnv = repoGhEnv({ ...repo, ghUser: preferred }, repo.canonical ? { ...c.env, GH_HOST: "github.com" } : c.env);
   if (repo.canonical) {
@@ -30127,7 +30488,9 @@ function landInner(c, args, opts) {
     git(abs, ["rebase", "--abort"], c.env);
     return { ...base, stage: "rebase", ok: false, conflicts, message: `Rebase onto ${repo.baseRef} stopped on conflicts and was aborted; the branch is as it was. Resolve with: git -C ${abs} rebase ${repo.baseRef}` };
   }
-  const verify2 = runVerify(repo.verify.quick, abs, c.env, c.log);
+  const tip = () => gitOut(abs, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], c.env);
+  const checked = tip();
+  const verify2 = runVerify(commandsOf("quick"), abs, c.env, c.log);
   base.verify = verify2;
   const failed = verify2.find((v) => v.exit !== 0);
   if (failed) return { ...base, stage: "verify", ok: false, message: `verify.quick failed: ${failed.command} (exit ${failed.exit}); nothing pushed.` };
@@ -30136,31 +30499,43 @@ function landInner(c, args, opts) {
     review = reviewTier({ path: abs }, opts);
     base.review = review;
   } catch (e) {
-    c.log(`review tier: ${e.message}`);
+    return { ...base, stage: "verify", ok: false, message: `Could not work out the review tier (${e.message}), so it is not known which evidence is needed; nothing pushed.` };
   }
-  const t4 = review?.tier === "T4";
+  const t4 = review.tier === "T4";
   const reviewer = assignee === "@me" ? void 0 : `@${assignee.replace(/^@/, "")}`;
-  const tierNote = review ? ` Review tier ${review.tier} (${review.name}).` : "";
-  const required2 = requiredLevel(review?.tier, repo);
+  const tierNote = ` Review tier ${review.tier} (${review.name}).`;
+  const required2 = requiredLevel(review.tier);
   let evidence = { required: required2, satisfiedBy: "land-quick" };
+  if (required2 === "deep" && !commandsOf("deep").length) {
+    base.evidence = { required: required2, satisfiedBy: "saved" };
+    const why = repo.verify.deep.length ? "has none yet: approve the changed list on the dashboard's Review page (/review/activation)" : "has none: add one to the profile, approve the list on the dashboard's Review page (/review/activation)";
+    return { ...base, stage: "verify", ok: false, message: `Review tier T4 needs a passing \`verify --deep\`, and the approved check list of ${repo.project}/${repo.name} ${why} and land again. Nothing pushed.` };
+  }
+  const allSkipped = (file2) => `Review tier T4 needs a \`verify.deep\` command that runs, and every one was skipped, because no changed file matched it; nothing pushed. Add one without \`{changed}\` to the profile, approve the list on the dashboard's Review page (/review/activation) and land again. Evidence: ${file2}`;
   if (required2 !== "quick") {
-    const fresh = freshEvidence(c.home, repo.name, abs, required2, c.env);
+    const fresh = freshEvidence(c.home, repo.name, abs, required2, approved.digest, c.env);
     if (fresh.ok) {
       evidence = { required: required2, satisfiedBy: "saved", at: fresh.sidecar?.at, seed: fresh.sidecar?.seed ?? null, evidenceFile: fresh.evidenceFile };
     } else if (!args.runMissing) {
       base.evidence = { required: required2, satisfiedBy: "saved" };
+      if (fresh.deepSkipped) return { ...base, stage: "verify", ok: false, message: allSkipped(fresh.evidenceFile) };
       return {
         ...base,
         stage: "verify",
         ok: false,
-        message: `Review tier ${review.tier} needs a passing \`verify --${required2}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required2} ${abs} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`
+        message: `Review tier ${review.tier} needs a passing \`verify --${required2}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required2}${approved.digest ? " --approved" : ""} ${quotePath(abs)} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`
       };
     } else {
       c.log(`review tier ${review.tier}: running verify --${required2} (${fresh.reason})`);
-      const v = verify({ path: abs, mode: required2 }, opts);
+      const v = verify({ path: abs, mode: required2, pinned: approved.digest !== null }, opts);
+      if (v.skipped || (v.checkPin?.digest ?? null) !== approved.digest) return { ...base, stage: "verify", ok: false, message: `The approved check list changed during the landing${v.skipped ? `: ${v.skipped}` : ""}. Nothing pushed; land again.` };
       if (!v.ok) {
         base.evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
         return { ...base, stage: "verify", ok: false, message: `verify --${required2} failed${v.failed ? `: ${v.failed.command} (exit ${v.failed.exit})` : " (test-gaming check)"}; nothing pushed. Evidence: ${v.evidenceFile}` };
+      }
+      if (required2 === "deep" && !deepRan(v)) {
+        base.evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
+        return { ...base, stage: "verify", ok: false, message: allSkipped(v.evidenceFile) };
       }
       evidence = { required: required2, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
     }
@@ -30170,6 +30545,9 @@ function landInner(c, args, opts) {
     const shown3 = onRemote.returning.slice(0, 3).map((id) => gitOut(abs, ["log", "-1", "--format=%h %s", id], c.env) ?? id.slice(0, 12)).join("; ");
     c.log(`note: ${repo.remoteName}/${branch} no longer had ${maskText(shown3)}${onRemote.returning.length > 3 ? ` and ${onRemote.returning.length - 3} more` : ""}; this landing puts ${onRemote.returning.length === 1 ? "it" : "them"} back`);
   }
+  if (!checked || tip() !== checked || gitOut(abs, ["rev-parse", "HEAD"], c.env) !== checked) return { ...base, stage: "verify", ok: false, message: `${branch} got other commits, or another branch was checked out, while the checks ran; nothing pushed. Land again, so that the checks see them.` };
+  const still = approvedList(c.home, repo);
+  if ("refused" in still || still.digest !== approved.digest) return { ...base, stage: "verify", ok: false, message: `The approved check list changed during the landing${"refused" in still ? `: ${still.refused}` : ""}. Nothing pushed; land again.` };
   c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
@@ -30204,15 +30582,16 @@ function landInner(c, args, opts) {
   const body = redactLocal(
     maskText(intro + (rec?.task ? `Task: ${rec.task}
 
-` : "") + (review ? reviewMarkdown(review, reviewer) + "\n" : "") + `## Verification (verify.quick, after rebase onto ${repo.baseRef})
+` : "") + reviewMarkdown(review, reviewer) + `
+## Verification (verify.quick, after rebase onto ${repo.baseRef})
 
 ` + evidenceMarkdown(verify2) + landEvidenceMarkdown(evidence) + `
-Opened by \`dodd wt land\` from the worktree \`${path12.basename(abs)}\`.
+Opened by \`dodd wt land\` from the worktree \`${path14.basename(abs)}\`.
 `),
     { roots: [[abs, "<worktree>"], [c.home, "<workspace>"]] }
   );
-  const bodyFile = path12.join(stateDirOf(c.home), "wt", "pr-bodies", `${repo.name}--${branch.replace(/[\\/]/g, "-")}.md`);
-  fs12.mkdirSync(path12.dirname(bodyFile), { recursive: true });
+  const bodyFile = path14.join(stateDirOf(c.home), "wt", "pr-bodies", `${repo.name}--${branch.replace(/[\\/]/g, "-")}.md`);
+  fs12.mkdirSync(path14.dirname(bodyFile), { recursive: true });
   writeFileAtomic(bodyFile, body);
   const prArgs = ["pr", "create", "--repo", slug, "--head", branch, "--base", repo.baseBranch, "--title", maskText(args.title ?? head), "--body-file", bodyFile, "--assignee", assignee];
   const draft = Boolean(args.draft) || t4;
@@ -30271,7 +30650,7 @@ function indexReason(dir, env) {
   if (r.code !== 0) return "git state unreadable";
   const files = r.stdout.split("\0");
   if (files.some((f) => /^\S 160000 /.test(f))) return "has a submodule: Git does not remove such a worktree";
-  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => f.includes("\uFFFD") || fs12.existsSync(path12.join(dir, f)));
+  const hidden = files.filter((f) => /^[Sa-z] /.test(f)).map((f) => f.slice(f.indexOf("	") + 1)).filter((f) => f.includes("\uFFFD") || fs12.existsSync(path14.join(dir, f)));
   return hidden.length ? `Git does not show changes in ${hidden.length} file${hidden.length === 1 ? "" : "s"} (skip-worktree or assume-unchanged): ${hidden[0]}` : null;
 }
 function insideReason(e, repo, env, others = []) {
@@ -30299,10 +30678,13 @@ function placeReason(e, repo, env, others) {
   if (!listed?.length) return "Git could not list its worktrees";
   const same = listed.filter((p) => samePath(p.path, e.path));
   if (same.length > 1) return `Git lists this folder more than once: ${same.map((p) => p.listed).join(", ")}`;
-  const inner = [...listed.map((p) => p.path), ...others].filter((p) => mayHold(e.path, p)).map((p) => (isUnder(p, e.path) ? path12.relative(e.path, p) : p).split(path12.sep).join("/"));
+  const inner = [...listed.map((p) => p.path), ...others].filter((p) => mayHold(e.path, p)).map((p) => (isUnder(p, e.path) ? path14.relative(e.path, p) : p).split(path14.sep).join("/"));
   return holdsRepos([...new Set(inner)].sort());
 }
-function changedSince(e, base, env) {
+function changedSince(c, e, base) {
+  const env = c.env;
+  const used = inUseReason(c, e.path);
+  if (used) return used;
   const now = askGit(base, e.path, env);
   if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
   if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
@@ -30318,9 +30700,10 @@ function remoteHead(base, remote, branch, env) {
   return r.stdout.split(/\r?\n/).map((line) => line.split("	")).find(([, name]) => name === ref)?.[0] ?? "";
 }
 var mergedAsIs = (e) => Boolean(e.branch && e.head) && e.pr?.state === "MERGED" && e.prIntoBase === true && e.pr.headRefOid === e.head;
-function branchStays(e, repo, env) {
+function branchStays(e, repo, onRemote, env) {
   if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
-  if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
+  if (!e.branch) return null;
+  if (e.mergedIntoBase || mergedAsIs(e)) return takenOffReason(repo.base, e.branch, `refs/remotes/${repo.remoteName}/${e.branch}`, onRemote, env);
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
 }
@@ -30355,8 +30738,9 @@ function cleanup(args = {}, opts = {}) {
     }
     const repo = findRepo(c.profiles, e.repo);
     const found = insideReason(e, repo, c.env, others);
-    if (found.reason) {
-      result.attention.push({ entry: e, reasons: [found.reason] });
+    const keep = found.reason ?? inUseReason(c, e.path);
+    if (keep) {
+      result.attention.push({ entry: e, reasons: [keep] });
       continue;
     }
     const onRemote = remoteHead(repo.base, repo.remoteName, e.branch, c.env);
@@ -30374,11 +30758,11 @@ function cleanup(args = {}, opts = {}) {
     const removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
-    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo, c.env);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.map((rel) => folderNote(e.path, rel)).join(", ")}`);
+    let stays = branchStays(e, repo, onRemote, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
-    if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
+    if (proven && !stays && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;
     appendLedger(c.home, ledger);
     c.log(`ledger: ${JSON.stringify(ledger)}`);
@@ -30397,7 +30781,7 @@ function cleanup(args = {}, opts = {}) {
         noRecovery = error62.message;
       }
     }
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(c, e, repo.base) ?? insideReason(e, repo, c.env, others).reason });
     const attempt = evidence?.attempt;
     if (!gone.ok) {
       if (attempt) clearResidualEvidence(c, e.path, attempt);
@@ -30436,7 +30820,7 @@ function cleanup(args = {}, opts = {}) {
       }
     }
     const halfway = evidence && !deregistered && residual && !/--force|remove -f/.test(rm.stderr) && someGone(evidence);
-    if (evidence && !halfway && !deregistered && fs12.existsSync(path12.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
+    if (evidence && !halfway && !deregistered && fs12.existsSync(path14.join(e.path, ".git"))) clearResidualEvidence(c, e.path, evidence.attempt);
     const said = tail(rm.stderr, 3).replace(/\s+/g, " ").trim();
     const failed = rm.code === 0 ? "" : said ? `git worktree remove failed: ${said}. ` : "git worktree remove failed and gave no reason. ";
     if (residual && deregistered) removal.notes.push(`${failed}${leftoverNote(c, e.path, noRecovery)}`);
@@ -30446,6 +30830,7 @@ function cleanup(args = {}, opts = {}) {
       continue;
     }
     removal.removed = true;
+    stays ??= branchStays(e, repo, onRemote, c.env);
     if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
     else if (proven) {
       const why = deleteMerged(repo.base, e.branch, e.head, c.env);
@@ -30463,11 +30848,11 @@ function cleanup(args = {}, opts = {}) {
 var HELP = `dodd wt: worktrees of profiled repos (docs/worktrees.md)
 
   wt profiles                         validate profiles/ (read-only: schema, bases, baseRef; no fetch)
-  wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>] [--no-fetch]
+  wt create <repo> <slug> [--task <key or T-NNNN>] [--fix] [--from <ref>] [--no-fetch]
   wt list [--all] [--no-pr] [--json]  worktrees under wtRoot (--all: every worktree of every profiled repo)
   wt status <path> [--json]
-  wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]   (T3 needs full evidence, T4 full + deep; T4: always a draft PR)
-  wt verify [--quick|--full|--deep] [--if-changed] [--seed N] [--json] [path]   run the profile verify commands + test-gaming check; evidence in .dodd/verify/
+  wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]   (runs the approved checks; T3 needs full evidence, T4 deep; T4: always a draft PR)
+  wt verify [--quick|--full|--deep] [--approved] [--if-changed] [--seed N] [--json] [path]   run the profile verify commands (--approved: the approved ones, as wt land asks for) + test-gaming check; evidence in .dodd/verify/
   wt review-tier [--harness <name>] [--json] [path]   the review tier T0-T4 of the change and why (docs/worktrees.md, "Review tiers")
   wt cleanup [--dry-run | --yes] [--all] [--min-age <days>] [--json]   dry run unless --yes
   wt cleanup --recover <path> [--dry-run | --yes] [--json]           one Windows residual directory
@@ -30522,6 +30907,10 @@ function prText(e) {
   if (e.pr === null) return "no PR";
   return `PR #${e.pr.number} ${e.pr.state.toLowerCase()}`;
 }
+function withTaskKeys(entries, opts) {
+  const keys = taskKeys(resolveHome(opts), entries.map((e) => e.task));
+  return entries.map((e) => ({ ...e, taskKey: (e.task && keys.get(e.task)) ?? null }));
+}
 function entryLine(e) {
   const bits = [
     e.kind === "wt" ? "" : `[${e.kind}]`,
@@ -30531,7 +30920,7 @@ function entryLine(e) {
     e.upstreamGone ? "upstream gone" : e.upstream ? `up ${e.upstream}` : e.kind === "unknown" ? "" : "no upstream",
     e.mergedIntoBase ? "merged" : "",
     e.kind === "unknown" ? "" : prText(e),
-    e.task ?? "",
+    e.taskKey ?? e.task ?? "",
     e.session ? `${e.harness ?? "session"} ${e.session.slice(0, 8)}` : "",
     e.ageDays === null ? "" : `${e.ageDays.toFixed(1)}d`
   ].filter(Boolean);
@@ -30570,12 +30959,14 @@ async function main(argv, out = (s) => console.log(s), err = (s) => console.erro
       }
       case "create": {
         const [repo, slug] = rest;
-        if (!repo || !slug) throw new WtError("usage: wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>]");
+        if (!repo || !slug) throw new WtError("usage: wt create <repo> <slug> [--task <key or T-NNNN>] [--fix] [--from <ref>]");
         const r = create({ repo, slug, task: str(p, "task"), fix: p.flags.has("fix"), from: str(p, "from"), noFetch: p.flags.has("no-fetch") }, opts);
-        if (json2) out(JSON.stringify(r, null, 2));
+        const [{ task, taskKey }] = withTaskKeys([{ task: r.record.task ?? null }], opts);
+        if (json2) out(JSON.stringify({ ...r, taskKey }, null, 2));
         else {
           out(`worktree: ${r.path}`);
           out(`branch:   ${r.branch} (from ${r.from})`);
+          if (task) out(`task:     ${taskKey ?? task}`);
           for (const c of r.copied) out(`copy:     ${c.to}: ${c.status}`);
           out(`setup:    ${r.setup.kind}: ${r.setup.status}${r.setup.detail ? ` (${r.setup.detail.split("\n")[0]})` : ""}`);
           for (const w of r.warnings) out(`warning:  ${w}`);
@@ -30587,7 +30978,7 @@ Use absolute paths:  git -C ${r.path} status`);
         return 0;
       }
       case "list": {
-        const r = list({ all: p.flags.has("all"), noPr: p.flags.has("no-pr") }, opts);
+        const r = withTaskKeys(list({ all: p.flags.has("all"), noPr: p.flags.has("no-pr") }, opts), opts);
         if (json2) out(JSON.stringify(r, null, 2));
         else if (!r.length) out("no worktrees");
         else for (const e of r) out(entryLine(e));
@@ -30595,7 +30986,7 @@ Use absolute paths:  git -C ${r.path} status`);
       }
       case "status": {
         if (!rest[0]) throw new WtError("usage: wt status <path>");
-        const r = status(rest[0], opts);
+        const [r] = withTaskKeys([status(rest[0], opts)], opts);
         if (json2) out(JSON.stringify(r, null, 2));
         else {
           out(entryLine(r));
@@ -30639,10 +31030,12 @@ ${also.map((m) => `    ${m.tier}: ${m.reason}`).join("\n")}`);
       case "verify": {
         const levels = ["quick", "full", "deep"].filter((l) => p.flags.has(l));
         if (levels.length > 1) throw new WtError(`--${levels.join(" and --")} together make no sense: pick one level`);
-        if (rest.length > 1) throw new WtError("usage: wt verify [--quick|--full|--deep] [--if-changed] [--seed N] [path]");
+        if (rest.length > 1) throw new WtError("usage: wt verify [--quick|--full|--deep] [--approved] [--if-changed] [--seed N] [path]");
+        const approved = p.flags.has("approved");
+        if (approved && p.flags.has("if-changed")) throw new WtError("--approved and --if-changed together make no sense: --if-changed also accepts a run of the working commands");
         const seedText = str(p, "seed");
         if (seedText !== void 0 && (!/^\d+$/.test(seedText) || Number(seedText) >= 2 ** 32)) throw new WtError("--seed takes a whole number from 0 to 4294967295");
-        const r = verify({ path: rest[0], mode: levels[0] ?? "quick", ifChanged: p.flags.has("if-changed"), seed: seedText === void 0 ? void 0 : Number(seedText) }, opts);
+        const r = verify({ path: rest[0], mode: levels[0] ?? "quick", pinned: approved, ifChanged: p.flags.has("if-changed"), seed: seedText === void 0 ? void 0 : Number(seedText) }, opts);
         if (json2) {
           const { markdown: _md, ...data } = r;
           out(JSON.stringify(data, null, 2));
@@ -30651,7 +31044,7 @@ ${also.map((m) => `    ${m.tier}: ${m.reason}`).join("\n")}`);
           if (!r.skipped) out(`
 evidence: ${r.evidenceFile}`);
         }
-        return r.ok ? 0 : 1;
+        return r.ok && !(approved && r.skipped) ? 0 : 1;
       }
       case "cleanup": {
         const minAge = str(p, "min-age");
@@ -30659,7 +31052,7 @@ evidence: ${r.evidenceFile}`);
         if (p.flags.has("yes") && p.flags.has("dry-run")) throw new WtError("--yes and --dry-run together make no sense");
         if (p.flags.has("recover")) {
           const target = str(p, "recover");
-          if (!target || !path13.isAbsolute(target) || rest.length || p.flags.has("all") || p.flags.has("min-age")) {
+          if (!target || !path15.isAbsolute(target) || rest.length || p.flags.has("all") || p.flags.has("min-age")) {
             throw new WtError("usage: wt cleanup --recover <absolute-path> [--dry-run | --yes] [--json]");
           }
           if (str(p, "yes") !== void 0 || str(p, "dry-run") !== void 0) throw new WtError("--yes and --dry-run take no value");
@@ -30707,14 +31100,14 @@ ${HELP}`);
 
 // src/scan.ts
 import fs13 from "node:fs";
-import path15 from "node:path";
+import path17 from "node:path";
 
 // src/contract.ts
-import path14 from "node:path";
+import path16 from "node:path";
 function readTasks(home) {
   try {
-    const store = openTaskStore({ contentDir: path14.join(home, "content"), stateDir: stateDirOf(home) });
-    return store.list().filter((t) => inProjectScope(t.project)).map((t) => ({ id: t.id, worktree: t.worktree, branch: t.branch, repo: t.repo }));
+    const store = openTaskStore({ contentDir: path16.join(home, "content"), stateDir: stateDirOf(home) });
+    return store.list().filter((t) => inProjectScope(t.project)).map((t) => ({ id: t.id, key: t.key, worktree: t.worktree, branch: t.branch, repo: t.repo }));
   } catch {
     return [];
   }
@@ -30751,7 +31144,7 @@ function landQuestionOpen(contexts, url2) {
 }
 function scanRows(opts = {}) {
   const env = opts.env ?? process.env;
-  const home = path14.resolve((opts.home ?? env.DODD_HOME ?? "").trim());
+  const home = path16.resolve((opts.home ?? env.DODD_HOME ?? "").trim());
   const now = opts.now?.() ?? /* @__PURE__ */ new Date();
   const profiles = loadProfiles(home);
   const stateDir = stateDirOf(home);
@@ -30794,7 +31187,7 @@ function scanRows(opts = {}) {
       }
     }
     const reasons = cleanupReasons(e, profiles.defaults.cleanupMinAgeDays, now);
-    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason : null;
+    const inside = e.kind === "wt" && !reasons.length && repo ? insideReason(e, repo, env2, others).reason ?? inUseReason({ home, now: () => now, env: env2 }, e.path) : null;
     if (inside) reasons.push(inside);
     const open2 = e.pr?.state === "OPEN";
     let tier = null;
@@ -30824,7 +31217,8 @@ function scanRows(opts = {}) {
       reviewDecision: open2 && repo && !opts.noPr && !prError && e.pr ? prReviewDecision(repo, e.pr.number, env2) : void 0,
       reviewAsked: !!(open2 && e.pr && landQuestionOpen(questions, e.pr.url)),
       sessionState: sessionState(stateDir, e.session, now),
-      linkedTask
+      linkedTask,
+      linkedTaskKey: tasks2.find((t) => t.id === linkedTask)?.key ?? null
     };
   });
   return { rows, skipped, ...prError ? { prError } : {} };
@@ -30833,8 +31227,11 @@ function scanRows(opts = {}) {
 // src/scan.ts
 var PACK_ID = "worktree-monitoring";
 var SCAN_VERSION = 1;
+function lookingFile(home) {
+  return path17.join(stateDirOf(home), "packs", PACK_ID, "looking.json");
+}
 function scanFile(home) {
-  return path15.join(stateDirOf(home), "packs", PACK_ID, "scan.json");
+  return path17.join(stateDirOf(home), "packs", PACK_ID, "scan.json");
 }
 function previous(file2) {
   try {
@@ -30844,33 +31241,57 @@ function previous(file2) {
     return null;
   }
 }
+function sayLooking(home, at2, opts, first) {
+  const file2 = lookingFile(home);
+  const say = (rows) => {
+    const looking = { version: SCAN_VERSION, at: at2, pid: process.pid, ...rows ? { rows } : {} };
+    writeFileAtomic(file2, `${JSON.stringify(looking)}
+`);
+  };
+  try {
+    say();
+    if (first) say(scanRows({ ...opts, home, noPr: true, fingerprintBudgetMs: 0 }).rows);
+  } catch {
+  }
+  return () => {
+    try {
+      if (JSON.parse(fs13.readFileSync(file2, "utf8")).pid === process.pid) fs13.rmSync(file2);
+    } catch {
+    }
+  };
+}
 function runScan(opts = {}) {
   const home = resolveHome(opts);
   const file2 = scanFile(home);
   const now = (opts.now?.() ?? /* @__PURE__ */ new Date()).toISOString();
+  const last = previous(file2);
+  const looked = sayLooking(home, now, opts, !last || !!last.error && !last.rows.length);
   let scan;
   try {
     const { rows, skipped, prError } = scanRows({ ...opts, home });
     scan = { version: SCAN_VERSION, at: now, rows, skipped, skippedCount: skipped.length, ...prError ? { prError } : {} };
   } catch (e) {
-    const last = previous(file2);
     const error62 = e.message;
     scan = last?.rows.length ? { version: SCAN_VERSION, at: last.at, rows: last.rows, error: error62, errorAt: now } : { version: SCAN_VERSION, at: now, rows: [], error: error62, errorAt: now };
   }
-  writeFileAtomic(file2, `${JSON.stringify(scan, null, 1)}
+  try {
+    writeFileAtomic(file2, `${JSON.stringify(scan, null, 1)}
 `);
+  } finally {
+    looked();
+  }
   return { file: file2, scan };
 }
 
 // src/verify-hook.ts
 import fs14 from "node:fs";
-import path16 from "node:path";
+import path18 from "node:path";
 import { spawnSync as spawnSync4 } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 var MAX_BLOCKS = 2;
 var TAIL_IN_REASON = 15;
-var HERE = path16.dirname(fileURLToPath2(import.meta.url));
-var WT_BIN = path16.resolve(HERE, "..", "dist", "wt.mjs");
+var HERE = path18.dirname(fileURLToPath2(import.meta.url));
+var WT_BIN = path18.resolve(HERE, "..", "dist", "wt.mjs");
 var isDir = (p) => fs14.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
 function wtRootOf(home) {
   try {
@@ -30880,16 +31301,16 @@ function wtRootOf(home) {
   }
 }
 function worktreeRootFor(p, wtRoot) {
-  const rel = path16.relative(wtRoot, path16.resolve(p));
-  if (!rel || rel.startsWith("..") || path16.isAbsolute(rel)) return null;
+  const rel = path18.relative(wtRoot, path18.resolve(p));
+  if (!rel || rel.startsWith("..") || path18.isAbsolute(rel)) return null;
   const parts = rel.split(/[\\/]/).filter(Boolean);
-  return parts.length >= 2 ? path16.join(wtRoot, parts[0], parts[1]) : null;
+  return parts.length >= 2 ? path18.join(wtRoot, parts[0], parts[1]) : null;
 }
 var real = (p) => {
   try {
     return fs14.realpathSync.native(p);
   } catch {
-    return path16.resolve(p);
+    return path18.resolve(p);
   }
 };
 function candidates(home, wtRoot, cwd, sessionId) {
@@ -30905,7 +31326,7 @@ function candidates(home, wtRoot, cwd, sessionId) {
   return [...out.values()];
 }
 function stateFile(home, sessionId) {
-  return path16.join(home, ".dodd", "verify", "sessions", `${String(sessionId || "unknown").replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+  return path18.join(home, ".dodd", "verify", "sessions", `${String(sessionId || "unknown").replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
 }
 function readState(file2) {
   try {
@@ -30916,7 +31337,7 @@ function readState(file2) {
 }
 function writeState(file2, state) {
   try {
-    fs14.mkdirSync(path16.dirname(file2), { recursive: true });
+    fs14.mkdirSync(path18.dirname(file2), { recursive: true });
     fs14.writeFileSync(file2, JSON.stringify(state));
   } catch {
   }
@@ -30946,14 +31367,15 @@ function pinNote(r) {
     if (r.skipped && !/not approved|could not be checked/.test(r.skipped)) return null;
     return pin.state === "invalid" ? `dodd verify: ${r.path}: the Stop-hook checks could not be checked (${pin.reason ?? "invalid"}), so nothing ran. See the Review page (/review/activation).` : `dodd verify: ${r.path}: the Stop-hook checks are not approved (${pin.state}), so nothing ran. Approve them on the Review page (/review/activation).`;
   }
-  if (pin.state === "differs" && !r.skipped) return `dodd verify: ${r.path}: this repo's check commands differ from the approved list, so the approved list ran. The change waits on the Review page (/review/activation).`;
+  if (pin.state === "differs" && !r.skipped) return `dodd verify: ${r.path}: this repo's check commands differ from the approved list, so the approved list ${r.failed?.refused ? "counts" : "ran"}. The change waits on the Review page (/review/activation).`;
   return null;
 }
 function describeFailure(r) {
   const lines2 = [];
   if (r.failed) {
-    lines2.push(`\`${r.failed.command}\` exited ${r.failed.exit} in ${r.path}. Last lines:`);
+    lines2.push(r.failed.refused ? `A verify line of ${r.repo} can't run as it is written:` : `\`${r.failed.command}\` exited ${r.failed.exit} in ${r.path}. Last lines:`);
     lines2.push(r.failed.tail.split(/\r?\n/).slice(-TAIL_IN_REASON).join("\n"));
+    if (r.failed.refused) lines2.push("Change it in the project's profile; the changed list then waits for approval on the Review page (/review/activation).");
   }
   if (r.gaming && !r.gaming.ok) {
     lines2.push(`Test-gaming check failed in ${r.path}:`);

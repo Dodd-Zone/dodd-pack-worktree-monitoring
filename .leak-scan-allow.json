@@ -1,3 +1,4 @@
 [
-  { "path": "**THIRD_PARTY_NOTICES.md", "rule": "email", "reason": "the ISC license text of the bundled yaml names its author's contact address in its copyright line, and the license requires that line to travel with copies" }
+  { "path": "**THIRD_PARTY_NOTICES.md", "rule": "email", "reason": "the ISC license text of the bundled yaml names its author's contact address in its copyright line, and the license requires that line to travel with copies" },
+  { "path": "src/mask.selftest.ts", "rule": "token-gitlab", "reason": "two made-up branch names that start like a GitLab token and that the mask must leave alone" }
 ]

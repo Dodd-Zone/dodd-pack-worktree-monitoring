@@ -260,6 +260,22 @@ try {
   check("…and a failing change blocks as before", stop()?.decision === "block");
   fs.rmSync(path.join(wt, "BROKEN"), { force: true });
 
+  // ---- an approved line with quotes of its own around {changed}: Linux and macOS refuse the list, Windows runs it as before
+  if (process.platform !== "win32") {
+    const quoted = JSON.parse(original);
+    quoted.repos[0].verify.quick = ["node -e \"require('fs').writeFileSync(process.env.HOOK_MARK + '-first', 'x')\"", "echo '{changed}'"];
+    put(profileFile, JSON.stringify(quoted));
+    approveChecks();
+    out = stop();
+    check("a line with quotes around {changed} blocks, and the reason says how to write it", out?.decision === "block" && /can't run as it is written:\n.*Write it without the quotes: `echo \{changed\}`/.test(out.reason) && /\/review\/activation/.test(out.reason) && !/exited/.test(out.reason), out?.reason);
+    check("…no line of the list ran", !fs.existsSync(`${env.HOOK_MARK}-first`));
+    put(profileFile, original);
+    out = stop({ stop_hook_active: true });
+    check("…also at the next stop with nothing changed, and the corrected list waits", out?.decision === "block" && /so the approved list counts\. The change waits/.test(out.systemMessage ?? ""), JSON.stringify(out));
+    approveChecks();
+    check("…with the corrected list approved the stop is free", stop({ stop_hook_active: true }) === null);
+  }
+
   // ---- the hook process
   put(path.join(wt, "BROKEN"), "5\n");
   const r = spawnSync(process.execPath, [WT_BIN, "hook-stop"], { input: JSON.stringify({ session_id: "sess-h", cwd: home, stop_hook_active: false, hook_event_name: "Stop" }), env, encoding: "utf8" });

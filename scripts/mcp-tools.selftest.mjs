@@ -82,6 +82,7 @@ try {
   ok("no git command ran in the ungranted project's repo", touched.includes("alpha-app") && !touched.includes("beta-app"));
   ok("nothing about the ungranted project is returned", !list.stdout.includes("beta-app") && !list.stdout.includes(foreign.id));
   ok("the linked task is the granted project's", list.value.worktrees[0].task === own.id, list.value.worktrees[0].task);
+  ok("wt_list and wt_attention give its key too", list.value.worktrees[0].task_key === own.key && call("wt_attention").value.worktrees[0].task_key === own.key, list.stdout);
   ok("wt_list reports the uncommitted file", list.value.worktrees[0].dirty === 1);
   ok("wt_list filters by repo", call("wt_list", { repo: "beta-app" }).value.total === 0);
 
@@ -113,7 +114,7 @@ try {
   const recorded = call("wt_list");
   ok("recorded task filter: a create record naming another project's task is not shown, the granted task is", recorded.code === 0 && recorded.value.worktrees[0].task === own.id && !recorded.stdout.includes(foreign.id), recorded.stdout);
   const recordedStatus = call("wt_status", { path: alpha.wt });
-  ok("wt_status task filter: another project's task id is not shown", recordedStatus.code === 0 && recordedStatus.value.task === null && !recordedStatus.stdout.includes(foreign.id), recordedStatus.stdout);
+  ok("wt_status task filter: another project's task id is not shown", recordedStatus.code === 0 && recordedStatus.value.task === null && recordedStatus.value.task_key === null && !recordedStatus.stdout.includes(foreign.id) && !recordedStatus.stdout.includes(foreign.key), recordedStatus.stdout);
   // A worktree of the ungranted repo that sits under the granted repo's folder: the path check passes,
   // so the refusal must come from the repo lookup, and must not name the other repo's base path.
   const sneaky = path.join(wtRoot, "alpha-app", "sneaky");
@@ -160,5 +161,9 @@ try {
 } finally {
   // Worktree folders hold no links; remove them through git first so nothing is followed.
   for (const name of ["alpha-app", "beta-app"]) spawnSync("git", ["-C", path.join(tmp, name), "worktree", "remove", "--force", path.join(wtRoot, name, "work")], { env, windowsHide: true });
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${e.message})`); // never in place of what failed above
+  }
 }

@@ -10,6 +10,8 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
+import { scanRows } from "./contract.ts";
+import { presenceDir, presenceFile, stateDirOf } from "./core.ts";
 import { findLinks, removeLinks } from "./links.ts";
 import { normPath } from "./profiles.ts";
 import { recordsFile } from "./records.ts";
@@ -101,9 +103,65 @@ try {
   await test("an ignored build folder goes when the ignore rule names it, and the dry run lists it", () => {
     const dir = make("rebuilt");
     for (const file of ["dist/a.js", "web/dist/b.js", "build/c.o", "node_modules/m/i.js", "private/node_modules/n.js"]) put(path.join(dir, file), "x\n");
-    assert.match(notes(run(), dir), /will delete 5 ignored folders that tools can fill again: build, dist, node_modules, private\/node_modules, web\/dist/);
+    assert.match(notes(run(), dir), /will delete 5 ignored folders that tools can fill again: build \(1 file, newest c\.o of \d{4}-\d\d-\d\d\), dist \(1 file, newest a\.js of [\d-]+\), node_modules, private\/node_modules, web\/dist \(1 file, newest b\.js of [\d-]+\)$/m);
     assert.equal(removal(run({ yes: true }), dir)?.removed, true);
     assert(!fs.existsSync(dir));
+  });
+
+  /** More ignore rules, for one test only. */
+  const ignoring = (rules: string[], check: () => void) => {
+    const file = path.join(base, ".git", "info", "exclude");
+    const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+    put(file, `${rules.join("\n")}\n`);
+    try { check(); } finally { put(file, before); }
+  };
+
+  await test("a document, a .env or a key in a folder that tools fill keeps the worktree and is named, also deep inside", () => ignoring(["out", "coverage", ".venv"], () => {
+    const files = ["out/my-report.docx", "build/.env", "dist/web/.env.production", "dist/a/b/notes.md", "coverage/summary.PDF", "out/id_ed25519", "build/server.key", "out/plan.xlsx", ".venv/plan.md"];
+    const dirs = files.map((file, i) => { const dir = make(`own-${i}`); put(path.join(dir, file), "work\n"); put(path.join(dir, "dist", "app.js"), "x\n"); return dir; });
+    for (const args of [{}, { yes: true }]) {
+      const r = run(args);
+      files.forEach((file, i) => assert.equal(reasons(r, dirs[i]!), `ignored files that would be lost (1): ${file}`));
+    }
+    files.forEach((file, i) => assert.equal(fs.readFileSync(path.join(dirs[i]!, file), "utf8"), "work\n"));
+  }));
+
+  await test("an ordinary build goes: pictures and data are only counted; copies, packages and what test tools write do not count", () => ignoring([".env", ".venv", ".pytest_cache", "test-results", "playwright-report"], () => {
+    const profile = path.join(home, "profiles", "AA.yaml");
+    const saved = fs.readFileSync(profile, "utf8");
+    put(path.join(base, "private", "env"), "KEY=made-up\n");
+    put(profile, stringify({ repos: [{ name: "app", base, remote: "owner/app", copy: [{ from: "private/env", to: ".env" }] }] }));
+    try {
+      const dir = make("ordinary");
+      const files = {
+        "dist/app.js": "x\n", "dist/logo.png": "x\n", "dist/data.csv": "x\n", "dist/README.md": "one\n", "dist/.env": "KEY=made-up\n", "dist/node_modules/m/README.md": "a package\n",
+        "node_modules/m/README.md": "a package\n", ".venv/pyvenv.cfg": "home = x\n", ".venv/lib/certifi/cacert.pem": "x\n", ".venv/lib/m/README.md": "a package\n",
+        ".pytest_cache/README.md": "written by pytest\n", "test-results/a-test/error-context.md": "written by Playwright\n", [`playwright-report/data/${"0a".repeat(20)}.md`]: "written by Playwright\n",
+      };
+      for (const [file, text] of Object.entries(files)) { put(path.join(dir, file), text); fs.utimesSync(path.join(dir, file), new Date("2026-01-02T12:00:00Z"), new Date("2026-01-02T12:00:00Z")); }
+      fs.utimesSync(path.join(dir, "dist", "logo.png"), new Date("2026-01-03T12:00:00Z"), new Date("2026-01-03T12:00:00Z"));
+      const dry = notes(run(), dir);
+      assert(dry.includes("will delete 6 ignored folders that tools can fill again: "), dry);
+      assert(dry.includes("dist (6 files, newest logo.png of 2026-01-03)"), dry);
+      assert(/(?:^|[ ,])\.venv(?:,|$)/m.test(dry), dry);
+      const r = run({ yes: true });
+      assert.equal(removal(r, dir)?.removed, true, reasons(r, dir) + notes(r, dir));
+      assert(!fs.existsSync(dir));
+      assert.equal(sh(base, "branch", "--list", "feat/ordinary"), "");
+    } finally {
+      put(profile, saved);
+      fs.rmSync(path.join(base, "private"), { recursive: true });
+    }
+  }));
+
+  await test("a changed copy, and a document saved in a build folder while cleanup runs, keep the worktree", () => {
+    const [changed, late] = ["own-changed", "own-late"].map(make) as [string, string];
+    put(path.join(changed, "dist", "README.md"), "one, and my notes\n");
+    put(path.join(late, "dist", "app.js"), "x\n");
+    const r = run({ yes: true }, (line) => { if (line.startsWith("ledger:")) put(path.join(late, "dist", "late.md"), "work\n"); });
+    assert.equal(reasons(r, changed), "ignored files that would be lost (1): dist/README.md");
+    assert.match(notes(r, late), /^kept: ignored files that would be lost \(1\): dist\/late\.md$/m);
+    for (const file of [path.join(changed, "dist", "README.md"), path.join(late, "dist", "late.md")]) assert(fs.existsSync(file));
   });
 
   await test("a folder that may not be read keeps the whole worktree, and the reason names it", () => {
@@ -170,6 +228,87 @@ try {
     fs.unlinkSync(dir);
   });
 
+  /** A session's presence record, as the core's hooks write it. */
+  const session = (id: string, worktree: string, lastEvent: string, minutesAgo = 0) => {
+    const state = stateDirOf(home);
+    fs.mkdirSync(presenceDir(state), { recursive: true });
+    put(presenceFile(state, id), JSON.stringify({ session: id, worktree, lastEvent, lastSeen: new Date(Date.now() - minutesAgo * 60_000).toISOString() }));
+    return presenceFile(state, id);
+  };
+
+  await test("a worktree that a live session works in stays, and the scan says so; so does one whose session waits for an answer; one whose session was long gone goes", () => {
+    const [busy, below, waits, done, old] = ["use-busy", "use-below", "use-waits", "use-done", "use-old"].map(make) as [string, string, string, string, string];
+    const files = [session("session-busy", busy, "tool"), session("session-below", path.join(below, "src"), "prompt"), session("session-waits", waits, "stop", 60), session("session-done", done, "stop", 180), session("session-old", old, "tool", 60 * 48)];
+    try {
+      const rows = scanRows({ home, env, noPr: true }).rows;
+      for (const dir of [busy, below, waits]) {
+        kept(dir, "a live session is using it", path.join(dir, "README.md"));
+        assert.deepEqual(rows.find((x) => same(x.path, dir))?.cleanup, { eligible: false, reasons: ["a live session is using it"] });
+      }
+      for (const dir of [done, old]) {
+        assert.equal(rows.find((x) => same(x.path, dir))?.cleanup.eligible, true);
+        assert(!fs.existsSync(dir), "it went with the first real run");
+      }
+      fs.rmSync(files[0]!);
+      assert.equal(removal(run({ yes: true }), busy)?.removed, true, "it goes once the session is gone");
+    } finally { for (const file of files) fs.rmSync(file, { force: true }); }
+  });
+
+  await test("a session that starts in a worktree while cleanup runs keeps it with its links", () => {
+    const dir = make("use-late");
+    const target = path.join(tmp, "elsewhere", "target");
+    put(path.join(target, "keep.txt"), "keep\n");
+    fs.symlinkSync(target, path.join(dir, "node_modules"), "junction");
+    let file = "";
+    try {
+      const r = run({ yes: true }, (line) => { if (line.startsWith("ledger:")) file = session("session-late", dir, "start"); });
+      assert.equal(removal(r, dir)?.removed, false);
+      assert.match(notes(r, dir), /^kept: a live session is using it$/m);
+      assert(fs.existsSync(path.join(dir, "node_modules", "keep.txt")));
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
+  await test("the worktree that cleanup is started in stays, and so does one when a session's record can't be read", () => {
+    const dir = make("use-here");
+    const before = process.cwd();
+    process.chdir(path.join(dir, "src"));
+    try { kept(dir, "this command runs in it: run it from another folder", path.join(dir, "README.md")); } finally { process.chdir(before); }
+    const file = session("session-broken", dir, "tool");
+    fs.writeFileSync(file, "{");
+    try { kept(dir, /^can't tell whether a session is using it: .*session-broken\.json can't be read$/, path.join(dir, "README.md")); } finally { fs.rmSync(file); }
+    assert.equal(removal(run({ yes: true }), dir)?.removed, true);
+  });
+
+  await test("a session that works from another folder keeps the worktree it just pushed or landed, but not from its own cleanup, nor after two hours", () => {
+    const [fresh, long] = ["use-target", "use-target-long"].map(make) as [string, string];
+    const state = stateDirOf(home);
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    fs.mkdirSync(presenceDir(state), { recursive: true });
+    const file = presenceFile(state, "session-target");
+    put(file, JSON.stringify({ session: "session-target", worktree: home, lastEvent: "tool", lastSeen: at(0), targets: [{ repo: "owner/app", worktree: fresh, branch: null, at: at(110) }, { repo: "owner/app", worktree: long, branch: null, at: at(130) }] }));
+    const own = { CLAUDE_CODE_SESSION_ID: "session-target" };
+    try {
+      assert.equal(scanRows({ home, env: { ...env, CLAUDE_CODE_SESSION_ID: "" }, noPr: true }).rows.find((x) => same(x.path, fresh))?.cleanup.eligible, false);
+      assert(removal(run({}, undefined, own), fresh), "the session that asks for the cleanup is not in its own way");
+      for (const args of [{}, { yes: true }]) assert.equal(reasons(run(args, undefined, { CLAUDE_CODE_SESSION_ID: "session-other" }), fresh), "a live session pushed or landed it in the last two hours");
+      assert(!fs.existsSync(long), "the one from longer ago went");
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
+  await test("a session's record without a usable time counts from when it was written", () => {
+    const dir = make("use-no-time");
+    const file = session("session-no-time", dir, "tool");
+    try {
+      for (const lastSeen of [undefined, "soon", Date.now()]) {
+        put(file, JSON.stringify({ session: "session-no-time", worktree: dir, lastEvent: "tool", lastSeen }));
+        kept(dir, "a live session is using it", path.join(dir, "README.md"));
+      }
+      const old = new Date(Date.now() - 3 * 3_600_000);
+      fs.utimesSync(file, old, old);
+      assert.equal(removal(run({ yes: true }), dir)?.removed, true);
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
   await test("a stash that cannot be read keeps the worktree", () => {
     const dir = make("stash");
     put(path.join(dir, "README.md"), "half done\n");
@@ -203,6 +342,157 @@ try {
       assert(!fs.existsSync(usual), "the other one went");
     } finally { sh(base, "push", "--force", "origin", `${before}:refs/heads/main`); }
   });
+
+  /** One commit with these files; its id. */
+  const commit = (dir: string, files: Record<string, string>, ...how: string[]) => {
+    for (const [name, text] of Object.entries(files)) put(path.join(dir, name), text);
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-m", Object.keys(files).join(" "), ...how);
+    return sh(dir, "rev-parse", "HEAD");
+  };
+  /** The worktree goes, and its branch stays with the log that alone knows `ids`: the dry run and the real run both name them. */
+  function branchKept(dir: string, ids: string[], more: NodeJS.ProcessEnv = {}): void {
+    const branch = `feat/${path.basename(dir)}`;
+    const why = `only its log still knows ${ids.length} commit${ids.length === 1 ? "" : "s"} taken off it: ${ids.map((id) => id.slice(0, 12)).join(", ")}. To keep them for good: git -C `;
+    const dry = notes(run({}, undefined, more), dir);
+    assert(dry.includes(`will keep the local branch ${branch}: ${why}`), dry);
+    assert(!dry.includes("will delete local branch"), dry);
+    const r = run({ yes: true }, undefined, more);
+    assert.equal(removal(r, dir)?.removed, true, notes(r, dir));
+    assert(notes(r, dir).includes(`kept the local branch ${branch} (head `) && notes(r, dir).includes(why), notes(r, dir));
+    const log = sh(base, "reflog", "show", "--format=%H", `refs/heads/${branch}`);
+    for (const id of ids) assert(log.includes(id), "the branch's log still has it");
+    sh(base, "branch", "saved", /branch <name> ([0-9a-f]{12})$/m.exec(notes(r, dir))![1]!);
+    assert.equal(sh(base, "rev-parse", "saved"), ids[0]);
+    sh(base, "branch", "-D", "saved");
+  }
+  /** Worktree and branch both go. */
+  function bothGo(dirs: string[], more: NodeJS.ProcessEnv = {}): void {
+    const dry = run({}, undefined, more);
+    for (const dir of dirs) assert(!notes(dry, dir).includes("will keep"), `${path.basename(dir)}: ${notes(dry, dir)}`);
+    const r = run({ yes: true }, undefined, more);
+    for (const dir of dirs) {
+      assert.equal(removal(r, dir)?.removed, true, `${path.basename(dir)}: ${notes(r, dir)}`);
+      assert.equal(sh(base, "branch", "--list", `feat/${path.basename(dir)}`), "", notes(r, dir));
+    }
+  }
+  const merged = (...slugs: string[]) => {
+    const file = path.join(tmp, "merged.json");
+    const fake = path.join(tmp, "merged-gh.mjs");
+    put(file, JSON.stringify(slugs.map((slug, i) => ({ number: i + 1, state: "MERGED", url: `u${i}`, head: `feat/${slug}`, headRefOid: sh(base, "rev-parse", `feat/${slug}`), baseRefName: "main" }))));
+    put(fake, `import fs from "node:fs"; const a = process.argv.slice(2); console.log(JSON.stringify(JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8")).filter((p) => p.head === a[a.indexOf("--head") + 1])));`);
+    return { DODD_WT_GH: fake };
+  };
+
+  /** Runs with the base branch as it was, whatever the test pushes to it. */
+  const onMain = (check: () => void) => {
+    const before = sh(base, "rev-parse", "origin/main");
+    try { check(); } finally { sh(base, "push", "--force", "origin", `${before}:refs/heads/main`); sh(base, "reset", "--hard", before); }
+  };
+
+  await test("commits taken off a branch: after a normal merge the branch stays with its log, and they are named", () => onMain(() => {
+    const dir = make("off-merged");
+    const idea = commit(dir, { "idea.txt": "work\n" });
+    sh(dir, "reset", "--hard", "HEAD~1");
+    commit(dir, { "done.txt": "done\n" });
+    sh(dir, "push", "origin", "HEAD:main");
+    branchKept(dir, [idea]);
+  }));
+
+  await test("commits taken off a branch: after a squash merge too", () => {
+    const dir = make("off-squash");
+    const aside = commit(dir, { "aside.txt": "aside\n" });
+    sh(dir, "reset", "--hard", "HEAD~1");
+    commit(dir, { "feature.txt": "feature\n" });
+    sh(dir, "push", "-u", "origin", "HEAD");
+    branchKept(dir, [aside], merged("off-squash"));
+  });
+
+  await test("commits taken off a branch: work that one of them took back again counts, too, unless a later commit has it", () => {
+    const tried = make("off-tried");
+    commit(tried, { "idea.txt": "work\n" });
+    sh(tried, "revert", "--no-edit", "HEAD");
+    const ids = sh(tried, "log", "--format=%H", "origin/main..HEAD").split("\n");
+    sh(tried, "reset", "--hard", "origin/main");
+    branchKept(tried, ids);
+    // Here the work comes back, and a file of the base was deleted and restored on the way: nothing is lost.
+    const next = make("off-tried-back");
+    commit(next, { "idea.txt": "work\n" });
+    sh(next, "revert", "--no-edit", "HEAD");
+    sh(next, "rm", "README.md");
+    sh(next, "commit", "-m", "without the readme");
+    sh(next, "revert", "--no-edit", "HEAD");
+    sh(next, "reset", "--hard", "origin/main");
+    commit(next, { "idea.txt": "work\n", "more.txt": "more\n" });
+    sh(next, "push", "-u", "origin", "HEAD");
+    bothGo([next], merged("off-tried-back"));
+  });
+
+  await test("commits taken off a branch: by pointing it somewhere else, and one that was amended before", () => {
+    const [forced, amended] = ["off-forced", "off-amended"].map(make) as [string, string];
+    const [one, two] = [commit(forced, { "a.txt": "a\n" }), commit(forced, { "b.txt": "b\n" })];
+    sh(forced, "checkout", "-B", "feat/off-forced", "origin/main");
+    branchKept(forced, [two, one]);
+    const again = make("off-amended-2");
+    commit(again, { "c.txt": "c\n" });
+    const last = commit(again, { "c.txt": "better\n" }, "--amend");
+    sh(again, "checkout", "--detach");
+    sh(again, "branch", "-f", "feat/off-amended-2", "origin/main");
+    sh(again, "checkout", "feat/off-amended-2");
+    branchKept(again, [last]);
+    assert(!fs.existsSync(amended), "one with nothing taken off went");
+  });
+
+  await test("commits taken off a branch: this clone's copy of a branch that is gone on the remote does not hold them, the remote branch does", () => {
+    const [gone, there] = ["off-gone", "off-there"].map(make) as [string, string];
+    const [away] = [gone, there].map((dir) => { const id = commit(dir, { [`${path.basename(dir)}.txt`]: "pushed\n" }); sh(dir, "push", "-u", "origin", "HEAD"); sh(dir, "reset", "--hard", "origin/main"); return id; });
+    sh(remote, "update-ref", "-d", "refs/heads/feat/off-gone");
+    assert.equal(sh(base, "rev-parse", "refs/remotes/origin/feat/off-gone"), away, "the copy is still here");
+    assert(!notes(run(), there).includes("will keep"), notes(run(), there));
+    branchKept(gone, [away!]);
+    assert.equal(sh(base, "branch", "--list", "feat/off-there"), "");
+  });
+
+  await test("a commit made and taken off while cleanup runs keeps the branch", () => {
+    const dir = make("off-late");
+    let id = "";
+    const r = run({ yes: true }, (line) => { if (line.startsWith("ledger:")) { id = commit(dir, { "late.txt": "late\n" }); sh(dir, "reset", "--hard", "HEAD~1"); } });
+    assert.equal(removal(r, dir)?.removed, true, notes(r, dir));
+    assert(notes(r, dir).includes(`only its log still knows 1 commit taken off it: ${id.slice(0, 12)}`), notes(r, dir));
+    assert.equal(sh(base, "branch", "--list", "--format=%(refname:short)", "feat/off-late"), "feat/off-late");
+  });
+
+  await test("ordinary work lets worktree and branch go: amend, rebase, squash by hand, a commit made again, a moved base and a squash merge", () => onMain(() => {
+    const [amend, rebase, soft, redo, onto] = ["go-amend", "go-rebase", "go-soft", "go-redo", "go-onto"].map(make) as [string, string, string, string, string];
+    for (const dir of [amend, rebase, soft, redo]) for (const n of ["1", "2", "3"]) commit(dir, { [`${path.basename(dir)}-${n}.txt`]: n, [`${path.basename(dir)}.txt`]: n });
+    commit(amend, { "go-amend.txt": "better\n" }, "--amend");
+    const r = spawnSync("git", ["-C", rebase, "rebase", "-i", "origin/main"], { env: { ...env, GIT_SEQUENCE_EDITOR: "sed -i 2s/pick/fixup/" }, encoding: "utf8", windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    sh(soft, "reset", "--soft", "origin/main");
+    sh(soft, "commit", "-m", "all in one");
+    sh(redo, "reset", "HEAD~1");
+    commit(redo, { "more.txt": "one file more\n" });
+    // Its work is in the base as one commit, with something else on top; then the branch was put there.
+    commit(onto, { "onto.txt": "onto\n" });
+    commit(onto, { "onto-2.txt": "onto\n" });
+    const work = path.join(tmp, "elsewhere", "github");
+    sh(base, "worktree", "add", "--detach", work, "origin/main");
+    sh(work, "merge", "--squash", "feat/go-onto");
+    sh(work, "commit", "-m", "squash merge");
+    commit(work, { "onto.txt": "changed later\n" });
+    for (const dir of [amend, rebase, soft, redo]) sh(work, "merge", "--no-ff", "-m", "merge", `feat/${path.basename(dir)}`);
+    sh(work, "push", "origin", "HEAD:main");
+    sh(base, "merge", "--ff-only", "origin/main"); // `git branch -d` asks the clone's own branch too
+    sh(onto, "reset", "--hard", "origin/main");
+    bothGo([amend, rebase, soft, redo, onto]);
+    // Squash merged on GitHub, after an amend and a forced push.
+    const squash = make("go-squash");
+    commit(squash, { "s.txt": "one\n" });
+    sh(squash, "push", "-u", "origin", "HEAD");
+    commit(squash, { "s.txt": "two\n" }, "--amend");
+    sh(squash, "push", "--force", "origin", "HEAD");
+    bothGo([squash], merged("go-squash"));
+  }));
 
   await test("a real file that takes the place of a link while the links go is not deleted", () => {
     const dir = make("swap");
@@ -527,5 +817,9 @@ try {
   process.stdout.write(`keep: ${count} checks passed\n`);
   assert.deepEqual(failed, []);
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${(e as Error).message})`); // never in place of what failed above
+  }
 }

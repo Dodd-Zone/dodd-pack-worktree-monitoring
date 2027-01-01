@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { stringify } from "yaml";
 import { main } from "./cli.ts";
 import { create } from "./wt.ts";
-import { expandCommand, gamingCheck, isTestFile, verify, VERIFY_TAIL_LINES } from "./verify.ts";
+import { expandCommand, freshEvidence, gamingCheck, isTestFile, verify, VERIFY_TAIL_LINES } from "./verify.ts";
 
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "dodd-wt-verify-")));
 let count = 0;
@@ -383,10 +383,135 @@ try {
   test("expandCommand: no placeholder is a no-op; an empty {changed} skips; a too-long expansion on Windows fails", () => {
     assert.deepEqual(expandCommand("npm test", 1, () => []), { command: "npm test" });
     assert.deepEqual(expandCommand("x {changed}", 1, () => []), { skip: "no changed files" });
-    assert.deepEqual(expandCommand("x {changed:a/*.ts} {seed}", 9, () => ["a/b.ts", "a/c/d.ts", "e.ts"]), { command: 'x "a/b.ts" 9' });
+    const files = () => ["a/b.ts", "a/c/d.ts", "e.ts"];
+    assert.deepEqual(expandCommand("x {changed:a/*.ts} {seed}", 9, files, "win32"), { command: 'x "a/b.ts" 9' });
+    assert.deepEqual(expandCommand("x {changed:a/*.ts} {seed}", 9, files, "linux"), { command: "x 'a/b.ts' 9" });
     const many = Array.from({ length: 900 }, (_, i) => `src/file-number-${i}.js`);
     assert.match(expandCommand("x {changed}", 1, () => many, "win32").error ?? "", /over the 8000 cmd\.exe allows/);
     assert.equal(expandCommand("x {changed}", 1, () => many, "linux").error, undefined);
+  });
+
+  // A line, and what the message shows: the line without the quotes, or what to do.
+  const quoted: [line: string, says: string | RegExp][] = [
+    ['eslint "{changed}"', "eslint {changed}"],
+    ["eslint '{changed}'", "eslint {changed}"],
+    ['eslint "{changed:src/**/*.ts}" --fix', "eslint {changed:src/**/*.ts} --fix"],
+    ['eslint --files="{changed}"', "eslint --files={changed}"],
+    [`a {changed} && b "{changed:x/*}" '{changed}'`, "a {changed} && b {changed:x/*} {changed}"],
+    ['bash -c "eslint {changed}"', /inside quotes.*Take it out of the quotes\.$/],
+    ["bash -c 'eslint {changed}'", /inside quotes.*Take it out of the quotes\.$/],
+    [`bash -c "eslint '{changed}'"`, /inside quotes.*Take it out of the quotes\.$/],
+    ['eslint " {changed}"', /Take it out of the quotes\.$/],
+    ['eslint "src/{changed}"', /Take it out of the quotes\.$/],
+    ['eslint "$(printf %s {changed})"', /inside quotes/],
+    ['eslint "`printf %s {changed}`"', /inside quotes/],
+    ['eslint "a\\"{changed}"', /inside quotes/],
+    ['eslint "a\\\\" "{changed}"', "eslint \"a\\\\\" {changed}"],
+    ["eslint 'a\\' '{changed}'", "eslint 'a\\' {changed}"],
+    ["echo 'it'\\''s {changed}'", /inside quotes/],
+    ["echo it\\'s '{changed}'", "echo it\\'s {changed}"],
+    ['npm test # don\'t\neslint "{changed}"', "npm test # don't\neslint {changed}"],
+    ['echo "$(echo ")")" "{changed}"', 'echo "$(echo ")")" {changed}'],
+    ["eslint `echo {changed}`", /inside backquotes/],
+    ["npm test # {changed}", /in a comment/],
+    ["eslint \\{changed}", /right after a backslash or a \$/],
+    ["eslint ${changed}", /right after a backslash or a \$/],
+    ["eslint ${X:-{changed}}", /inside \$\{ \}/],
+    ["echo $(({changed}))", /inside \$\{ \} or/],
+    ["echo $'it\\'s' {changed} 'x'", /can't be told/], // dash and bash end that text at different quotes
+    ['echo "${X:-\'}" {changed}', /can't be told/],
+    ['echo "$(case x in x) echo;; esac)" {changed}', /can't be told/],
+    ["cat <<E\n{changed}\nE", /can't be told/],
+    ['(x "$$(" " #"\n); x "{changed}"', /can't be told/], // `$$(` is no `$(`
+    ["x $${ # } '\n'{changed}'", /can't be told/],
+    ["x a\u00a0#'\n{changed}'", /inside quotes/], // no comment: that blank doesn't end a word
+    ["x a\r#'\n{changed}'", /inside quotes/],
+  ];
+  test("a line with quotes around {changed} is refused on Linux and macOS, whether files match or not, and runs on Windows as before", () => {
+    for (const [line, says] of quoted) {
+      for (const platform of ["linux", "darwin"] as const) for (const files of [["a.ts"], []]) {
+        const x = expandCommand(line, 1, () => files, platform);
+        assert.deepEqual(Object.keys(x), ["error"], line);
+        assert(x.error!.includes(`in the line \`${line}\``) && /come quoted already/.test(x.error!), x.error);
+        if (typeof says === "string") assert(x.error!.endsWith(`Write it without the quotes: \`${says}\``), x.error);
+        else assert.match(x.error!, says, line);
+      }
+      assert.equal(expandCommand(line, 1, () => ["a.ts", "x/b.ts", "src/c.ts"], "win32").error, undefined, line);
+    }
+    assert.deepEqual(expandCommand('eslint "{changed}"', 1, () => ["a.ts"], "win32"), { command: 'eslint ""a.ts""' });
+    assert.deepEqual(expandCommand("eslint '{changed}'", 1, () => [], "win32"), { skip: "no changed files" });
+  });
+
+  test("quotes elsewhere in the line refuse nothing, and sh hands over the names as they are", () => {
+    const names = ["a b.js", "it's.js", 'q"$X`.js'];
+    const show = `node -e "console.log(JSON.stringify(process.argv.slice(1)))" --`;
+    const lines: [line: string, before: string[], after?: string[]][] = [
+      [`${show} "a b" {changed} 'c d'`, ["a b"], ["c d"]],
+      [`${show} it\\'s {changed} \\"x\\"`, ["it's"], ['"x"']],
+      [`${show} 'it'\\''s' {changed}`, ["it's"]],
+      [`${show} "it's" {changed} "it's"`, ["it's"], ["it's"]],
+      [`${show} "a\\"b" {changed}`, ['a"b']],
+      [`${show} "a\\\\" {changed}`, ["a\\"]],
+      [`${show} 'a\\' {changed}`, ["a\\"]],
+      [`${show} "$(echo "a b")" {changed}`, ["a b"]],
+      [`${show} "$(echo ")" '(')" {changed}`, [") ("]],
+      [`${show} "\`echo it\`" \`echo x\` {changed}`, ["it", "x"]],
+      [`${show} $((1 + (2 * 3))) \${X:-"it's"} "\${X}" {changed}`, ["7", "it's", ""]],
+      [`${show} a#'b' {changed} # don't "`, ["a#b"]],
+      [`# don't\n${show} {changed}`, []],
+      [`${show} "\${Y:-a $X b}" {changed}`, ["a  b"]],
+      [`echo "$(${show} x)" >&2; ${show} {changed}`, []],
+      [`(${show} {changed})`, []],
+      [`echo $(${show} {changed}) > /dev/null; ${show} {changed}`, []],
+    ];
+    for (const [line, before, after = []] of lines) {
+      const { command, error } = expandCommand(line, 1, () => names, "linux");
+      assert.equal(error, undefined, line);
+      const r = spawnSync("sh", ["-c", command!], { encoding: "utf8", windowsHide: true, env: { ...process.env, X: "" } });
+      if (process.platform === "win32" && r.error) continue; // no sh here
+      assert.deepEqual(JSON.parse(r.stdout || "null"), [...before, ...names, ...after], `${line}\n${r.stderr}`);
+    }
+    // Right beside a quoted part, and with quotes in the glob.
+    assert.deepEqual(expandCommand(`x "--a="{changed}'b'`, 1, () => ["c"], "linux"), { command: `x "--a="'c''b'` });
+    assert.deepEqual(expandCommand(`x {changed:it's/*} "y"`, 1, () => ["it's/c"], "linux"), { command: `x 'it'\\''s/c' "y"` });
+  });
+
+  if (process.platform !== "win32") test("verify: a refused line of any level stops the run before the first command; it is no pass, no skip, and no evidence that counts", () => {
+    const file = path.join(home, "profiles", "AA.yaml");
+    const kept = fs.readFileSync(file, "utf8");
+    const mark = path.join(tmp, "ran-before");
+    const lines = (checks: object) => put(file, stringify({ repos: [{ name: "app", base, remote: "owner/app", verify: checks }] }));
+    try {
+      const good = `echo x > "${mark}"`;
+      lines({ quick: [good], full: [good] });
+      assert.equal(verify({ path: wt, mode: "full" }, opts).ok, true);
+      assert(fs.existsSync(mark));
+      fs.rmSync(mark);
+      // The same state of the worktree passed a moment ago: not "unchanged" either. No changed file matches the glob.
+      const bad = 'eslint "{changed:none/*}"';
+      for (const checks of [{ quick: [good, bad] }, { quick: [good], full: [bad] }, { quick: [good], deep: [good, bad] }]) for (const ifChanged of [true, false]) {
+        lines(checks);
+        const r = verify({ path: wt, ifChanged }, opts);
+        assert.deepEqual([r.ok, r.skipped, r.failed?.command, r.failed?.refused], [false, undefined, bad, true]);
+        assert.match(r.failed!.tail, /refused, nothing ran.*Write it without the quotes: `eslint \{changed:none\/\*\}`$/);
+        assert.deepEqual(r.commands.map((x) => x.status), ["fail"]);
+        assert.deepEqual(r.notRun, [good]);
+        assert.match(r.markdown, /: FAIL[^]*: refused\n[^]*Not run \(a line was refused\)/);
+        assert(!fs.existsSync(mark), "nothing ran");
+        assert.equal(freshEvidence(home, "app", wt, "quick", null, env).ok, false);
+      }
+    } finally { put(file, kept); }
+  });
+
+  test("{changed} hands odd file names to sh as they are", () => {
+    const dir = path.join(tmp, "odd names");
+    fs.mkdirSync(dir);
+    const names = ["a$(echo x >made).js", "b`echo x >made`.js", "c $HOME.js", "it's.js"];
+    const { command } = expandCommand(`node -e "console.log(JSON.stringify(process.argv.slice(1)))" {changed}`, 1, () => names, "linux");
+    const r = spawnSync("sh", ["-c", command!], { cwd: dir, encoding: "utf8", windowsHide: true });
+    if (process.platform === "win32" && r.error) return; // no sh here
+    assert.deepEqual(JSON.parse(r.stdout), names, r.stderr);
+    assert.deepEqual(fs.readdirSync(dir), []);
   });
 
   {

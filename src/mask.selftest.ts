@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stringify } from "yaml";
 import { addFolderHint } from "./add-folder.ts";
+import { approveChecks } from "./approve.testkit.ts";
 import { main } from "./cli.ts";
 import { ghTokenFor, tail } from "./exec.ts";
 import { DOTTED, MASK, maskText, NAMED_SHAPES, safeRemote, SHAPES } from "./mask.ts";
@@ -187,7 +188,13 @@ await test("owner/name of a remote: normal forms, no user info, bounded length",
   for (const [remote, want] of forms) assert.equal(ownerRepo(remote), want, `form ${forms.findIndex(([r]) => r === remote)}`);
 });
 
-/** How much longer `run` takes for 8 times the text: about 8 when the cost is linear, 64 when it is quadratic. */
+/** Less than this for 8 times the text: the cost is linear (about 8) and not quadratic (64). */
+const LINEAR = 22;
+
+/**
+ * How much longer `run` takes for 8 times the text. The best of several rounds: a busy machine only makes one slower.
+ * It takes more of them while the result is over the limit, however long they take, because a quadratic cost stays over it.
+ */
 function growth(run: (text: string) => unknown, make: (length: number) => string): number {
   const time = (text: string, calls: number) => {
     const from = performance.now();
@@ -196,7 +203,7 @@ function growth(run: (text: string) => unknown, make: (length: number) => string
   };
   const [small, large] = [make(2000), make(16_000)];
   let [perSmall, perLarge] = [Infinity, Infinity];
-  for (let round = 0, from = performance.now(); round < 9 && performance.now() - from < 1000; round++) {
+  for (let round = 0; round < 5 || (round < 40 && perLarge / perSmall >= LINEAR); round++) {
     perSmall = Math.min(perSmall, time(small, 40));
     perLarge = Math.min(perLarge, time(large, 5));
   }
@@ -210,7 +217,7 @@ await test("the cost grows with the length of the text, not faster", () => {
     // Also as the text after a BEGIN line with no END line, and in a quoted URL.
     for (const before of ["x", "x -----BEGIN" + " PRIVATE KEY-----", "x 'https://a:"]) {
       const ratio = growth(tail, (length) => `${before}${make(length)}x`);
-      assert(ratio < 22, `${JSON.stringify([before, unit])}: ratio ${ratio.toFixed(1)}`);
+      assert(ratio < LINEAR, `${JSON.stringify([before, unit])}: ratio ${ratio.toFixed(1)}`);
     }
   }
 });
@@ -222,7 +229,7 @@ await test("a commit subject quoted as a review reason is masked", () => {
 
 await test("reading owner/name of a remote does bounded work", () => {
   const ratio = growth(ownerRepo, (length) => "github.com:".repeat(length / 11));
-  assert(ratio < 22, `ratio ${ratio.toFixed(1)}`);
+  assert(ratio < LINEAR, `ratio ${ratio.toFixed(1)}`);
 });
 
 await test("add-folder commands: one argument per path, unquoted paths unchanged", () => {
@@ -317,13 +324,14 @@ else if (a[0] === "pr" && a[1] === "create" && val("--title") !== "refuse") {
   put(path.join(home, "content", "tasks", "settings.yaml"), stringify({ projects: [{ key: "AA", name: "A" }] }));
   put(path.join(home, "profiles", "_defaults.yaml"), stringify({ wtRoot: path.join(tmp, "wt") }));
   put(path.join(home, "profiles", "AA.yaml"), stringify({ repos: [
-    { name: "app", base: base("app"), remote: "owner/app", verify: { quick: [print] }, review: { "high-risk": ["infra/**"] } },
+    { name: "app", base: base("app"), remote: "owner/app", verify: { quick: [print], deep: [print] }, review: { "high-risk": ["infra/**"] } },
     { name: "readonly", base: base("readonly"), remote: "owner/readonly" },
     { name: "hooked", base: base("hooked"), remote: "owner/hooked" },
     { name: "plain", base: base("plain"), remote: `https://${CLASSIC}@example.com/team/plain.git` },
     { name: "offline", base: base("offline"), remote: `https://fixture:${PASS}@github.com/owner/other.git`, setup: print },
     { name: "moved", base: base("moved"), remote: `https://fixture:${PASS}@github.com/owner/app.git` },
   ] }));
+  approveChecks(home, process.env);
   const folder = (repo: string, slug: string) => path.join(tmp, "wt", repo, slug);
   const commit = (dir: string, message: string) => { put(path.join(dir, "work.txt"), `${message}\n`); sh(dir, "add", "-A"); sh(dir, "commit", "-m", message); };
 
@@ -437,5 +445,9 @@ else if (a[0] === "pr" && a[1] === "create" && val("--title") !== "refuse") {
   });
   process.stdout.write(`mask: ${count} checks passed\n`);
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${(e as Error).message})`); // never in place of what failed above
+  }
 }

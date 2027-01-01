@@ -46,11 +46,14 @@ export function gitOut(dir: string, args: string[], env?: NodeJS.ProcessEnv): st
 /**
  * A command line from a profile (setup, verify), through the platform shell:
  * cmd.exe on Windows, /bin/sh elsewhere. So a profile writes %VAR% on Windows.
+ * There `build.cmd` without `.\` may name a file in the worktree, so what src/core-tsx.mjs set does not reach it.
  */
 export function runShell(command: string, cwd: string, env?: NodeJS.ProcessEnv): RunResult {
+  const own = { ...(env ?? process.env) };
+  if (own.NoDefaultCurrentDirectoryInExePath === "dodd-wt") delete own.NoDefaultCurrentDirectoryInExePath;
   const r = spawnSync(command, {
     cwd,
-    env: env ?? process.env,
+    env: own,
     shell: true,
     encoding: "utf8",
     windowsHide: true,

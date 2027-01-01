@@ -222,5 +222,9 @@ try {
   }
   console.log("remote-heads: project manifests, unreadable files and unconfigured workspaces passed");
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${e.message})`); // never in place of what failed above
+  }
 }

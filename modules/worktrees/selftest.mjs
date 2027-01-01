@@ -161,6 +161,17 @@ try {
   const text = fs.existsSync(def) ? fs.readFileSync(def, "utf8") : "";
   check("the report lands in content/ops-runs/worktree-health/YYYY-MM/", text.startsWith("---\ntype: scheduled-run\njob: worktree-health") && text.includes("## Removable (1)"), ok.stdout + ok.stderr);
 
+  // The report names a task by its key, as the core has it; one without a key, or gone, by its id.
+  fs.mkdirSync(path.join(ws, "content", "tasks"));
+  fs.writeFileSync(path.join(ws, "content", "tasks", "T-0001-sample.md"), "---\nid: T-0001\nkey: ATLAS-12\ntitle: Sample\n---\n");
+  const linked = structuredClone(fixture);
+  linked.attention[0].entry.task = "T-0001";
+  linked.attention[1].entry.task = "T-0099";
+  fs.writeFileSync(fixtureFile, JSON.stringify(linked));
+  const named = run("ok");
+  const namedText = fs.readFileSync(def, "utf8");
+  check("the report names a task by its key, else by its id", named.status === 0 && namedText.includes("task ATLAS-12") && namedText.includes("task T-0099") && !namedText.includes("T-0001"), named.stderr + namedText);
+
   const out = path.join(tmp, "trial.md");
   const ok2 = run("ok", ["--out", out]);
   check("--out writes the report there instead", ok2.status === 0 && fs.existsSync(out) && fs.readFileSync(out, "utf8").includes("## Needs attention (4)") && fs.readFileSync(out, "utf8").includes(`### PR open, active in the last ${STALE_PR_DAYS} days (2)`), ok2.stderr + ok2.stdout);
@@ -173,7 +184,11 @@ try {
   const ftext = fs.existsSync(def) ? fs.readFileSync(def, "utf8") : "";
   check("when wt fails the job exits 1 and the report says why", fail.status === 1 && ftext.includes("failed (exit 2)") && ftext.includes("no profiles folder"), fail.stderr + ftext);
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${e.message})`); // never in place of what failed above
+  }
 }
 
 console.log(`${pass}/${total} worktrees checks passed`);

@@ -89,6 +89,13 @@ try {
   const otherTask = call("wt_create", { repo: "alpha-app", slug: "for-beta", task: foreign.id });
   ok("wt_create refuses a task of an ungranted project before git runs", otherTask.value?.isError === true && otherTask.stdout.includes("out-of-scope") && !fs.existsSync(path.join(wtRoot, "alpha-app", "for-beta")) && !traced());
 
+  // The same by the task's key, as people name it. Its id is in the record; a key of another project is refused as its id is.
+  const byKey = call("wt_create", { repo: "alpha-app", slug: "by-key", task: own.key.toLowerCase() });
+  ok("wt_create takes the task's key", /^AA-\d+$/.test(own.key) && byKey.value?.task === own.id && byKey.value.task_key === own.key && byKey.value.task_fields?.id === own.id, byKey.stdout);
+  fs.rmSync(trace, { force: true });
+  const foreignKey = call("wt_create", { repo: "alpha-app", slug: "for-beta", task: foreign.key });
+  ok("wt_create refuses the key of an ungranted project's task before git runs", foreignKey.value?.isError === true && foreignKey.stdout.includes("out-of-scope") && !foreignKey.stdout.includes(foreign.id) && !traced(), foreignKey.stdout);
+
   // ---- wt_cleanup
   const done = merged(alpha, "alpha-app", "done");
   const outside = path.join(tmp, "shared-modules");
@@ -204,5 +211,9 @@ try {
     }
   }
   spawnSync("git", ["-C", path.join(tmp, "alpha-app"), "worktree", "remove", "--force", path.join(tmp, "off-root-wt")], { env, windowsHide: true });
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${tmp}: ${e.message})`); // never in place of what failed above
+  }
 }

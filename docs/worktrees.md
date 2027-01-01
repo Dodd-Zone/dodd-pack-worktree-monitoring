@@ -152,10 +152,10 @@ fetch), and reports whether copy sources and `node_modules` are there.
 | Command | Does |
 |---|---|
 | `wt profiles [--json]` | Validates the profiles. Exit 1 if a repo has a problem. |
-| `wt create <repo> <slug> [--task T-NNNN] [--fix] [--from <ref>] [--no-fetch]` | Fetches, then makes `<wtRoot>/<repo>/<slug>` on a new branch `<prefix><slug>` from `baseRef` (or `--from`), records it, copies and sets up, and prints how to [add the folder](#add-the-folder-to-the-session). `--fix` takes the fix prefix. A failed fetch is a warning. An existing folder or branch is refused. |
+| `wt create <repo> <slug> [--task <key or T-NNNN>] [--fix] [--from <ref>] [--no-fetch]` | Fetches, then makes `<wtRoot>/<repo>/<slug>` on a new branch `<prefix><slug>` from `baseRef` (or `--from`), records it, copies and sets up, and prints how to [add the folder](#add-the-folder-to-the-session). `--fix` takes the fix prefix. A failed fetch is a warning. An existing folder or branch is refused. |
 | `wt list [--all] [--no-pr] [--json]` | Worktrees under `wtRoot`, and folders there that git does not know. `--all` adds other worktrees and the base clones. Each row: branch, uncommitted and unpushed counts, upstream, merged, PR state, task, session, age. |
 | `wt status <path> [--json]` | One worktree: the list row, ahead and behind `baseRef`, the quick verify commands and the landing mode. |
-| `wt verify [--quick \| --full \| --deep] [--if-changed] [--seed N] [--json] [path]` | See [Verify](#verify). |
+| `wt verify [--quick \| --full \| --deep] [--approved] [--if-changed] [--seed N] [--json] [path]` | See [Verify](#verify). `--approved` runs the [approved](#pinned-checks) commands, as `wt land` asks for. |
 | `wt review-tier [--harness <name>] [--json] [path]` | See [Review tiers](#review-tiers). |
 | `wt land <path> [--title <t>] [--body-file <f>] [--draft] [--run-missing] [--json]` | See [Landing](#landing). |
 | `wt cleanup [--dry-run \| --yes] [--all] [--min-age <days>] [--json]` | See [Cleanup policy](#cleanup-policy). A dry run unless `--yes`. |
@@ -178,13 +178,15 @@ records the error.
 
 ## Landing
 
-`wt land <path>` works on a repo with `landing: pr`. It refuses a base or
+`wt land <path>` works on a repo with `landing: pr`, in a worktree made by
+`wt create`. It refuses any other worktree ([how it tells](#cleanup-policy)), a base or
 protected checkout, a detached HEAD and uncommitted changes, and the base, the
-default and the protected branches. Then it:
+default and the protected branches. It also stops when the repo's check commands
+are [not approved](#pinned-checks); a repo without any has nothing to approve. Then it:
 
 1. fetches, and rebases onto `baseRef` when that has moved (a conflict aborts
    the rebase and lists the files);
-2. runs `verify.quick` and stops on the first failure;
+2. runs the approved `verify.quick` and stops on the first failure;
 3. checks the evidence the [review tier](#review-tiers) needs;
 4. pushes with `-u --force-with-lease`, over exactly the commit it checked;
 5. opens a PR into the base branch, assigned to `prAssignee`, with the review
@@ -302,8 +304,11 @@ commands and writes it into the evidence.
 | Placeholder | Expands to |
 |---|---|
 | `{seed}` | the run's seed |
-| `{changed}` | the existing files that differ from the merge base (committed, uncommitted, untracked), minus `verify.generated`, each double-quoted |
+| `{changed}` | the existing files that differ from the merge base (committed, uncommitted, untracked), minus `verify.generated`, each quoted as one argument |
 | `{changed:<glob>}` | the same, filtered by a glob (`{changed:src/**/*.ts}`) |
+
+On Linux and macOS each name comes quoted, so a line with quotes of its own around `{changed}`, also around a longer
+text such as `bash -c "eslint {changed}"`, is refused before anything runs, whatever its level.
 
 A command whose placeholder expands to nothing is skipped and the evidence says
 so. On Windows a command over 8000 characters after expansion fails; narrow the
@@ -321,19 +326,19 @@ expired, and the tests still run and fail as usual.
 Profiles live in the workspace, so no review of a repo's diff shows a change to
 `generated` or `quarantine`. Check those edits yourself.
 
-**Evidence `wt land` requires**, after its own `verify.quick`:
+**Evidence `wt land` requires**, after its own `verify.quick`, always from the approved commands:
 
 | Tier | Evidence required before the push |
 |---|---|
 | T0, T1, T2 | land's own quick run |
 | T3 | a passing `verify --full` |
-| T4 | a passing `verify --full`, or `--deep` when the profile defines `verify.deep` |
+| T4 | a passing `verify --deep`. A repo whose approved list has no `verify.deep`, or only ones that were skipped, can't land a T4 change |
 
 The evidence must be for the rebased worktree exactly (same fingerprint).
 Otherwise `land` stops before pushing and names the command, or with
 `--run-missing` runs that verify itself. So rebase, verify, then land. Every
 `fix/` branch is T3, so it needs full evidence. When the tier cannot be
-computed, quick is enough.
+computed, nothing is pushed.
 
 ## Review tiers
 
@@ -380,19 +385,21 @@ progress.
 
 ### Pinned checks
 
-The hook starts commands on its own, so it runs only the list **you approved**
+The hook starts commands on its own, and `wt land` decides what may go up, so both run only the list **you approved**
 on the dashboard's Review page (`/review/activation`). The list of a repo is
 `setup`, `verify.quick`, `verify.full` and `verify.deep`.
 
-| State | What the hook runs | What it says |
+| State | What runs | What it says |
 |---|---|---|
 | `match` | the approved list, which is the working one | nothing |
 | `differs` | the **approved** list; the edit waits in Review | that the commands differ |
-| `new`, `paused`, `damaged`, `invalid` | nothing; the stop is allowed | a line naming `/review/activation` |
+| `new`, `paused`, `damaged`, `invalid` | nothing. The hook allows the stop; `wt land` stops before it changes anything | a line naming `/review/activation` |
 
 `wt checks --observe` (which the `worktree-scan` job runs) records the commands
-so Review can show them. It approves nothing. `wt verify` and `wt land`, typed
-by you, run the working profile and record in the evidence whether it matched.
+so Review can show them; `wt land` does it for its repo when the list is new or changed. It approves nothing. `wt verify` runs the working
+profile and records in the evidence whether it matched; with `--approved` it runs
+the approved list, and exits 1 without one. `wt land` counts only evidence from
+approved commands.
 The pin covers the command line, not what the program it runs does.
 
 ## Cleanup policy
@@ -416,10 +423,23 @@ A worktree is removed only when **all** of these hold:
   (`node_modules`, `dist`, `build`, `target`, `.venv` and the like), files such
   as `*.tsbuildinfo`, and an unchanged copy from the `copy` list do not count.
   Except for `node_modules` and `__pycache__`, a folder counts only when the
-  ignore rule names it. The dry run lists the folders that would go;
+  ignore rule names it. In such a folder a `.env*`, a key file, a `.md`, a PDF
+  or an office document still counts, unless it is a copy of a tracked file or of
+  a `copy` source, or a test tool wrote it (`.pytest_cache/README.md`, Playwright's
+  reports). Nobody looks into `node_modules`, `__pycache__` and virtual
+  environments. Pictures and data go with their folder: the dry run lists each
+  folder with its number of files and the newest one. When a build writes such
+  documents itself, delete its folder before the cleanup;
 - no stash was made on its branch;
-- every commit in its own log is known elsewhere too;
+- every commit in its own log is on a branch or a tag, or in its branch's log,
+  which outlives it when it is the last to know one (step 4 below);
 - no rebase, merge, cherry-pick, revert or bisect is unfinished;
+- no live session works in it, by the core's presence records, and the command
+  itself doesn't run in it. A session that waits for your answer counts,
+  too, until two hours after its last sign of life. One that works from another
+  folder (`git -C`) counts for two hours after it pushed or landed the worktree,
+  except in a cleanup it starts itself. Other programs, such as a dev server,
+  are not seen: stop them first;
 - no file is marked `skip-worktree` or `assume-unchanged`;
 - on Windows, no folder has two names that differ only in case.
 
@@ -449,6 +469,12 @@ Removal never uses `--force`. For each worktree:
 4. The local branch is deleted with `git branch -d` when its commits are in
    `baseRef`, or directly when the PR was merged into the base branch with
    exactly the branch's tip (a squash merge). Otherwise it stays and is named.
+   It also stays, with its log, when that log is the last to know a commit that
+   was taken off it (`git reset`, `git branch -f`). The dry run names the
+   commits. What an amend or a rebase replaced does not count, nor work that a
+   later commit of the branch has again. Work that a commit added and the next
+   one took back does count. Git itself forgets such a commit after
+   30 days: give it a branch to keep it.
    The base, the default and the protected branches always stay, and the remote
    branch is never touched.
 
@@ -476,7 +502,8 @@ and refuses when:
   or the folder has more than 100,000 entries or 64 levels.
 
 The delete goes through Windows PowerShell and `dist/windows/`, which holds each
-file open and checks its identity before it deletes it. An interrupted run can
+file open and checks its identity before it deletes it. It also runs where
+Windows forbids script files, unless a group policy does. An interrupted run can
 leave a partial tree; run it again. The branch stays.
 
 ## MCP tools
@@ -484,6 +511,7 @@ leave a partial tree; run it again. The branch stays.
 The pack serves five tools (`tools/*.json`). Each works only while the owner has
 granted it and the pack's `task.get` grant, whose projects limit every call: a
 path, repo or task outside them is refused before git runs.
+How to grant them: [Tools from installed packs](https://github.com/Dodd-Zone/dodd/blob/main/docs/tasks-and-mcp.md#tools-from-installed-packs).
 
 | Tool | Arguments | What it does |
 |---|---|---|
@@ -512,7 +540,8 @@ The last three also appear in the dashboard's brief, from the scan file, and are
 dropped when the scan is more than a day old.
 
 A row's task is the one in its creation record, else a task whose `worktree` is
-this path, or whose `branch` (and `repo`, if set) matches. Its session state is
+this path, or whose `branch` (and `repo`, if set) matches. `task` is its id and
+`task_key` its key, if it has one. Its session state is
 "stopped", "last seen" or "unknown", from presence, never "running".
 
 `wt cleanup` keeps a worktree with an open PR, and adds `, stale Nd` to the
@@ -527,6 +556,19 @@ reason after 7 days with no activity on the PR.
 | `worktree-health` | Monday 09:30, Asia/Yerevan | **off** | The weekly report below. |
 
 Switch them in System > Jobs.
+
+### Before the first scan has ended
+
+The Worktrees page never shows an empty list that only means "not looked yet":
+
+- **No scan yet:** the worktrees that `wt create` recorded and that are still
+  there, with the age of the record. The rest is not known.
+- **The first scan runs:** every worktree, listed before the scan asks for pull
+  requests and compares proof. The page says that it is still looking.
+- **A later scan runs:** the rows of the last one, with its age.
+
+A scan counts as running while its process does, for an hour at most. The page
+doesn't reload itself: reload it to see what a scan found.
 
 ### Weekly health report
 
@@ -550,7 +592,7 @@ error and the run fails. By hand:
 The dashboard provider puts `worktree` on each row of its source: `repo`,
 `project`, `branch`, `path`, `changed` (uncommitted files), `unpushed`, `merged`
 (nothing is left to land), `removable` (cleanup would remove it), `missing` (the
-folder is not there), `task`, `session` (the one that made it) and `changedAt`
+folder is not there), `task` (its id), `session` (the one that made it) and `changedAt`
 (always null). `worktreeFacts.unread` says what could not be read, without
 paths. A core that does not know these fields ignores them.
 
@@ -563,6 +605,7 @@ paths. A core that does not know these fields ignores them.
 | `.dodd/wt/residual/` | File lists for `cleanup --recover` (Windows). |
 | `.dodd/wt/pr-bodies/` | PR bodies written by `wt land`. |
 | `.dodd/packs/worktree-monitoring/scan.json` | The latest scan. |
+| `.dodd/packs/worktree-monitoring/looking.json` | While a scan runs: when it began, its process number and, before the first scan, the worktrees it has listed. |
 | `.dodd/cache/remote-heads.json`, `.dodd/notices/` | What `remote-heads` last saw, and its notices. |
 | `.dodd/verify/<repo>/<branch-slug>.md`, `.json` | The latest verify evidence of a branch. |
 | `.dodd/verify/sessions/<session>.json` | The Stop hook's block counter. |

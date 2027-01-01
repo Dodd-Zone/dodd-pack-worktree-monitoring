@@ -24,11 +24,13 @@ import { appendLedger, appendRecord, callerSession, CANT_TELL, loadRecords, notM
 import { askDecision, listDecisions } from "./core.ts";
 import { findProject, loadTaskSettings, openTaskStore } from "./core.ts";
 import { reviewMarkdown, reviewTier, type ReviewTierResult, type Tier } from "./review.ts";
-import { freshEvidence, verify as verifyLevel, type VerifyMode } from "./verify.ts";
+import { approvedList, checksOf } from "./pin.ts";
+import { deepRan, freshEvidence, refusedLines, verify as verifyLevel, type VerifyMode } from "./verify.ts";
 import { addFolderHint, type AddFolderHint } from "./add-folder.ts";
+import { taskIdOf, taskKeys } from "./tasks.ts";
 import { notePresence } from "./presence.ts";
-import { anotherRun, clearResidualEvidence, cutOffReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
-import { ignoredFiles, unsavedReason } from "./unsaved.ts";
+import { anotherRun, clearResidualEvidence, cutOffReason, inUseReason, leftoverNote, markRemoving, prepareResidual, recordRemovalOutcome, recoverResidual, someGone, type RecoveryResult } from "./residual.ts";
+import { folderNote, ignoredFiles, takenOffReason, unsavedReason } from "./unsaved.ts";
 
 export class WtError extends Error {
   constructor(message: string) {
@@ -86,7 +88,6 @@ export function context(opts: WtOptions): Ctx {
 export const LONG_NAMES = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
-const TASK_RE = /^T-\d{4,}$/;
 
 function isGitRepo(dir: string, env: NodeJS.ProcessEnv): boolean {
   return fs.existsSync(dir) && gitOut(dir, ["rev-parse", "--git-dir"], env) !== null;
@@ -248,7 +249,8 @@ export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
   const repo = findRepo(c.profiles, args.repo);
   if (!repo.worktrees) throw new WtError(`${repo.name} is worked on in place (worktrees: false in ${repo.file}); wt does not make worktrees of it.`);
   if (!SLUG_RE.test(args.slug)) throw new WtError(`Bad slug "${args.slug}": letters, digits, '.', '_' and '-' only, no slashes.`);
-  if (args.task && !TASK_RE.test(args.task)) throw new WtError(`Bad task id "${args.task}": expected T-NNNN.`);
+  const task = args.task ? taskIdOf(c.home, args.task) : null;
+  if (args.task && !task) throw new WtError(`No task "${args.task}" here: give its key, like ATLAS-12, or its id, T-NNNN.`);
   if (!isGitRepo(repo.base, c.env)) throw new WtError(`Base clone not found or not a git repo: ${repo.base}`);
   checkCanonicalBase(repo, c.env);
   checkCanonicalBindings(repo, c.home, args.task);
@@ -298,7 +300,8 @@ export function create(args: CreateArgs, opts: WtOptions = {}): CreateResult {
     repo: repo.name,
     path: wtPath,
     branch,
-    task: args.task ?? null,
+    task,
+    taskKey: taskKeys(c.home, [task]).get(task ?? ""),
     session: who.session,
     harness: who.harness,
     created: at,
@@ -805,7 +808,7 @@ export interface LandArgs {
 
 /** What `wt land` asks for besides its own quick run (decision V-N2). */
 export interface LandEvidence {
-  /** The level the review tier requires: T0-T2 quick, T3 full, T4 full (deep when the profile has verify.deep). */
+  /** The level the review tier requires: T0-T2 quick, T3 full, T4 deep. */
   required: VerifyMode;
   /** How it was met: land's own quick run, saved fresh evidence, or a run by --run-missing. */
   satisfiedBy: "land-quick" | "saved" | "run";
@@ -814,9 +817,9 @@ export interface LandEvidence {
   evidenceFile?: string;
 }
 
-/** The evidence level a review tier requires (decision V-N2). An unknown tier asks for quick only. */
-export function requiredLevel(tier: Tier | undefined, repo: Pick<RepoProfile, "verify">): VerifyMode {
-  if (tier === "T4") return repo.verify.deep.length ? "deep" : "full";
+/** The evidence level a review tier requires. T4 always needs deep: a repo without `verify.deep` can't land one. */
+export function requiredLevel(tier: Tier): VerifyMode {
+  if (tier === "T4") return "deep";
   if (tier === "T3") return "full";
   return "quick";
 }
@@ -879,7 +882,7 @@ export function runVerify(commands: string[], cwd: string, env: NodeJS.ProcessEn
 }
 
 function evidenceMarkdown(ev: VerifyEvidence[]): string {
-  if (!ev.length) return "No `verify.quick` commands in the profile.\n";
+  if (!ev.length) return "No `verify.quick` commands in the approved list.\n";
   return ev
     .map((e) => `### \`${e.command}\`: exit ${e.exit}\n\n\`\`\`text\n${e.tail.replace(/```/g, "'''") || "(no output)"}\n\`\`\`\n`)
     .join("\n");
@@ -928,10 +931,15 @@ export function land(args: LandArgs, opts: WtOptions = {}): LandResult {
 }
 
 function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
-  const abs = withoutLinks(args.path);
+  // From a folder inside, everything still means the whole worktree: where the checks run, and which files are in the way.
+  const given = withoutLinks(args.path);
+  const abs = withoutLinks(gitOut(given, ["rev-parse", "--show-toplevel"], c.env) ?? given);
   const repo = repoForPath(c, abs);
   if ([repo.base, ...c.profiles.repos.flatMap((r) => r.protected)].some((p) => maySame(p, abs) || maySame(p, args.path))) throw new WtError(`${abs} is a base or protected checkout; land a wt worktree instead.`);
   if (repo.landing !== "pr") throw new WtError(`${repo.name} has landing: ${repo.landing}; wt land only opens PRs.`);
+  // A worktree someone else made is theirs: no rebase, no push (as with cleanup).
+  const foreign = notMadeHere(loadRecords(c.home), repo.name, abs);
+  if (foreign) throw new WtError(`${foreign.startsWith(CANT_TELL) ? `${abs}: ${foreign}` : `${abs} was not made by dodd wt: ${foreign}`}. wt land only lands worktrees made by \`dodd wt create\`; nothing was changed or pushed. Push this one and open its PR with git and gh, or move the commits to a worktree from \`dodd wt create\`.`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
   landNotices(c.home, ownerRepo(repo.remote), abs, repo.baseBranch, c.log);
@@ -944,6 +952,15 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   const base: Omit<LandResult, "stage" | "ok" | "message"> = { repo: repo.name, path: abs, branch, verify: [] };
   const dirty = gitOut(abs, ["status", "--porcelain"], c.env);
   if (dirty) return { ...base, stage: "verify", ok: false, message: `Uncommitted changes (${dirty.split(/\r?\n/).length}); commit them first.` };
+  // Read once: what is approved now is what every step of this landing runs or asks for.
+  const approved = approvedList(c.home, repo);
+  // The messages below send the owner to Review, which shows only recorded lists: don't wait for the scan job. Records no approval.
+  if ("refused" in approved || approved.differs) checksOf(c.home, [repo], { observe: true });
+  if ("refused" in approved) return { ...base, stage: "verify", ok: false, message: `wt land runs only approved checks, and ${approved.refused}. Nothing was changed or pushed.` };
+  if (approved.differs) c.log("note: the profile's check commands differ from the approved list; the approved ones run, and the change waits on the dashboard's Review page (/review/activation)");
+  const unusable = refusedLines(approved.commands);
+  if (unusable.length) return { ...base, stage: "verify", ok: false, message: `${unusable.map((x) => `verify.${x.level}: ${x.problem}`).join(" ")} ${approved.differs ? "The changed list waits for approval" : "Change it in the profile and approve the list"} on the dashboard's Review page (/review/activation), then land again. Nothing was changed or pushed.` };
+  const commandsOf = (level: VerifyMode) => approved.commands.filter((x) => x.label === `verify.${level}`).map((x) => x.command);
   // The repo's gh account (ghUser), resolved before anything changes: a missing
   // account stops here, never falls back to the default one.
   const preferred = repo.ghUser ?? (repo.canonical && !c.env.GH_TOKEN
@@ -1000,43 +1017,58 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     return { ...base, stage: "rebase", ok: false, conflicts, message: `Rebase onto ${repo.baseRef} stopped on conflicts and was aborted; the branch is as it was. Resolve with: git -C ${abs} rebase ${repo.baseRef}` };
   }
 
-  const verify = runVerify(repo.verify.quick, abs, c.env, c.log);
+  const tip = () => gitOut(abs, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], c.env);
+  const checked = tip();
+  const verify = runVerify(commandsOf("quick"), abs, c.env, c.log);
   base.verify = verify;
   const failed = verify.find((v) => v.exit !== 0);
   if (failed) return { ...base, stage: "verify", ok: false, message: `verify.quick failed: ${failed.command} (exit ${failed.exit}); nothing pushed.` };
 
-  // Review routing, on the rebased commits. A failure to compute it never blocks landing.
-  let review: ReviewTierResult | undefined;
+  // Review routing, on the rebased commits. Without a tier nobody knows which evidence is needed, so nothing lands.
+  let review: ReviewTierResult;
   try {
     review = reviewTier({ path: abs }, opts);
     base.review = review;
   } catch (e) {
-    c.log(`review tier: ${(e as Error).message}`);
+    return { ...base, stage: "verify", ok: false, message: `Could not work out the review tier (${(e as Error).message}), so it is not known which evidence is needed; nothing pushed.` };
   }
-  const t4 = review?.tier === "T4";
+  const t4 = review.tier === "T4";
   const reviewer = assignee === "@me" ? undefined : `@${assignee.replace(/^@/, "")}`;
-  const tierNote = review ? ` Review tier ${review.tier} (${review.name}).` : "";
+  const tierNote = ` Review tier ${review.tier} (${review.name}).`;
 
-  // Evidence by tier (V-N2): T3 needs a passing full verify of exactly the rebased
-  // worktree, T4 full plus deep when the profile defines deep. Checked before the push.
-  const required = requiredLevel(review?.tier, repo);
+  // Evidence by tier: T3 needs a passing full verify of exactly the rebased worktree with
+  // the approved commands, T4 a deep one. Checked before the push.
+  const required = requiredLevel(review.tier);
   let evidence: LandEvidence = { required, satisfiedBy: "land-quick" };
+  if (required === "deep" && !commandsOf("deep").length) {
+    base.evidence = { required, satisfiedBy: "saved" };
+    const why = repo.verify.deep.length ? "has none yet: approve the changed list on the dashboard's Review page (/review/activation)" : "has none: add one to the profile, approve the list on the dashboard's Review page (/review/activation)";
+    return { ...base, stage: "verify", ok: false, message: `Review tier T4 needs a passing \`verify --deep\`, and the approved check list of ${repo.project}/${repo.name} ${why} and land again. Nothing pushed.` };
+  }
+  const allSkipped = (file: string) => `Review tier T4 needs a \`verify.deep\` command that runs, and every one was skipped, because no changed file matched it; nothing pushed. Add one without \`{changed}\` to the profile, approve the list on the dashboard's Review page (/review/activation) and land again. Evidence: ${file}`;
   if (required !== "quick") {
-    const fresh = freshEvidence(c.home, repo.name, abs, required, c.env);
+    const fresh = freshEvidence(c.home, repo.name, abs, required, approved.digest, c.env);
     if (fresh.ok) {
       evidence = { required, satisfiedBy: "saved", at: fresh.sidecar?.at, seed: fresh.sidecar?.seed ?? null, evidenceFile: fresh.evidenceFile };
     } else if (!args.runMissing) {
       base.evidence = { required, satisfiedBy: "saved" };
+      if (fresh.deepSkipped) return { ...base, stage: "verify", ok: false, message: allSkipped(fresh.evidenceFile) };
       return {
         ...base, stage: "verify", ok: false,
-        message: `Review tier ${review!.tier} needs a passing \`verify --${required}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required} ${abs} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`,
+        message: `Review tier ${review.tier} needs a passing \`verify --${required}\` of the rebased worktree (${fresh.reason}); nothing pushed. Run: dodd wt verify --${required}${approved.digest ? " --approved" : ""} ${quotePath(abs)} and land again, or land with --run-missing. The branch is now rebased onto ${repo.baseRef}, so evidence from before the rebase does not count unless the rebase changed nothing.`,
       };
     } else {
-      c.log(`review tier ${review!.tier}: running verify --${required} (${fresh.reason})`);
-      const v = verifyLevel({ path: abs, mode: required }, opts);
+      c.log(`review tier ${review.tier}: running verify --${required} (${fresh.reason})`);
+      const v = verifyLevel({ path: abs, mode: required, pinned: approved.digest !== null }, opts);
+      // Approved a moment ago, and not any more, or another list since: what ran is not what this landing asked for.
+      if (v.skipped || (v.checkPin?.digest ?? null) !== approved.digest) return { ...base, stage: "verify", ok: false, message: `The approved check list changed during the landing${v.skipped ? `: ${v.skipped}` : ""}. Nothing pushed; land again.` };
       if (!v.ok) {
         base.evidence = { required, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
         return { ...base, stage: "verify", ok: false, message: `verify --${required} failed${v.failed ? `: ${v.failed.command} (exit ${v.failed.exit})` : " (test-gaming check)"}; nothing pushed. Evidence: ${v.evidenceFile}` };
+      }
+      if (required === "deep" && !deepRan(v)) {
+        base.evidence = { required, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
+        return { ...base, stage: "verify", ok: false, message: allSkipped(v.evidenceFile) };
       }
       evidence = { required, satisfiedBy: "run", at: v.at, seed: v.seed, evidenceFile: v.evidenceFile };
     }
@@ -1047,6 +1079,11 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
     const shown = onRemote.returning.slice(0, 3).map((id) => gitOut(abs, ["log", "-1", "--format=%h %s", id], c.env) ?? id.slice(0, 12)).join("; ");
     c.log(`note: ${repo.remoteName}/${branch} no longer had ${maskText(shown)}${onRemote.returning.length > 3 ? ` and ${onRemote.returning.length - 3} more` : ""}; this landing puts ${onRemote.returning.length === 1 ? "it" : "them"} back`);
   }
+  // The push takes the branch as it is then. A commit made while the checks ran was seen by none of them, nor by the tier.
+  if (!checked || tip() !== checked || gitOut(abs, ["rev-parse", "HEAD"], c.env) !== checked) return { ...base, stage: "verify", ok: false, message: `${branch} got other commits, or another branch was checked out, while the checks ran; nothing pushed. Land again, so that the checks see them.` };
+  // Taken away or changed while the checks ran: then what ran is no longer what is approved.
+  const still = approvedList(c.home, repo);
+  if ("refused" in still || still.digest !== approved.digest) return { ...base, stage: "verify", ok: false, message: `The approved check list changed during the landing${"refused" in still ? `: ${still.refused}` : ""}. Nothing pushed; land again.` };
   c.log(`push ${repo.remoteName} ${branch} --force-with-lease`);
   checkCanonicalRemote(repo, abs, c.env);
   checkCanonicalRemote(repo, abs, c.env, true);
@@ -1068,7 +1105,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
       const undo = gh(["pr", "ready", existing.url, "--repo", slug, "--undo"], ghEnv, abs);
       note = undo && undo.code === 0 ? "it was ready for review and is a draft again" : `it is NOT a draft and could not be turned back into one (${undo ? tail(undo.stderr || undo.stdout, 2) : "gh unavailable"}); convert it by hand`;
     }
-    const decision = askForReview(c, repo.name, branch, existing.url, review!, rec);
+    const decision = askForReview(c, repo.name, branch, existing.url, review, rec);
     const ok = existing.isDraft === true || note.startsWith("it was ready");
     return {
       ...base, stage: "done", ok, pr: existing.url, draft: ok, decision,
@@ -1084,7 +1121,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   const body = redactLocal(
     maskText(intro +
       (rec?.task ? `Task: ${rec.task}\n\n` : "") +
-      (review ? reviewMarkdown(review, reviewer) + "\n" : "") +
+      reviewMarkdown(review, reviewer) + "\n" +
       `## Verification (verify.quick, after rebase onto ${repo.baseRef})\n\n` +
       evidenceMarkdown(verify) +
       landEvidenceMarkdown(evidence) +
@@ -1105,7 +1142,7 @@ function landInner(c: Ctx, args: LandArgs, opts: WtOptions): LandResult {
   const url = (shown.match(/https?:\/\/\S+/g) ?? []).pop() ?? shown.trim();
   appendRecord(c.home, { event: "land", at: c.now().toISOString(), repo: repo.name, path: abs, pr: url });
   if (t4) {
-    const decision = askForReview(c, repo.name, branch, url, review!, rec);
+    const decision = askForReview(c, repo.name, branch, url, review, rec);
     return {
       ...base, stage: "done", ok: true, pr: url, bodyFile, draft: true, decision,
       message: `Draft PR opened: ${url}.${tierNote} ${reviewer ?? "A person"} must review it before it is marked ready or merged${decision ? ` (question for you: ${decision})` : ""}.`,
@@ -1235,7 +1272,10 @@ function placeReason(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv, othe
 }
 
 /** The last question to Git before cleanup touches a folder: why to keep it after all, or null. */
-function changedSince(e: WtEntry, base: string, env: NodeJS.ProcessEnv): string | null {
+function changedSince(c: Ctx, e: WtEntry, base: string): string | null {
+  const env = c.env;
+  const used = inUseReason(c, e.path);
+  if (used) return used;
   const now = askGit(base, e.path, env);
   if (!now) return now === null ? "Git no longer lists it" : "Git could not list its worktrees";
   if (now.locked !== null) return now.locked ? `locked in Git since the check: ${now.locked}` : "locked in Git since the check, no reason given";
@@ -1263,12 +1303,13 @@ const mergedAsIs = (e: WtEntry): boolean => Boolean(e.branch && e.head) && e.pr?
 
 /**
  * Why the local branch outlives its worktree, or null when it may go too: its commits are in the base branch, or its
- * pull request was merged as it is. What `git branch -d` goes by is no proof: the last fetched state of the remote
- * branch, which can be long gone.
+ * pull request was merged as it is, and its log is not the last to know a commit. What `git branch -d` goes by is no
+ * proof: the last fetched state of the remote branch, which can be long gone (`onRemote` is what the remote says now).
  */
-function branchStays(e: WtEntry, repo: RepoProfile, env: NodeJS.ProcessEnv): string | null {
+function branchStays(e: WtEntry, repo: RepoProfile, onRemote: string | null, env: NodeJS.ProcessEnv): string | null {
   if (e.branch && isSharedBranch(repo, repo.base, e.branch, env)) return "it is the base branch, the default branch or a protected one";
-  if (!e.branch || e.mergedIntoBase || mergedAsIs(e)) return null;
+  if (!e.branch) return null;
+  if (e.mergedIntoBase || mergedAsIs(e)) return takenOffReason(repo.base, e.branch, `refs/remotes/${repo.remoteName}/${e.branch}`, onRemote, env);
   const pr = e.pr ? `PR #${e.pr.number} was ${e.pr.state === "CLOSED" ? "closed without a merge" : "merged with another last commit"}, but ` : "";
   return `${pr}the branch's own commits are not in ${repo.baseRef}`;
 }
@@ -1309,8 +1350,9 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     // Asked in the dry run too, so that both list the same. Links (ignored and untracked included) are removed as links
     // before Git removes the worktree: Git for Windows follows them.
     const found = insideReason(e, repo, c.env, others);
-    if (found.reason) {
-      result.attention.push({ entry: e, reasons: [found.reason] });
+    const keep = found.reason ?? inUseReason(c, e.path);
+    if (keep) {
+      result.attention.push({ entry: e, reasons: [keep] });
       continue;
     }
     const onRemote = remoteHead(repo.base, repo.remoteName, e.branch, c.env);
@@ -1328,11 +1370,11 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     const removal: Removal = { entry: e, ledger, removed: false, notes: [] };
     result.removable.push(removal);
     if (found.links.length) removal.notes.push(`${dryRun ? "will remove" : "removes"} ${found.links.length} link${found.links.length === 1 ? "" : "s"} as links, never following them: ${found.links.slice(0, 5).join(", ")}${found.links.length > 5 ? ", ..." : ""}`);
-    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.join(", ")}`);
-    const stays = branchStays(e, repo, c.env);
+    if (found.rebuilt.length) removal.notes.push(`${dryRun ? "will delete" : "deletes"} ${found.rebuilt.length} ignored folder${found.rebuilt.length === 1 ? "" : "s"} that tools can fill again: ${found.rebuilt.map((rel) => folderNote(e.path, rel)).join(", ")}`);
+    let stays = branchStays(e, repo, onRemote, c.env);
     const proven = mergedAsIs(e) && !e.mergedIntoBase ? `PR #${e.pr!.number} was merged with exactly this commit. To bring it back: git -C ${quotePath(repo.base)} branch ${e.branch} ${e.head}` : null;
     if (stays && dryRun) removal.notes.push(`will keep the local branch ${e.branch}: ${stays}`);
-    if (proven && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
+    if (proven && !stays && dryRun) removal.notes.push(`will delete local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${proven}`);
     if (dryRun) continue;
 
     // Ledger line first (rule L1), then the removal.
@@ -1355,7 +1397,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
     }
     // Last step before Git removes the worktree: scan again, ask Git again, then remove every link as a link (also when
     // the first scan found none). Nothing in the folder is touched before Git's answer, and it is asked again after the last link.
-    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(e, repo.base, c.env) ?? insideReason(e, repo, c.env, others).reason });
+    const gone = removeLinks(e.path, { env: c.env, before: () => changedSince(c, e, repo.base) ?? insideReason(e, repo, c.env, others).reason });
     const attempt = evidence?.attempt;
     if (!gone.ok) {
       if (attempt) clearResidualEvidence(c, e.path, attempt);
@@ -1411,6 +1453,7 @@ export function cleanup(args: CleanupArgs = {}, opts: WtOptions = {}): CleanupRe
       continue;
     }
     removal.removed = true;
+    stays ??= branchStays(e, repo, onRemote, c.env); // a commit can have been made and taken off since
     if (stays) removal.notes.push(`kept the local branch ${e.branch} (head ${e.head?.slice(0, 12)}): ${stays}`);
     else if (proven) {
       const why = deleteMerged(repo.base, e.branch!, e.head!, c.env);

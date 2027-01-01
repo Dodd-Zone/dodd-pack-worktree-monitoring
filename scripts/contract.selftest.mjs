@@ -66,7 +66,9 @@ try {
     ["0.65.99", true],
     ["0.66.0", true],
     ["0.66.99", true],
-    ["0.67.0", false],
+    ["0.67.0", true],
+    ["0.67.99", true],
+    ["0.68.0", false],
   ]) {
     const candidate = packGate(version).decisions?.[0]?.folder;
     const compatible = candidate?.state === "active" && !candidate.held;
@@ -107,7 +109,11 @@ try {
     check("core resolves dodd wt to this pack's dist/wt.mjs", r.ok && r.command.pack === "worktree-monitoring" && path.resolve(r.command.file) === path.join(PACK, "dist", "wt.mjs"), JSON.stringify(r));
   }
 } finally {
-  fs.rmSync(ws, { recursive: true, force: true });
+  try {
+    fs.rmSync(ws, { recursive: true, force: true, maxRetries: 5 });
+  } catch (e) {
+    console.log(`(temp cleanup left ${ws}: ${e.message})`); // never in place of what failed above
+  }
 }
 
 console.log(`\n${pass}/${total} passed`);

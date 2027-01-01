@@ -55,9 +55,12 @@ const SELFTESTS = [
   ["node", "modules/worktrees/remote-heads.selftest.mjs"],
   ["node", "modules/worktrees/selftest.mjs"],
   ["tsx", "src/pin.selftest.ts"],
+  ["tsx", "src/task-keys.selftest.ts"],
+  ["tsx", "src/first-scan.selftest.ts"],
   ["tsx", "src/options.selftest.ts"],
   ["tsx", "scripts/job-config.selftest.mjs"],
   ["node", "scripts/contract.selftest.mjs"],
+  ["node", "scripts/program-path.selftest.mjs"],
 ];
 
 if (action === "typecheck") {
@@ -109,6 +112,7 @@ if (action === "typecheck") {
   }));
   if (failed.length) {
     console.error(`\nFailed: ${failed.join(", ")}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Self-tests::Failed: ${failed.join(", ")}`); // on the run's first page
     process.exit(1);
   }
   console.log(`\n${mine.length} of ${SELFTESTS.length} self-tests ran, all passed.`);
